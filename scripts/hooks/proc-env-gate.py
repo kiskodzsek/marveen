@@ -6,6 +6,27 @@ Why (card b689393d, Viktor 51181, Klodel 55342): on 2026-11-24 05:22 `pgrep -fl 
 line together with its environment, a session token included; on 2026-11-28 a fresh session ran `pgrep -fl` again
 because its own HANDOFF.md said so. The text rule (tools/README) did not stop the second one: hence a gate.
 
+Known limits (NOT MODELLED; an ACCIDENT guard, not a boundary: same uid): a script file written earlier and run later;
+a value built at run time ($P -fl, an -o list in a variable is read as showing command lines: fail-closed); an
+interpreter's own process API (psutil, sysctl KERN_PROCARGS2, libproc); launchctl procinfo, lsof, top, Activity
+Monitor; ps -o command -p <a foreign pid> (one named process, not the list); a grep pattern that matches nearly every
+line (the caller's user name); in the main agent (--env-only) the list rule (c): it runs (a) and (b) only. Measured to
+pass by Viktor 55361's fresh probe (probe_peg2 labels in brackets), rare: a process substitution run as a script or
+stdin (bash <(...), bash < <(...), . <(...)) [shell_procsub_as_script, shell_stdin_from_procsub, shell_dot_procsub];
+source /dev/stdin <<< [shell_source_dev_stdin]; a heredoc / here-string glued to the shell word (bash<<'EOF',
+bash<<<'...') [shell_glued_heredoc, shell_glued_herestring]; a file written and run in the same command
+[shell_written_here_then_run_borderline]; awk system() / getline [interp_awk_system, interp_awk_getline_list]; perl
+open(... "ps eww |") [interp_perl_open_pipe]; shlex.split [interp_py_shlex_split]; asyncio.create_subprocess_shell
+[interp_py_create_subprocess_shell]; Ruby Open3 [interp_ruby_open3_capture2]; php -r and deno (no php on the machine).
+Follow-up, not modelled (Viktor 55371 list, Klodel 55373 C, card 6eb82ba6; they passed the reviewed d034ea8c too): a
+command name hidden by a backslash, an empty quote, a brace expansion, a glob (/bin/p[s]) or quotes split inside an
+eval text; a quoted > as an argument; ps -d and -f / -j / -l next to -o; the -g / -u value in legacy mode; a quoted or
+ANSI-C COMMAND_MODE value; a sort -o / uniq output file before the counter; node -C's value; bash -c -x; xargs -S's
+value and a heredoc as xargs input; a FOO+= prefix; a prefix continued over a line break; bash /dev/fd/3 with a
+here-string. Also on that card: ruby -K's one-letter value read as swallowing the rest of the cluster (ruby -Kue X
+runs X); perl -0X read as a hex value (the real perl takes only a lower-case x: perl -0Xe runs its code; Viktor 55385,
+Klodel 55387); a printf precision (.N / .*) or length modifier is not applied (printf '%.0s%s' p eww prints eww).
+
 Mechanism, measured on macOS 27.0.1 (2026-11-28, a probe process with a synthetic env value only; Kernel
 work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
   - pgrep -l with -f prints the argument area of a process; a node process that set process.title (npm does) has
@@ -36,7 +57,8 @@ work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
   55371) prints the lines
   `ps -o command= -p $(pgrep -d, -f PATTERN)` prints, which is allowed: (c) is dropped, (a) and (b) stay (a selected
   line still carries the environment). Not relaxed: a stdout redirect to a file or stderr (> f, >&2, tee; also glued to
-  a word: ps eww>&2, Viktor 55361; a > inside $'...' quoting is an argument, Viktor 55371); an xargs in
+  a word: ps eww>&2, Viktor 55361; a > inside $'...' quoting is an argument, Viktor 55371; $$ is the PID, its second
+  $ opens no $'...' quote, Viktor 55385); an xargs in
   the chain (ps eww | xargs wc -l: the words become file names and wc prints them, Viktor 55344); a payload
   (bash -c 'ps eww >&2' | wc -l: the reasons of a shell -c / eval / find / trap segment are never dropped); awk, sed, a
   while loop, $( ) (E1 2026-11-28: 116 such sub-agent calls in 14 days, the message names grep).
@@ -65,29 +87,12 @@ prefix allowed, args=, osascript's do shell script, a backtick literal, perl / r
 command line, an argv list starting with a 'pgrep' / 'pkill' / 'ps' literal or a path ending in one
 (['/bin/ps', 'eww'], execFileSync('ps', ['-E'])) is read word by word, all three rules included (Viktor 55344 J4:
 subprocess.run(['ps','aux']) prints to the output; a non-literal element such as str(pid) fills its place), and an
-argv list running a shell with -c (['bash', '-c', X]) hands X over as a command line. What echo / printf (printf's
-output rendered from its format, the format's own text included: printf 'e%sw\\n' w is eww, Viktor 55371) or a
-here-string feed an xargs ps / pgrep is read as its arguments (xargs -I R: in R's place).
-
-NOT MODELLED (an ACCIDENT guard, not a boundary: same uid): a script file written earlier and run later; a value
-built at run time ($P -fl, an -o list in a variable is read as showing command lines: fail-closed); an interpreter's
-own process API (psutil, sysctl KERN_PROCARGS2, libproc); launchctl procinfo, lsof, top, Activity Monitor; ps -o
-command -p <a foreign pid> (one named process, not the list); a grep pattern that matches nearly every line (the
-caller's user name); in the main agent (--env-only) the list rule (c): it runs (a) and (b) only. Measured to pass by
-Viktor 55361's fresh probe (probe_peg2 labels in brackets), rare: a process substitution run as a script or stdin
-(bash <(...), bash < <(...), . <(...)) [shell_procsub_as_script, shell_stdin_from_procsub, shell_dot_procsub];
-source /dev/stdin <<< [shell_source_dev_stdin]; a heredoc / here-string glued to the shell word (bash<<'EOF',
-bash<<<'...') [shell_glued_heredoc, shell_glued_herestring]; a file written and run in the same command
-[shell_written_here_then_run_borderline]; awk system() / getline [interp_awk_system, interp_awk_getline_list];
-perl open(... "ps eww |") [interp_perl_open_pipe]; shlex.split [interp_py_shlex_split];
-asyncio.create_subprocess_shell [interp_py_create_subprocess_shell]; Ruby Open3 [interp_ruby_open3_capture2];
-php -r and deno (no php on the machine). Follow-up, not modelled (Viktor 55371 list, Klodel 55373 C, card
-6eb82ba6; they passed the reviewed d034ea8c too): a command name hidden by a backslash, an empty quote, a brace
-expansion, a glob (/bin/p[s]) or quotes split inside an eval text; a quoted > as an argument; ps -d and -f / -j / -l
-next to -o; the -g / -u value in legacy mode; a quoted or ANSI-C COMMAND_MODE value; a sort -o / uniq output file
-before the counter; node -C's value; bash -c -x; xargs -S's value and a heredoc as xargs input; a FOO+= prefix; a
-prefix continued over a line break; bash /dev/fd/3 with a here-string. Also on that card: ruby -K's one-letter value
-read as swallowing the rest of the cluster (ruby -Kue X runs X).
+argv list running a shell with -c (['bash', '-c', X]) hands X over as a command line. What echo / printf or a
+here-string feed an xargs ps / pgrep is read as its arguments (xargs -I R: in R's place). printf's output is rendered
+from its format the bash way (the format's own text, its escapes \\xHH \\NNN \\uHHHH, %b, * width or precision;
+printf 'e%sw\\n' w and printf '\\x65ww' are eww; Viktor 55371, 55385), bounded in passes and in size (an output past
+PRINTF_RENDER_MAX blocks); echo's arguments as written and with their escapes decoded (zsh echo, echo -e). Every
+reading is decided and the reasons are united, the earlier word reading included.
 
 Exit 2 + the reason on stderr = block; exit 0 = allow. Internal error or watchdog: block only when the command text
 names pgrep, pkill or ps (fail closed where it matters). Deny lines are logged to store/proc-env-gate/gate.jsonl
@@ -450,50 +455,113 @@ def _xargs_placeholder(wrap):
     return None
 
 
-PRINTF_SPEC_RX = re.compile(r'%([-+ #0]*)(\*|[0-9]*)(?:\.(\*|[0-9]*))?([a-zA-Z%])')
+PRINTF_RENDER_MAX = MAX_TEXT  # characters of rendered printf / echo output (see _printf_render)
+# One printf format token: a backslash escape (bash: \xHH 1-2 hex digits, \uHHHH, \UHHHHHHHH, \NNN 1-3 octal digits, or
+# one character; Viktor 55385) or a %-conversion with flags, width and precision.
+PRINTF_TOKEN_RX = re.compile(r'\\(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.?)'
+                             r'|%([-+ #0]*)(\*|[0-9]*)(?:\.(\*|[0-9]*))?([a-zA-Z%])', re.S)
+ESCAPE_CHARS = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t',
+                'v': '\v', '\\': '\\', '"': '"', "'": "'", '?': '?'}
 
 
-def _printf_render(fmt, args):
-    """What printf FMT ARGS prints, close enough to split into words (Viktor 55371 J1: printf 'e%sw\\n' w prints eww,
-    the format's own text is output too): every %-conversion takes the next argument (a missing one is empty, %c its
-    first character, %% a %), a * width / precision consumes one more; backslash escapes are a space; the format is
-    reused while arguments remain (bash / zsh printf)."""
-    fmt = re.sub(r'\\.', ' ', fmt)
-    out, k = [], 0
-    while True:
+def _escape(tok, octal_zero):
+    """One backslash escape decoded the bash way. octal_zero: %b / echo -e octal (\\0NNN: the 0 then up to 3
+    digits); otherwise a format's \\NNN. \\c is kept as text (bash ends the output there: keeping more is the
+    stricter reading)."""
+    body = tok[1:]
+    if not body:
+        return '\\'
+    c = body[0]
+    try:
+        if c in 'xuU' and len(body) > 1:
+            return chr(int(body[1:], 16))
+        if c in '01234567':
+            if octal_zero:
+                if c != '0':
+                    return tok
+                return chr(int(body[1:4] or '0', 8) & 0xFF) + body[4:]
+            return chr(int(body, 8) & 0xFF)
+    except ValueError:
+        return tok
+    return ESCAPE_CHARS.get(c, tok)
+
+
+def _unescape_b(s, octal_zero):
+    """echo -e / zsh echo / printf %b: the escapes of an argument decoded."""
+    rx = r'\\(?:0[0-7]{0,3}|x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|.?)' if octal_zero else \
+        r'\\(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.?)'
+    return re.sub(rx, lambda m: _escape(m.group(0), octal_zero), s, flags=re.S)
+
+
+def _printf_render(fmt, args, octal_zero=True):
+    """What printf FMT ARGS prints, decoded the bash way (Viktor 55371: the format's own text is output, printf
+    'e%sw\\n' w is eww; 55385: its escapes are decoded, printf '\\x65ww' is eww): every %-conversion takes the next
+    argument (a missing one is empty; %c its first character; %b the argument's escapes decoded, octal_zero choosing
+    the \\0NNN or the \\NNN octal form; %% a %), a * width or precision consumes one argument more (a
+    precision is not applied: Known limits); the format is reused while arguments remain (bash / zsh printf).
+    Bounded (2026-11-28 23:2x swap spike, card 41442e5a): the output of a big format reused for many arguments grows
+    with their product (a 20 KB command: 120 MiB measured; 200 KB: about 10 GB, inside the watchdog). At most one pass
+    per argument, and an output beyond PRINTF_RENDER_MAX after a pass raises (one pass holds at most the format and
+    the arguments): the hook then blocks, as the command names ps."""
+    out, k, size = [], 0, 0
+    for _ in range(len(args) + 1):
         pos, used = 0, False
-        for m in PRINTF_SPEC_RX.finditer(fmt):
-            out.append(fmt[pos:m.start()])
+        for m in PRINTF_TOKEN_RX.finditer(fmt):
+            piece = fmt[pos:m.start()]
             pos = m.end()
-            if m.group(4) == '%':
-                out.append('%')
-                continue
-            for star in (m.group(2), m.group(3)):
-                if star == '*':
-                    k += 1
-            a = args[k] if k < len(args) else ''
-            k += 1
-            used = True
-            out.append(a[:1] if m.group(4) == 'c' else a)
+            tok = m.group(0)
+            if tok.startswith('\\'):
+                piece += _escape(tok, False)
+            elif m.group(4) == '%':
+                piece += '%'
+            else:
+                for star in (m.group(2), m.group(3)):
+                    if star == '*':
+                        k += 1
+                a = args[k] if k < len(args) else ''
+                k += 1
+                used = True
+                if m.group(4) == 'b':
+                    a = _unescape_b(a, octal_zero)
+                piece += a[:1] if m.group(4) == 'c' else a
+            size += len(piece)
+            out.append(piece)
         out.append(fmt[pos:])
+        size += len(fmt) - pos
+        if size > PRINTF_RENDER_MAX:
+            raise ValueError('printf output too large to read')
         if not used or k >= len(args):
             break
     return ''.join(out)
 
 
-def _printed_words(psw):
-    """What echo / printf print (their arguments), split into words: echo's -n / -e / -E flags dropped; printf's
-    output rendered from its format (Viktor 55361: printf '%s\\n' eww | xargs ps; 55371: printf 'e%sw\\n' w)."""
+def _printed_readings(psw):
+    """What echo / printf print, as one or more readings (each a word list); the segment after the pipe is decided on
+    every reading and the reasons are united (Viktor 55385: never read the output poorer than the raw text). echo:
+    its arguments as written (echo's -n / -e / -E flags dropped), and with their escapes decoded both octal ways (zsh
+    echo and echo -e decode). printf: the rendering with both %b octal forms, and the earlier word reading (a %
+    format: its arguments, without one the format itself)."""
     T = tkg()
     args = [T.unescape(w['text']) for w in psw[1:]]
+    texts = []
     if _base(psw[0]) == 'echo':
         while args and re.fullmatch(r'-[neE]+', args[0]):
             args = args[1:]
+        joined = ' '.join(args)
+        texts = [joined, _unescape_b(joined, True), _unescape_b(joined, False)]
     elif args:
         if args[0] == '--':
             args = args[1:]
-        args = [_printf_render(args[0], args[1:])] if args else []
-    return [{'text': x, 'quoted': True} for a in args for x in a.split()]
+        if args:
+            fmt, rest = args[0], args[1:]
+            texts = [_printf_render(fmt, rest, True), _printf_render(fmt, rest, False),
+                     ' '.join(rest) if '%' in fmt and rest else re.sub(r'%[a-z]|\\n', ' ', fmt)]
+    out = []
+    for t in texts:
+        words = [{'text': x, 'quoted': True} for x in t.split()]
+        if words not in out:
+            out.append(words)
+    return out
 
 
 def segment_reasons(words, depth, legacy, fed=None):
@@ -579,6 +647,8 @@ def _redir_match(w):
         elif q:
             if ch == q:
                 q, ansi = None, False
+        elif ch == '$' and raw[i + 1:i + 2] == '$':
+            esc = True  # $$ is the PID parameter: its second $ opens no $'...' quote (Viktor 55385, bash)
         elif ch == '$' and raw[i + 1:i + 2] == "'":
             ansi = True  # the next character opens the quote
         elif ch in '\'"':
@@ -896,12 +966,16 @@ def decide_text(text, depth=0, legacy=None):
     bodies = []
     runs_interp = False
     for idx, ws in enumerate(segwords):
-        fed_words = None
+        readings = [None]
         if idx and text[lx['segments'][idx - 1]['end']:lx['segments'][idx]['start']].strip() in ('|', '|&'):
             psw = T.strip_wrappers(segwords[idx - 1])
-            if psw and _base(psw[0]) in ('echo', 'printf'):  # what they print is their arguments; others: unknown
-                fed_words = _printed_words(psw)
-        r, direct = segment_reasons(ws, depth, legacy, fed_words)
+            if psw and _base(psw[0]) in ('echo', 'printf'):  # what they print; others: unknown
+                readings = _printed_readings(psw) or [None]
+        r, direct = [], False
+        for fed_words in readings:  # every reading decided, the reasons united
+            r1, d1 = segment_reasons(ws, depth, legacy, fed_words)
+            r += [x for x in r1 if x not in r]
+            direct = direct or d1
         reasons += relax(r, text, lx, segwords, idx) if direct else r
         sw = T.strip_wrappers(ws)
         if sw and INTERP_RX.match(_base(sw[0])):

@@ -24,6 +24,26 @@ g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
 
 BLOCK = [
+    # Viktor 55385 (r5): $$ is the PID, its second $ opens no $'...' quote (bash): the > stays quoted, no redirect
+    r"pgrep -fl node $$'\'X'>/dev/null \'",
+    r"pgrep -fl node $$'\'X'>/dev/null'",
+    r"""bash -c "pgrep -fl node \$\$'\\'X'>/dev/null \\'" """,
+    # r5: printf / echo escapes decoded the bash way (the output is eww / E / wwe)
+    r"printf '\x65ww' | xargs ps",
+    r'printf "\x65ww" | xargs ps',
+    r"printf \\x65ww | xargs ps",
+    r"printf '\x45' | xargs ps",
+    r"printf 'ww\x65' | xargs ps",
+    r"echo -e '\0145ww' | xargs ps",
+    r"echo '\0145ww' | xargs ps",  # zsh echo decodes without -e
+    r"printf '\145ww' | xargs ps",
+    r"printf '%b' '\0145ww' | xargs ps",
+    r"printf '%b' '\x65ww' | xargs ps",
+    r"printf '\x2dfl node' | xargs pgrep",
+    r"printf '%s\c' aux | xargs ps",  # zsh stops at \c (prints aux, measured): only the earlier word reading has it
+    # r5: Viktor's surviving mutants Y07 (E is a hex digit) and Y12 (a * width consumes an argument)
+    "perl -0xEle 'system(\"ps eww\")'",
+    "printf '%*s%s\\n' 1 e ww | xargs ps",
     # Viktor 55371 (r4): J1 a digits-only option letter does not swallow the cluster (perl -l / -0, ruby -W / -0)
     "perl -le 'system(\"ps eww\")'",
     "perl -lne 'BEGIN { system(\"ps eww\") }' /dev/null",
@@ -254,6 +274,10 @@ BLOCK = [
     "python3 - <<'PY'\nimport subprocess\nsubprocess.check_output(['ps', 'auxe'])\nPY",
 ]
 ALLOW = [
+    # r5: decoded escapes that print nothing harmful
+    r"printf '\x41\n' | xargs echo",
+    r"printf '%s\n' 123 | xargs ps -o pid=,comm= -p",
+    "echo 123 | xargs ps -o pid= -p",
     # Viktor 55371 (r4): J2 --null is -Z (an exact long name wins over a prefix); harmless digit / one-letter values
     'ps aux | grep --null node',
     "perl -lne 'print if /x/' f",
@@ -481,6 +505,43 @@ for label, code in (('error', ERR), ('watchdog', WD)):
         if p.returncode != _want or (_want == 2 and 'FOLYAMATLISTA-KAPU' not in p.stderr):
             bad += 1
             print(f'FAIL {label}: {_cmd!r} -> rc {p.returncode}, want {_want} {p.stderr!r}')
+# printf rendering is bounded (card 41442e5a, 2026-11-28 23:2x swap spike): a format reused for many arguments
+# raises past PRINTF_RENDER_MAX and the hook blocks (the command names ps); a small cap keeps a broken bound from
+# eating the machine's memory in this test (50 000 characters at most).
+BIGPF = "printf '%s" + 'x' * 500 + "' " + ' '.join(['a'] * 100) + ' | xargs ps -o pid= -p'
+_old_cap = g.PRINTF_RENDER_MAX
+g.PRINTF_RENDER_MAX = 1000
+BIGARG = "printf '%s' " + ' '.join(['y' * 500] * 100) + ' | xargs ps -o pid= -p'  # the size in the arguments
+for _big in (BIGPF, BIGARG):
+    try:
+        g.decide(_big)
+        bad += 1
+        print(f'FAIL printf bound: a 50 000-character rendering did not raise ({_big[:20]!r})')
+    except ValueError:
+        pass
+if g.decide("printf '%s\\n' 1 | xargs ps -o pid=,comm= -p") or not g.decide("printf 'e%sw\\n' w | xargs ps"):
+    bad += 1
+    print('FAIL printf bound: a small rendering changed under the cap')
+g.PRINTF_RENDER_MAX = _old_cap
+CAP = ("import importlib.util, sys\n"
+       "spec = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(spec)\n"
+       "spec.loader.exec_module(g)\n"
+       "g.PRINTF_RENDER_MAX = 1000\n"
+       "sys.exit(g.main())\n")
+p = subprocess.run([sys.executable, '-I', '-c', CAP, TGATE], capture_output=True, text=True, env=env, timeout=30,
+                   input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': BIGPF}}))
+if p.returncode != 2 or 'FOLYAMATLISTA-KAPU' not in p.stderr:
+    bad += 1
+    print(f'FAIL printf bound: hook rc {p.returncode}, want 2 {p.stderr!r}')
+# the big case with the real bound and a time limit (Klodel 55383): a 40 KB printf | xargs ps blocks fast. Not the
+# 200 KB worst case: with a broken bound this test itself would take about 10 GB; at 40 KB it is about 0.5 GB.
+BIG40 = "printf '%s" + 'x' * 20000 + "' " + ' '.join(['a'] * 10000) + ' | xargs ps -o pid= -p'
+_t0 = time.time()
+rc, err = thook(BIG40)
+_dt = time.time() - _t0
+if rc != 2 or 'FOLYAMATLISTA-KAPU' not in err or _dt > 5:
+    bad += 1
+    print(f'FAIL printf bound: 40 KB printf | xargs ps -> rc {rc} in {_dt:.1f} s, want 2 within 5 s')
 # the gate needs the tmux-kill-gate next to it: without it, a named command blocks (fail closed), others pass
 os.remove(os.path.join(tree, 'scripts', 'hooks', 'tmux-kill-gate.py'))
 rc1, _ = thook('pgrep -f x')
