@@ -26,6 +26,12 @@ value and a heredoc as xargs input; a FOO+= prefix; a prefix continued over a li
 here-string. Also on that card: ruby -K's one-letter value read as swallowing the rest of the cluster (ruby -Kue X
 runs X); perl -0X read as a hex value (the real perl takes only a lower-case x: perl -0Xe runs its code; Viktor 55385,
 Klodel 55387); a printf precision (.N / .*) or length modifier is not applied (printf '%.0s%s' p eww prints eww).
+Also not modelled (Viktor 55401/55402 C list, Klodel 55404 C; all pass 6668b03f too, the xargs shapes also
+d034ea8c; the %x shape passes since 6668b03f; follow-up card 6eb82ba6): xargs's own quote and backslash processing
+of its input (printf / echo output with a backslash, an unknown escape or an escaped quote around an option, piped
+into xargs pgrep / ps: xargs strips them and pgrep -fl runs); a redirect before printf's format; a numeric
+conversion (%x, %X, %d, %o: printf '%xww' 14 prints eww); a zsh positional argument; zsh's print as the producer;
+a second redirect after a glued input redirect (ps eww, a /dev/null input, stdout to stderr, piped into wc -l).
 
 Mechanism, measured on macOS 27.0.1 (2026-11-28, a probe process with a synthetic env value only; Kernel
 work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
