@@ -7,51 +7,63 @@ line together with its environment, a session token included; on 2026-11-28 a fr
 because its own HANDOFF.md said so. The text rule (tools/README) did not stop the second one: hence a gate.
 
 Mechanism, measured on macOS 27.0.1 (2026-11-28, a probe process with a synthetic env value only; Kernel
-work/proc-env-gate-1128/probe-out.txt):
+work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
   - pgrep -l with -f prints the argument area of a process; a node process that set process.title (npm does) has
     fewer argument strings than before, and the environment's first strings fill the rest: -fl / -lf print the env
     value (1 line); -f alone (pids only) and -l without -f (the process name only) print nothing of it;
-  - ps -E (any cluster, -Ep, -wE), the dashless BSD e (ps e, eww, auxe, axeww), and -e under COMMAND_MODE=legacy (man
-    ps: "-e Display the environment as well. Same as -E.") print the environment of a process with no title;
-  - ps aux / -ef / -A / -e (default mode) print no environment, but every process's command line: during the probe a
-    full list printed another shell's whole Bash command text (a heredoc payload included). All agents run as one
-    macOS user, so that is every agent's command text.
+  - ps -E (any cluster, -Ep, -wE), the dashless BSD E and e (ps E, ps e, eww, auxe, axeww, AE), and -e under
+    COMMAND_MODE=legacy (man ps: "-e Display the environment as well. Same as -E.") print the environment of a
+    process with no title;
+  - ps aux / -ef / -A / -e (default mode), ps A, ps U <user> print no environment, but every process's command line:
+    during the probe a full list printed another shell's whole Bash command text (a heredoc payload included). All
+    agents run as one macOS user, so that is every agent's command text.
 
   BLOCK:
     (a) pgrep / pkill with an `l` in any short-option cluster (-l, -fl, -lf, -lfi; getopt: a value letter d F G g P t
         U u takes the rest of the cluster or the next word, which is not read). pkill's leading -SIGNAL (pkill -kill,
         -HUP, -9) is a signal, not a cluster (measured: pkill -kill x exits 1, no usage error);
-    (b) ps -E in any dashed cluster; the first argument without a dash (the BSD cluster) with an e in it; -e when
-        COMMAND_MODE=legacy is set (in the command text, or in the hook's own environment);
-    (c) ps that selects beyond the caller's terminal (a / A / e / x, dashed or BSD; -u / -U / -G: one user or group
-        is every agent; -g is a process group, not that) AND shows command lines (no -c, and no -o, or an -o / -O
-        whose keywords include args or command: -O adds to the default columns, which include command) AND reaches
-        the output unfiltered.
-  What the pipeline after a flagged segment does (relax()): only counting (| wc, | grep -c / -q / -l, through tr /
-  cut / sort / uniq / head / tail / grep) or stdout to /dev/null prints no line: nothing is flagged. A grep selecting
-  lines by a non-trivial pattern (not -v, not '.') prints the lines `ps -o command= -p $(pgrep -d, -f PATTERN)` prints,
-  which is allowed: (c) is dropped, (a) and (b) stay (a selected line still carries the environment). A stdout
-  redirect to a file or stderr (> f, >&2, tee) keeps everything flagged; awk, sed, a while loop, $( ) are not read as
-  filters (E1 2026-11-28: 116 such sub-agent calls in 14 days, the message names grep).
+    (b) ps with E in a cluster, dashed or the first dashless word (the BSD cluster, read with the same letter table);
+        e in the BSD cluster; -e when COMMAND_MODE=legacy is set (in the command text, or the hook's own environment);
+    (c) ps that selects beyond the caller's terminal (A / a / x, dashed or BSD; dashed e: identical to -A; U / G, and
+        dashed -u: one user or group is every agent; -g is a process group, not that) AND shows command lines (no c
+        letter, and no o / O, or an o / O value whose keywords include args or command: O adds to the default columns,
+        which include command; the value is the rest of the cluster if any, else the next word: ps axocommand) AND
+        reaches the output unfiltered.
+  What the pipeline after a DIRECT ps / pgrep / pkill segment does (relax()): only counting (| wc, | grep -c / -q / -l
+  / -L, through tr / cut / sort / uniq / head / tail / grep) or stdout to /dev/null prints no line: nothing is
+  flagged. A grep whose every pattern is non-trivial (not -v, not '.', no -A / -B / -C context) prints the lines
+  `ps -o command= -p $(pgrep -d, -f PATTERN)` prints, which is allowed: (c) is dropped, (a) and (b) stay (a selected
+  line still carries the environment). Not relaxed: a stdout redirect to a file or stderr (> f, >&2, tee); an xargs in
+  the chain (ps eww | xargs wc -l: the words become file names and wc prints them, Viktor 55344); a payload
+  (bash -c 'ps eww >&2' | wc -l: the reasons of a shell -c / eval / find / trap segment are never dropped); awk, sed, a
+  while loop, $( ) (E1 2026-11-28: 116 such sub-agent calls in 14 days, the message names grep).
   ALLOW: pgrep -f / pkill -f without l; ps -p <pid> (any columns); ps -o pid,etime,comm (any selection); ps -c ...;
-  plain ps and ps -t <tty> (the caller's terminals: 43 rows, the agents' claude processes, measured).
+  plain ps and ps -t <tty> (the caller's terminals: the agents' claude / node / bun rows, no Bash children, measured
+  by Kernel and by Viktor 55344).
+  MODE --env-only (the main agent, Klodel 55346; the repo-shipped .claude/settings.json): (a) and (b) only, (c) is
+  a sub-agent rule.
 
 Read through the shared lexer (scripts/lib/shell_lex.py) and the tmux-kill-gate's wrapper reading (strip_wrappers,
 reviewed there: VAR= prefixes, env / command / exec / nohup / nice / time / sudo / timeout / xargs / caffeinate /
-script ... wrappers, compound keywords, redirections before the command word); sh/bash/zsh -c payloads and <<<
-here-strings, eval, find -exec, $( ) and backtick substitutions, a pipe fed to a shell, a heredoc fed to a shell
-that reads stdin (bash <<'EOF'; NOT bash script.sh <<'MSG': the body is the script's data, E1: message prose naming
-"ps aux"), the live substitutions of an unquoted heredoc body. In a command that runs an interpreter (node, python3
-...): a string a shell-running call gets (os.system('pgrep -fl x'), execSync("ps eww")) is read as a command line,
-and an argv list starting with a 'pgrep' / 'pkill' / 'ps' literal (['pgrep', '-fl', x], execFileSync('ps', ['-E']))
-is read word by word (a non-literal element is skipped); an argv list hands its output to the code, so (c) is not
-applied to it, (a) and (b) are.
+script ... wrappers, compound keywords, redirections before the command word); shell -c payloads (sh bash zsh dash
+ksh tcsh csh fish; -c -- skipped), here-strings (<<< x and the glued <<<'x') and heredocs and pipes fed to a shell
+that reads its commands from stdin, eval, trap's command text, find -exec / -execdir / -ok / -okdir, $( ) and
+backtick substitutions, the live substitutions of an unquoted heredoc body. A shell reads stdin when it has -s, or no
+operand, or the operand -, /dev/stdin, /dev/fd/0; -o / -O / +o / +O (also as a cluster's last letter) and --rcfile /
+--init-file take the next word. NOT a stdin reader: bash script.sh <<'MSG' (the body is the script's data; E1: message
+prose naming "ps aux" was the false block). Interpreter code (python3 / python3.N, node, bun, deno, ruby, perl, tsx,
+ts-node, osascript, php): a heredoc body or a here-string, an -e / -c / -p payload (also as a cluster's last letter:
+python3 -Ic, node -pe, perl -we), the text piped into an interpreter that reads stdin; in it a string a shell-running
+call gets (os.system / popen / subprocess.* / exec* / spawn*, a [fFrRbBuU] prefix allowed, args=, osascript's do shell
+script, a backtick literal, perl / ruby qx() and %x()) is read as a command line, and an argv list starting with a
+'pgrep' / 'pkill' / 'ps' literal or a path ending in one (['/bin/ps', 'eww'], execFileSync('ps', ['-E'])) is read word
+by word, all three rules included (Viktor 55344 J4: subprocess.run(['ps','aux']) prints to the output).
 
 NOT MODELLED (an ACCIDENT guard, not a boundary: same uid): a script file written earlier and run later; a value
 built at run time ($P -fl, an -o list in a variable is read as showing command lines: fail-closed); an interpreter's
 own process API (psutil, sysctl KERN_PROCARGS2, libproc); launchctl procinfo, lsof, top, Activity Monitor; ps -o
-command -p <a foreign pid> (one named process, not the list); the main channels agent (this gate is wired into the
-sub-agents only).
+command -p <a foreign pid> (one named process, not the list); a grep pattern that matches nearly every line (the
+caller's user name); in the main agent (--env-only) the list rule (c): it runs (a) and (b) only.
 
 Exit 2 + the reason on stderr = block; exit 0 = allow. Internal error or watchdog: block only when the command text
 names pgrep, pkill or ps (fail closed where it matters). Deny lines are logged to store/proc-env-gate/gate.jsonl
@@ -75,26 +87,45 @@ WATCHDOG_S = 5.0
 NAMES_RX = re.compile(r'(?<![\w.-])(pgrep|pkill|ps)(?![\w-])')
 LEGACY_RX = re.compile(r'''COMMAND_MODE=["']?legacy''', re.I)
 PGREP_ARGOPTS = 'dFGgPtUu'
-PS_ARGOPTS = 'OoGgupUt'
-PS_ALL = set('aAex')        # dashed letters selecting beyond the caller's terminal (e: identical to -A)
-PS_USER_SEL = set('uUG')    # one user / group is every agent (all run as one macOS user); -g is a process group
-PS_BSD_ALL = set('ax')
+# ps (man ps, macOS 27): value letters; the BSD cluster's u is the user FORMAT (no value), the dashed -u takes uids
+PS_VALUE_DASHED = 'OoGgptUu'
+PS_VALUE_BSD = 'OoGgptU'
 ARGS_KEYWORDS = {'args', 'command'}
+SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'tcsh', 'csh', 'fish'}
+INTERP_RX = re.compile(r'^(python(\d+(\.\d+)?)?|node|nodejs|bun|deno|ruby|perl|tsx|ts-node|osascript|php)$')
+STDIN_OPERANDS = {'-', '/dev/stdin', '/dev/fd/0'}
 # signal names pkill accepts as -SIGNAL (kill -l on macOS 27, upper or lower case, optional SIG prefix) and numbers
 SIGNALS = {
     'HUP', 'INT', 'QUIT', 'ILL', 'TRAP', 'ABRT', 'IOT', 'EMT', 'FPE', 'KILL', 'BUS', 'SEGV', 'SYS', 'PIPE', 'ALRM',
     'TERM', 'URG', 'STOP', 'TSTP', 'CONT', 'CHLD', 'TTIN', 'TTOU', 'IO', 'XCPU', 'XFSZ', 'VTALRM', 'PROF', 'WINCH',
     'INFO', 'USR1', 'USR2'}
 R_PGREP = "{} -l prints a titled process's environment with -f (npm: a session token, 11-24)"
-R_ENV = 'ps -E / BSD e / legacy -e prints process environments (tokens)'
+R_ENV = 'ps -E / BSD E or e / legacy -e prints process environments (tokens)'
 R_LIST = ('ps lists every process with its command line, unfiltered (aux / -ef / -A / -x / -u: all agents run as '
           'one user, their whole Bash command texts included)')
-# what the output of a flagged segment may pass through and still print no line of it (count_only) or only the lines
-# a pattern selects (grep_selects); anything else (awk, sed, tee, xargs, a while loop, $( )) is not modelled: flagged
+# what the output of a flagged segment may pass through and still print no line of it (count) or only the lines a
+# pattern selects; anything else (awk, sed, tee, xargs, a while loop, $( )) is not modelled: flagged
 PASS_FILTERS = {'tr', 'cut', 'sort', 'uniq', 'head', 'tail', 'rev', 'grep', 'egrep', 'fgrep'}
 GREPS = {'grep', 'egrep', 'fgrep'}
-ARGV_HEAD_RX = re.compile(r'''(['"])(pgrep|pkill|ps)\1''')
+TRIVIAL_PATTERNS = {'', '.', '^', '$', '.*', '^.*', '.*$'}
+GREP_VALUE_LETTERS = 'efmABCDd'
+GREP_CONTEXT_LETTERS = 'ABC'
+GREP_VALUE_LONG = {'regexp', 'file', 'max-count', 'after-context', 'before-context', 'context', 'devices',
+                   'directories', 'label', 'binary-files'}
+GREP_CONTEXT_LONG = {'after-context', 'before-context', 'context'}
+ARGV_HEAD_RX = re.compile(r'''(['"])((?:[^'"\s\\]*/)?(pgrep|pkill|ps))\1''')
 ARGV_NEXT_RX = re.compile(r'''\s*,\s*\[?\s*(?:(['"])((?:(?!\1)[^\\\n]|\\.){0,400})\1|([A-Za-z_][\w.\[\]]*))''')
+STR_LIT_RX = re.compile(r"""'((?:[^'\\\n]|\\.){1,4000})'|"((?:[^"\\\n]|\\.){1,4000})"|`((?:[^`\\\n]|\\.){1,4000})`""")
+# a call that hands its string argument to a shell; the literal follows it directly (an optional string prefix
+# letter pair and a keyword name before it): os.system(f"..."), subprocess.run(args='...', shell=True)
+CALL_RX = re.compile(r'(?:\b(?:system|popen|getoutput|getstatusoutput|run|call|check_call|check_output|Popen|exec|'
+                     r'execSync|spawn|spawnSync)\s*\(\s*(?:[A-Za-z_]\w*\s*=\s*)?|\b(?:system|exec)\s+|\bargs\s*=\s*|'
+                     r'\bdo\s+shell\s+script\s+)[fFrRbBuU]{0,2}$')
+QX_RX = re.compile(r'''(?:\bqx|%x)\s*(?:\(([^)\n]{1,4000})\)|\{([^}\n]{1,4000})\}|\[([^\]\n]{1,4000})\]|'''
+                   r'''([/'"|!])((?:(?!\4)[^\n]){1,4000})\4)''')
+BODY_SHELL_CALL_RX = re.compile(r'\b(?:system|popen|getoutput|getstatusoutput|execSync|spawnSync)\s*\(|'
+                                r'\bshell\s*[=:]\s*(?:True|true)\b|\bdo\s+shell\s+script\b')
+MAX_LITERALS = 2000
 
 
 def _load_tkg():
@@ -112,6 +143,10 @@ def tkg():
     if _TKG is None:
         _TKG = _load_tkg()
     return _TKG
+
+
+def _base(w):
+    return os.path.basename(w['text'])
 
 
 def _legacy(text):
@@ -157,105 +192,185 @@ def _ps_keywords(value):
 
 
 def ps_reasons(words, legacy):
-    env = False
-    sel_all = False
-    comm_only = False
-    o_given = False
-    shows_args_by_o = False
-    big_o = False
+    """One letter table for the dashed clusters and the first dashless word (the BSD cluster), Viktor 55344 J1."""
+    st = {'env': False, 'sel': False, 'comm': False, 'o': False, 'args_o': False, 'big_o': False}
     k = 0
-    first = True
     while k < len(words):
         t = words[k]['text']
+        if t.startswith('-') and len(t) > 1 and t != '--':
+            letters, bsd = t[1:], False
+        elif k == 0 and t and not t.startswith('-'):
+            letters, bsd = t, True
+        else:
+            k += 1
+            continue
         step = 1
-        if t.startswith('-') and len(t) > 1:
-            for j in range(1, len(t)):
-                ch = t[j]
-                if ch == 'E' or (ch == 'e' and legacy):
-                    env = True
-                if ch in PS_ALL or ch in PS_USER_SEL:
-                    sel_all = True
-                if ch == 'c':
-                    comm_only = True
-                if ch in PS_ARGOPTS:
-                    val = t[j + 1:]
-                    if not val:
-                        val = words[k + 1]['text'] if k + 1 < len(words) else ''
-                        step = 2
-                    if ch in 'oO':
-                        o_given = True
-                        big_o = big_o or ch == 'O'
-                        kws = _ps_keywords(val)
-                        if kws is None or kws & ARGS_KEYWORDS:
-                            shows_args_by_o = True
-                    break
-        elif first and t and not t.startswith('-'):
-            # the BSD cluster: ps aux, ps eww, ps axo pid,comm (o / O / p / t / U take the next word)
-            if 'e' in t:
-                env = True
-            if set(t) & PS_BSD_ALL:
-                sel_all = True
-            if 'c' in t:
-                comm_only = True
-            if set(t) & set('oO'):
-                o_given = True
-                big_o = big_o or 'O' in t
-                val = words[k + 1]['text'] if k + 1 < len(words) else ''
-                kws = _ps_keywords(val)
-                if kws is None or kws & ARGS_KEYWORDS:
-                    shows_args_by_o = True
-                step = 2
-            elif set(t) & set('ptUG'):
-                step = 2
-        first = False
+        values = PS_VALUE_BSD if bsd else PS_VALUE_DASHED
+        for j, ch in enumerate(letters):
+            if ch == 'E':
+                st['env'] = True
+            elif ch == 'e':
+                if bsd or legacy:
+                    st['env'] = True
+                if not bsd:
+                    st['sel'] = True  # -e is -A in the default mode
+            elif ch in 'Aax':
+                st['sel'] = True
+            elif ch == 'c':
+                st['comm'] = True
+            if ch in ('UG' if bsd else 'UGu'):
+                st['sel'] = True
+            if ch in values:
+                val = letters[j + 1:]
+                if not val:
+                    val = words[k + 1]['text'] if k + 1 < len(words) else ''
+                    step = 2
+                if ch in 'oO':
+                    st['o'] = True
+                    st['big_o'] = st['big_o'] or ch == 'O'
+                    kws = _ps_keywords(val)
+                    if kws is None or kws & ARGS_KEYWORDS:
+                        st['args_o'] = True
+                break
         k += step
     out = []
-    if env:
+    if st['env']:
         out.append(R_ENV)
-    shows_args = not comm_only and (not o_given or shows_args_by_o or big_o)
-    if sel_all and shows_args:
+    shows_args = not st['comm'] and (not st['o'] or st['args_o'] or st['big_o'])
+    if st['sel'] and shows_args:
         out.append(R_LIST)
     return out
 
 
-def segment_reasons(words, depth, legacy):
+def shell_mode(sw):
+    """('payload', text) for a shell -c, ('stdin', None) when it reads its commands from stdin, ('script', None) when
+    it runs a script operand. sw: the words from the shell on (wrappers stripped, redirections dropped)."""
+    rest = sw[1:]
+    k = 0
+    s_flag = False
+    while k < len(rest):
+        t = rest[k]['text']
+        if t == '--':
+            k += 1
+            break
+        if t in ('--rcfile', '--init-file'):
+            k += 2
+            continue
+        if t.startswith('--'):
+            k += 1
+            continue
+        if t[:1] in ('-', '+') and len(t) > 1:
+            letters = t[1:]
+            if t[0] == '-' and 'c' in letters:
+                j = k + 1
+                if j < len(rest) and rest[j]['text'] == '--':
+                    j += 1
+                return 'payload', (rest[j]['text'] if j < len(rest) else '')
+            if 's' in letters:
+                s_flag = True
+            k += 2 if letters[-1] in 'oO' else 1
+            continue
+        break
+    operands = rest[k:]
+    if s_flag or not operands or operands[0]['text'] in STDIN_OPERANDS:
+        return 'stdin', None
+    return 'script', None
+
+
+def interp_code(sw):
+    """(payload texts, reads stdin as code) for an interpreter: -c / -e / -p and a cluster ending in one of them
+    (python3 -Ic, node -pe, perl -we), --eval / --print; stdin is code with no script operand or the operand -."""
+    rest = sw[1:]
+    payloads = []
+    k = 0
+    module = False
+    while k < len(rest):
+        t = rest[k]['text']
+        if t in ('--eval', '--print') or re.fullmatch(r'-[A-Za-z]*[cep]', t):
+            if k + 1 < len(rest):
+                payloads.append(rest[k + 1]['text'])
+            k += 2
+            continue
+        if t in ('-m',) or re.fullmatch(r'-[A-Za-z]*m', t):
+            module = True
+            break
+        if t in ('-r', '--require', '--import', '--loader', '--env-file', '-W', '-X'):
+            k += 2  # an option taking the next word (node, python)
+            continue
+        if t.startswith('-') and t != '-':
+            k += 1
+            continue
+        break
+    operands = rest[k:]
+    reads = not payloads and not module and (not operands or operands[0]['text'] in STDIN_OPERANDS)
+    return payloads, reads
+
+
+def _here_strings(sw):
+    out = []
+    for k, w in enumerate(sw):
+        t = w['text']
+        if t == '<<<' and not w['quoted'] and k + 1 < len(sw):
+            out.append(tkg().unescape(sw[k + 1]['text']))
+        elif t.startswith('<<<') and len(t) > 3:
+            out.append(tkg().unescape(t[3:]))
+    return out
+
+
+def segment_reasons(words, depth, legacy, fed=None):
+    """(reasons, direct): direct is True when the reasons come from this segment's own ps / pgrep / pkill (only those
+    may be relaxed by the pipeline after them). fed: the words a pipe hands an `xargs ps ...` (appended)."""
     T = tkg()
     sw = T.strip_wrappers(words)
     if not sw:
-        return []
-    head = sw[0]
-    name = os.path.basename(head['text'])
+        return [], False
+    name = _base(sw[0])
     rest = T._drop_redirs(sw[1:])
+    if fed and name in ('ps', 'pgrep', 'pkill') and any(_base(w) == 'xargs' for w in words[:len(words) - len(sw)]):
+        rest = rest + fed
     if name in ('pgrep', 'pkill'):
-        return pgrep_reasons(name, rest)
+        return pgrep_reasons(name, rest), True
     if name == 'ps':
-        return ps_reasons(rest, legacy)
-    if name in T.SHELLS:
+        return ps_reasons(rest, legacy), True
+    if name in SHELLS:
         out = []
-        for k, w in enumerate(sw[1:]):
-            if re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', w['text']) and k + 2 < len(sw):
-                out += decide_text(sw[k + 2]['text'], depth + 1, legacy)
-                break
-        for k, w in enumerate(sw[1:-1], start=1):
-            if w['text'] == '<<<' and not w['quoted']:
-                out += decide_text(T.unescape(sw[k + 1]['text']), depth + 1, legacy)
-        return out
+        mode, payload = shell_mode([sw[0]] + rest)
+        if mode == 'payload':
+            out += decide_text(payload, depth + 1, legacy)
+            if out and _direct_payload(payload):
+                return out, True  # bash -c 'ps aux' | wc -l: the payload's output is the segment's output
+        elif mode == 'stdin':
+            for hs in _here_strings(sw):
+                out += decide_text(hs, depth + 1, legacy)
+        return out, False
     if name == 'find':
         out = []
         for k, w in enumerate(rest):
             if w['text'] in ('-exec', '-execdir', '-ok', '-okdir'):
                 end = next((m for m in range(k + 1, len(rest)) if rest[m]['text'] in (';', '+')), len(rest))
-                out += segment_reasons(rest[k + 1:end], depth + 1, legacy)
-        return out
+                out += segment_reasons(rest[k + 1:end], depth + 1, legacy)[0]
+        return out, False
     if name == 'eval':
-        return decide_text(' '.join(w['text'] for w in rest), depth + 1, legacy)
-    return []
+        return decide_text(' '.join(w['text'] for w in rest), depth + 1, legacy), False
+    if name == 'trap':
+        args = [w for w in rest if not w['text'].startswith('-')]
+        if args:
+            return decide_text(args[0]['text'], depth + 1, legacy), False
+    return [], False
 
 
-TRIVIAL_PATTERNS = {'', '.', '^', '$', '.*', '^.*', '.*$'}
-GREP_VALUE_LETTERS = 'efmABCDd'
-GREP_VALUE_LONG = {'regexp', 'file', 'max-count', 'after-context', 'before-context', 'context', 'devices',
-                   'directories', 'label', 'binary-files'}
+def _direct_payload(payload):
+    """A -c payload that is ONE ps / pgrep / pkill segment with no redirection of its stdout: its output is the shell
+    segment's output, so the pipeline after the shell may relax it (Viktor 55344 J5: a payload with >&2 may not)."""
+    T = tkg()
+    L = T.lexer()
+    lx = L.lex(payload)
+    if len(lx['segments']) != 1 or lx['heredocs']:
+        return False
+    ws = L.words(payload, lx, lx['segments'][0])
+    sw = T.strip_wrappers(ws)
+    return bool(sw) and _base(sw[0]) in ('ps', 'pgrep', 'pkill') and len(sw) == len(ws) and not _out_redirect(ws) \
+        and not any(T.REDIR_RX.match(w['text']) for w in ws)
 
 
 def _stdout_null(ws):
@@ -291,12 +406,18 @@ def _out_redirect(ws):
     return False
 
 
+# A pattern built at run time: a parameter / command / arithmetic expansion or a backtick ($USER, ${X}, $(id), $1, $$).
+# A '$' at the end or before a regex operator is an anchor (grep "sleep 30$", 'a$|b'): E1 2026-11-28, false blocks.
+RUNTIME_PATTERN_RX = re.compile(r"\$[A-Za-z_{(\[0-9@*#?!$-]|`")
+
+
 def _grep_kind(sw):
-    """'count' (prints no input line: -c / -q / -l / -L), 'select' (prints only the lines a non-trivial pattern
-    matches) or 'pass' (-v, or a match-all pattern: most lines go through)."""
+    """'count' (prints no input line: -c / -q / -l / -L), 'select' (prints only the lines its patterns match, every
+    pattern non-trivial and literal, no context lines) or 'pass' (-v, a match-all pattern, a pattern built at run time
+    such as "$USER", -A / -B / -C: most lines go through)."""
     T = tkg()
     rest = T._drop_redirs(sw[1:])
-    count = invert = False
+    count = invert = context = False
     by_opt, operands = [], []
     k = 0
     done = False
@@ -316,6 +437,8 @@ def _grep_kind(sw):
                     k += 1
                 if name in ('regexp', 'file'):
                     by_opt.append(val if name == 'regexp' else '<file>')
+                if name in GREP_CONTEXT_LONG:
+                    context = True
         elif not done and t.startswith('-') and len(t) > 1:
             for j in range(1, len(t)):
                 ch = t[j]
@@ -323,6 +446,8 @@ def _grep_kind(sw):
                     count = True
                 elif ch == 'v':
                     invert = True
+                elif ch.isdigit():
+                    context = True  # -5: GNU/BSD shorthand for -C 5
                 elif ch in GREP_VALUE_LETTERS:
                     val = t[j + 1:]
                     if not val:
@@ -330,6 +455,8 @@ def _grep_kind(sw):
                         k += 1
                     if ch in 'ef':
                         by_opt.append(val if ch == 'e' else '<file>')
+                    if ch in GREP_CONTEXT_LETTERS:
+                        context = True
                     break
         else:
             operands.append(t)
@@ -337,7 +464,8 @@ def _grep_kind(sw):
     if count:
         return 'count'
     patterns = by_opt or operands[:1]
-    if not invert and patterns and any(p not in TRIVIAL_PATTERNS for p in patterns):
+    if not invert and not context and patterns and all(p not in TRIVIAL_PATTERNS and not RUNTIME_PATTERN_RX.search(p)
+                                                       for p in patterns):
         return 'select'
     return 'pass'
 
@@ -361,10 +489,7 @@ def _pipe_chain(text, lx, idx):
 
 
 def relax(reasons, text, lx, segwords, idx):
-    """Drop what the pipeline after segment idx keeps off the output: everything when it only counts (| wc, | grep -c
-    / -q, through tr / cut / sort / uniq / head / tail / grep), the unfiltered-list reason when a grep selects lines
-    by a pattern (the same lines `ps -o command= -p $(pgrep -d, -f PATTERN)` prints, which is allowed). A stdout
-    redirect (to a file or stderr) on the flagged segment or in the chain keeps the reasons."""
+    """Drop what the pipeline after a direct ps / pgrep / pkill segment keeps off the output (see the header)."""
     if not reasons or _stdout_null(segwords[idx]):
         return []
     if _out_redirect(segwords[idx]):
@@ -378,7 +503,9 @@ def relax(reasons, text, lx, segwords, idx):
         sw = T.strip_wrappers(ws)
         if not sw:
             break
-        name = os.path.basename(sw[0]['text'])
+        if any(_base(w) == 'xargs' for w in ws[:len(ws) - len(sw)]):
+            break  # xargs hands the lines over as arguments: wc / grep print them back (Viktor 55344 J5)
+        name = _base(sw[0])
         if name == 'wc':
             return []
         if name in GREPS:
@@ -391,6 +518,30 @@ def relax(reasons, text, lx, segwords, idx):
             continue
         break
     return [r for r in reasons if r != R_LIST] if selected else reasons
+
+
+def piped_target(text, lx, segwords, idx):
+    """'shell' / 'interp' when segment idx reads the previous segment's output through a pipe and runs it as code: a
+    stdin-reading shell (also through xargs), an interpreter reading its code from stdin; else None."""
+    if idx == 0:
+        return None
+    sep = text[lx['segments'][idx - 1]['end']:lx['segments'][idx]['start']].strip()
+    if sep not in ('|', '|&'):
+        return None
+    T = tkg()
+    ws = segwords[idx]
+    sw = T.strip_wrappers(ws)
+    if not sw:
+        return None
+    name = _base(sw[0])
+    bare = [sw[0]] + T._drop_redirs(sw[1:])
+    if name in SHELLS:
+        xargs = any(_base(w) == 'xargs' for w in ws[:len(ws) - len(sw)])
+        if xargs or shell_mode(bare)[0] == 'stdin':
+            return 'shell'
+    if INTERP_RX.match(name) and interp_code(bare)[1]:
+        return 'interp'
+    return None
 
 
 def _argv_words(body, start):
@@ -412,21 +563,25 @@ def interpreter_reasons(bodies, depth, legacy):
     T = tkg()
     out = []
     for b in bodies:
+        shell_call = bool(BODY_SHELL_CALL_RX.search(b))
         for m in ARGV_HEAD_RX.finditer(b):
-            name = m.group(2)
+            name = m.group(3)
             ws = _argv_words(b, m.end())
-            if name in ('pgrep', 'pkill'):
-                out += pgrep_reasons(name, ws)
-            else:
-                # an argv list hands the output to the code (capture_output, execFileSync's return): the unfiltered
-                # list is what the code parses, not what it prints; an environment stays flagged
-                out += [r for r in ps_reasons(ws, legacy) if r != R_LIST]
-        for k, m in enumerate(T.STR_LIT_RX.finditer(b)):
-            if k >= T.MAX_LITERALS:
+            out += pgrep_reasons(name, ws) if name in ('pgrep', 'pkill') else ps_reasons(ws, legacy)
+        for k, m in enumerate(STR_LIT_RX.finditer(b)):
+            if k >= MAX_LITERALS:
                 break
             lit = next(x for x in m.groups() if x is not None)
-            if NAMES_RX.search(lit) and T.SHELL_CALL_RX.search(b[max(0, m.start() - 40):m.start()]):
+            if not NAMES_RX.search(lit):
+                continue
+            # a backtick literal runs (perl / ruby / shell); a quoted one when a shell-running call takes it, or
+            # anywhere in a body that has such a call (c = 'ps eww'; os.system(c), Viktor 55344 probe)
+            if m.group(3) is not None or shell_call or CALL_RX.search(b[max(0, m.start() - 60):m.start()]):
                 out += decide_text(T.unescape(lit.replace('\\"', '"').replace("\\'", "'")), depth + 1, legacy)
+        for m in QX_RX.finditer(b):
+            lit = next((x for x in (m.group(1), m.group(2), m.group(3), m.group(5)) if x is not None), '')
+            if NAMES_RX.search(lit):
+                out += decide_text(lit, depth + 1, legacy)
     return out
 
 
@@ -444,25 +599,41 @@ def decide_text(text, depth=0, legacy=None):
     lx = L.lex(text)
     segwords = [L.words(text, lx, seg) for seg in lx['segments']]
     reasons = []
+    bodies = []
+    runs_interp = False
     for idx, ws in enumerate(segwords):
-        reasons += relax(segment_reasons(ws, depth, legacy), text, lx, segwords, idx)
-        if T.piped_into_runner(text, lx, segwords, idx):
+        fed_words = None
+        if idx and text[lx['segments'][idx - 1]['end']:lx['segments'][idx]['start']].strip() in ('|', '|&'):
+            psw = T.strip_wrappers(segwords[idx - 1])
+            if psw and _base(psw[0]) in ('echo', 'printf'):  # what they print is their arguments; others: unknown
+                fed_words = [{'text': x, 'quoted': True} for w in psw[1:] for x in T.unescape(w['text']).split()]
+        r, direct = segment_reasons(ws, depth, legacy, fed_words)
+        reasons += relax(r, text, lx, segwords, idx) if direct else r
+        sw = T.strip_wrappers(ws)
+        if sw and INTERP_RX.match(_base(sw[0])):
+            runs_interp = True
+            payloads, _ = interp_code([sw[0]] + T._drop_redirs(sw[1:]))
+            bodies += payloads + _here_strings(sw)
+        target = piped_target(text, lx, segwords, idx)
+        if target:
             fed = ' '.join(T.unescape(w['text']) for w in segwords[idx - 1][1:])
-            reasons += decide_text(fed, depth + 1, legacy)
             prev = lx['segments'][idx - 1]
-            for h in lx['heredocs']:
-                if prev['start'] <= h['op'] < prev['end']:
-                    reasons += decide_text(text[h['bodyStart']:h['bodyEnd']], depth + 1, legacy)
+            fed_docs = [text[h['bodyStart']:h['bodyEnd']] for h in lx['heredocs'] if prev['start'] <= h['op'] < prev['end']]
+            if target == 'shell':
+                reasons += decide_text(fed, depth + 1, legacy)
+                for d in fed_docs:
+                    reasons += decide_text(d, depth + 1, legacy)
+            else:
+                bodies += [fed] + fed_docs
     # a heredoc body fed to a shell that reads its commands from stdin runs as commands; a shell running a script
-    # file (bash tools/kernel-msg.sh klodel - <<'MSG') hands the body to the script as data (E1: prose naming
-    # "ps aux" in a message body)
+    # file (bash tools/kernel-msg.sh klodel - <<'MSG') hands the body to the script as data
     for h in lx['heredocs']:
         owner = max((sg for sg in lx['segments'] if sg['start'] <= h['op'] < sg['end']),
                     key=lambda sg: sg['depth'], default=None)
         if owner is None:
             continue
         ws = T.strip_wrappers(L.words(text, lx, owner))
-        if T.shell_reads_stdin(T._drop_redirs(ws)):
+        if ws and _base(ws[0]) in SHELLS and shell_mode([ws[0]] + T._drop_redirs(ws[1:]))[0] == 'stdin':
             reasons += decide_text(text[h['bodyStart']:h['bodyEnd']], depth + 1, legacy)
     # the live substitutions of an unquoted heredoc body run as commands
     for h in lx['heredocs']:
@@ -472,17 +643,10 @@ def decide_text(text, depth=0, legacy=None):
         subs = T.body_substs(L, body)
         for inner in ([body] if subs is None else subs):  # too many to split: the whole body (stricter)
             reasons += decide_text(inner, depth + 1, legacy)
-    # interpreter code in the same command
-    runs_interp = any(T.strip_wrappers(ws) and os.path.basename(T.strip_wrappers(ws)[0]['text']) in T.INTERPRETERS
-                      for ws in segwords)
+    # interpreter code in the same command: every heredoc body (a file written here may be run here), the payloads
     if runs_interp:
-        bodies = [text[h['bodyStart']:h['bodyEnd']] for h in lx['heredocs']]
-        for ws in segwords:
-            sw = T.strip_wrappers(ws)
-            if sw and os.path.basename(sw[0]['text']) in T.INTERPRETERS:
-                for k, w in enumerate(sw[1:-1], start=1):
-                    if w['text'] in ('-e', '-c', '-p', '--eval', '--print'):
-                        bodies.append(sw[k + 1]['text'])
+        bodies += [text[h['bodyStart']:h['bodyEnd']] for h in lx['heredocs']]
+    if bodies:
         reasons += interpreter_reasons(bodies, depth, legacy)
     return reasons
 
@@ -507,6 +671,11 @@ def log_deny(command, reasons, data):
             os.close(fd)
     except Exception:
         pass
+
+
+# The main agent (Klodel 55346, card b689393d): only the environment branch, (a) and (b); the list rule (c) is a
+# sub-agent rule. Given on the hook's command line in the repo-shipped .claude/settings.json.
+ENV_ONLY_FLAG = '--env-only'
 
 
 MESSAGE = ('FOLYAMATLISTA-KAPU: a parancs folyamat-környezetet vagy a szűretlen teljes folyamatlistát írná ki ({}). '
@@ -545,6 +714,8 @@ def main():
     holder['cmd'] = cmd
     try:
         reasons = decide(cmd)
+        if ENV_ONLY_FLAG in sys.argv[1:]:
+            reasons = [r for r in reasons if r != R_LIST]
     except Exception as e:
         if not NAMES_RX.search(cmd):
             return 0

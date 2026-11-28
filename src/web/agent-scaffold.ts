@@ -2106,7 +2106,8 @@ export function ensureTmuxKillGate(name: string): boolean {
 // (ps aux / -ef / -A ...). On 2026-11-24 `pgrep -fl` printed an npm process with its environment, a session token
 // included (a titled node process: the environment fills its argument area, measured), and on 2026-11-28 it ran again
 // from a handoff text: the text rule did not hold. An ACCIDENT guard, not a boundary (same uid; the script header
-// lists what it does not see). Every sub-agent; the main agent's project settings are the owner's call.
+// lists what it does not see). Every sub-agent, all three rules. The main agent gets the environment branch only
+// ((a) and (b), `--env-only`) from the repo-shipped .claude/settings.json (Klodel 55346), not from here.
 export function agentGetsProcEnvGate(name: string): boolean {
   return name !== MAIN_AGENT_ID
 }

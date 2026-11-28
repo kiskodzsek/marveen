@@ -1,4 +1,5 @@
-// Card b689393d (Klodel 55342, Viktor 51181): the process-environment gate reaches every sub-agent. The hook's own
+// Card b689393d (Klodel 55342, Viktor 51181): the process-environment gate reaches every sub-agent, and the main
+// agent its environment branch (Klodel 55346). The hook's own
 // behaviour is tested in scripts/hooks/proc-env-gate_test.py; here: the wiring, and that the command the scaffold
 // writes really blocks when Claude Code runs it -- the 2026-11-24 / 2026-11-28 shape `pgrep -fl` included.
 import { describe, it, expect, afterEach } from 'vitest'
@@ -94,6 +95,20 @@ describe('proc env gate wiring (b689393d)', () => {
   it('leaves the main agent and a never-spawned agent alone', () => {
     expect(ensureProcEnvGate(MAIN_AGENT_ID)).toBe(false)
     expect(ensureProcEnvGate(TEST_AGENT)).toBe(false)
+  })
+
+  it('the main agent: the repo-shipped project settings carry the environment branch only (Klodel 55346)', () => {
+    const project = JSON.parse(readFileSync(join(PROJECT_ROOT, '.claude', 'settings.json'), 'utf-8'))
+    const entries = mine(ptu(project))
+    expect(entries).toHaveLength(1)
+    expect(entries[0].matcher).toBe('Bash')
+    expect(entries[0].hooks[0].timeout).toBe(10)
+    const command = entries[0].hooks[0].command
+    expect(command).toBe('python3 "$CLAUDE_PROJECT_DIR/scripts/hooks/proc-env-gate.py" --env-only')
+    expect(runHook(command, 'pgrep -fl vitest')).toBe(2)
+    expect(runHook(command, 'ps eww -p 123')).toBe(2)
+    expect(runHook(command, 'ps aux')).toBe(0)
+    expect(runHook(command, 'ps -p 123 -o pid=,etime=,comm=')).toBe(0)
   })
 
   it('the spawn path and the boot migration both call it', () => {

@@ -119,6 +119,71 @@ BLOCK = [
     'ps axo pid,command',
     'ps -A -o "$FMT"',
     'ps -p 1 -A',
+    # Viktor 55344 J1: the BSD cluster reads the dashed letter table (E, A, U, o value glued)
+    'ps E -p 1',
+    'ps AE | grep node',
+    'ps axE | grep node',
+    'ps A',
+    'ps axocommand',
+    'ps axopid,args',
+    'ps U klodel',
+    'ps Ue klodel',
+    # J2: a stdin-reading shell with value options, /dev/stdin, -c --, a glued here-string, trap, more shells
+    "bash -euo pipefail <<'EOF'\nps eww\nEOF",
+    "bash -o pipefail <<'EOF'\npgrep -fl node\nEOF",
+    "bash -O extglob <<'EOF'\nps -E -p 1\nEOF",
+    "bash --rcfile /dev/null <<'EOF'\nps eww\nEOF",
+    "bash /dev/stdin <<'EOF'\nps eww\nEOF",
+    "bash - <<'EOF'\nps eww\nEOF",
+    "printf 'ps eww\\n' | bash -euo pipefail",
+    "cat <<'EOF' | bash -euo pipefail\nps eww\nEOF",
+    "bash -c -- 'ps eww'",
+    "bash <<<'ps eww'",
+    "trap 'ps eww' EXIT",
+    "fish -c 'ps eww'",
+    "tcsh -c 'pgrep -fl x'",
+    # J3: interpreter code
+    "python3 -Ic \"import os; os.system('ps eww')\"",
+    "node -pe \"require('child_process').execSync('ps eww').toString()\"",
+    "perl -we 'system(\"ps eww\")'",
+    "python3 -c \"import subprocess; subprocess.run(['/bin/ps','eww'])\"",
+    "python3 -c \"import subprocess; subprocess.run(['/usr/bin/pgrep','-fl','x'])\"",
+    "python3 -c \"import os; x='y'; os.system(f'pgrep -fl {x}')\"",
+    "python3 -c \"import subprocess; subprocess.run(args='ps eww', shell=True)\"",
+    "echo \"import os; os.system('ps eww')\" | python3",
+    "python3 - <<< \"import os; os.system('ps eww')\"",
+    "ruby -e 'puts `ps eww`'",
+    "perl -e 'print qx(ps eww)'",
+    "osascript -e 'do shell script \"ps eww\"'",
+    "/opt/homebrew/bin/python3.15 -c \"import os; os.system('ps eww')\"",
+    "python3 -c \"import os; c='ps eww'; os.system(c)\"",
+    "python3 -c \"import subprocess; subprocess.run(f'ps eww'.split())\"",
+    # J4 (A): an argv list prints when the code prints it, and is read like the shell form
+    "python3 -c \"import subprocess; subprocess.run(['ps','aux'])\"",
+    "python3 -c \"import subprocess; print(subprocess.check_output(['ps','-ef']).decode())\"",
+    "node -e \"require('child_process').spawnSync('ps',['aux'],{stdio:'inherit'})\"",
+    "python3 - <<'PY'\nimport subprocess\nout = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True).stdout\nPY",
+    # J5: xargs in the chain, a payload redirect, grep narrowing (all patterns, no context, no run-time pattern)
+    'ps eww | xargs wc -l',
+    'ps aux | xargs grep -c node',
+    "bash -c 'ps eww >&2' | wc -l",
+    "bash -c 'ps aux; ps eww' | wc -l",
+    'ps aux | grep -e vitest -e .',
+    'ps aux | grep -C 500 vitest',
+    'ps aux | grep -A3 node',
+    'ps aux | grep -5 node',
+    'ps aux | grep "$USER"',
+    'ps aux | grep "a${X}"',
+    'ps aux | grep "$(id -un)"',
+    'ps aux | grep "$1"',
+    'ps aux | grep "x$"$Y',
+    'ps aux | grep "$$"',
+    "ps aux | grep '`id`'",
+    'echo eww | xargs ps',
+    # V13: find's other exec forms
+    'find . -name x -execdir pgrep -fl x \\;',
+    'find . -name x -ok ps eww \\;',
+    'find . -name x -okdir ps aux \\;',
     # interpreter code in the same command
     "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['pgrep', '-fl', 'x'])\nPY",
     "python3 -c \"import os; os.system('pgrep -fl x')\"",
@@ -127,6 +192,8 @@ BLOCK = [
     "python3 - <<'PY'\nimport subprocess\nsubprocess.check_output(['ps', 'auxe'])\nPY",
 ]
 ALLOW = [
+    'ps -axo pid,etime,command | grep "[s]leep 30$" | head',  # E1: a trailing $ is an anchor
+    "ps -Ao pid,command | grep -E 'mutate-copy-|[/]bin/sleep 3417$' | grep -v grep | cut -c1-200",
     'pgrep -f vitest',
     'pgrep -f 1128b | wc -l',
     'pgrep -fx node',
@@ -190,12 +257,22 @@ ALLOW = [
     'ps aux > /dev/null',
     '>/dev/null pgrep -fl x',
     'pgrep -fl x &>/dev/null',
+    # J1 / J2 / V01 / V05 / V15 / J5 allowed sides
+    'ps axocomm',
+    'ps Ao pid,comm',
+    'ps axco command',
+    "bash -c 'ps aux' | wc -l",
+    'pgrep -u -l -f x',
+    'ps -p 1 -u -E -o pid,comm',
+    'ps aux | grep -l node',
+    'ps eww -p 1 | grep -L x',
+    'pgrep -f x | xargs ps -o pid,comm -p',
+    'grep -lE pat files | xargs ps -o pid,comm',  # a producer's own options are not what it prints
+    "bash -euo pipefail tools/x.sh <<'MSG'\nps eww\nMSG",
+    "bash -o pipefail tools/kernel-msg.sh klodel - <<'MSG'\nps aux\nMSG",
     # a heredoc is data for a script a shell runs, code only for a shell reading stdin
     "bash tools/kernel-msg.sh klodel - <<'MSG'\npgrep -fl is banned, and ps aux too\nMSG",
     "bash tools/shared-append.sh shared/x.md <<'TXT'\n(pgrep/pkill -l, ps aux/-ef/eww/-E)\nTXT",
-    # an argv list hands the list to the code
-    "python3 - <<'PY'\nimport subprocess\nout = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True).stdout\nPY",
-    "python3 -c \"import subprocess; subprocess.run(['ps','-A','-o','pid=,command='],capture_output=True)\"",
 ]
 
 bad = 0
@@ -209,6 +286,13 @@ for c in ALLOW:
     if r:
         bad += 1
         print(f'FAIL allow: {c!r} blocked: {r}')
+import shlex  # noqa: E402
+deep = 'ps aux'
+for _ in range(g.MAX_DEPTH + 2):
+    deep = 'eval ' + shlex.quote(deep)
+if not g.decide(deep):
+    bad += 1
+    print('FAIL block: nesting past MAX_DEPTH passed (V28)')
 print(f'table: {len(BLOCK)} block + {len(ALLOW)} allow rows, {bad} failure(s)')
 
 
@@ -266,6 +350,24 @@ for payload in ('not json', json.dumps({'tool_name': 'Read', 'tool_input': {'fil
     if p.returncode != 0:
         bad += 1
         print(f'FAIL hook: {payload[:40]!r} blocked')
+# --env-only (the main agent, Klodel 55346): the environment branch (a) / (b) blocks, the list rule (c) does not
+def ehook(cmd):
+    p = subprocess.run([sys.executable, '-I', TGATE, '--env-only'], input=json.dumps(
+        {'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': '/nonexistent'}),
+        capture_output=True, text=True, env=env, timeout=30)
+    return p.returncode, p.stderr
+
+
+for _cmd, _want in (('pgrep -fl vitest', 2), ('pkill -lf x', 2), ('ps eww -p 1', 2), ('ps E -p 1', 2), ('ps auxe', 2),
+                    ('ps -Ep 1', 2), ('ps aux; ps eww', 2), ('bash -c "ps -E"', 2),
+                    ('python3 -c "import subprocess; subprocess.run([\'ps\',\'eww\'])"', 2),
+                    ('ps aux', 0), ('ps -ef', 0), ('ps A', 0), ('ps axocommand', 0),
+                    ('python3 -c "import subprocess; subprocess.run([\'ps\',\'aux\'])"', 0),
+                    ('ps -p 1 -o pid=,etime=,comm=', 0), ('pgrep -f vitest', 0), ('git status', 0)):
+    rc, err = ehook(_cmd)
+    if rc != _want or (_want == 2 and 'FOLYAMATLISTA-KAPU' not in err):
+        bad += 1
+        print(f'FAIL env-only: {_cmd!r} -> rc {rc}, want {_want} {err!r}')
 # the deny log never follows a symlink (O_NOFOLLOW): the block stands, the link target stays empty
 victim = os.path.join(tree, 'victim.txt')
 open(victim, 'w').close()
@@ -322,6 +424,7 @@ else:
             ['ps', '-E', '-p', P2], ['ps', '-Ep', P2], ['ps', 'e', '-p', P2], ['ps', 'eww', '-p', P2],
             ['ps', '-wE', '-p', P2], ['ps', 'auxe'], ['ps', 'axeww'], ['env', 'COMMAND_MODE=legacy', 'ps', '-e', '-p', P2],
             ['ps', '-E', '-p', P1], ['ps', 'aux'], ['ps', '-ef'], ['ps', '-A'], ['ps', '-e', '-p', P2],
+            ['ps', 'E', '-p', P2], ['ps', 'AE'], ['ps', 'axE'], ['ps', 'A'], ['ps', 'U', os.environ.get('USER', 'x')],
         ]
         safe = [
             ['pgrep', '-f', tag1], ['pgrep', '-f', tag2], ['ps', '-p', P1], ['ps', '-p', P2],
