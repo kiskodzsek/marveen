@@ -199,6 +199,10 @@ jobs:
       # TMUXKILLGATE1115 (card ad7edaec, Viktor 43117): no agent shell stops the LIVE tmux server or an agent's
       # session; TMUX_TMPDIR does not isolate, only -L/-S. Hermetic: commands are text only, no tmux call.
       - run: python3 -I scripts/hooks/tmux-kill-gate_test.py
+      # PROCENVGATE1128 (card b689393d, Viktor 51181): no agent shell prints process environments (pgrep/pkill -l,
+      # ps -E / BSD e) or the unfiltered full process list. Hermetic table + hook protocol; the env-marker ground truth
+      # runs on macOS with node only (skipped on ubuntu).
+      - run: python3 -I scripts/hooks/proc-env-gate_test.py
       # BIGREADGATE1118 (card b073a7e3): a Read without `limit` of a text file over 20 KiB is stopped once with a
       # hint; an explicit limit goes through; the gate fails open. Hermetic: a synthetic tree outside /tmp.
       - run: python3 -I scripts/hooks/big-read-gate_test.py

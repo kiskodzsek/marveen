@@ -892,6 +892,7 @@ export function writeAgentSettingsFromProfile(name: string, profile: ProfileTemp
   if (agentGetsRevocationNote(name)) injectRevocationNote(existing)
   if (agentGetsProdTreeWriteGate(name)) injectProdTreeWriteGate(existing)
   if (agentGetsTmuxKillGate(name)) injectTmuxKillGate(existing)
+  if (agentGetsProcEnvGate(name)) injectProcEnvGate(existing)
   if (agentGetsBigReadGate(name)) injectBigReadGate(existing)
   atomicWriteFileSync(settingsPath, JSON.stringify(existing, null, 2))
   // Card d4180ec8: no hook kill switch survives a spawn, in this file or the agent's other two (ensureNoHookKillSwitch).
@@ -2096,6 +2097,52 @@ export function ensureTmuxKillGate(name: string): boolean {
   if (hookEntriesSettled(settings, 'PreToolUse', 'tmux-kill-gate.py', injectTmuxKillGate)) return false
   if (isUnsafeHookCommand(command)) return false
   injectTmuxKillGate(settings)
+  atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2))
+  return true
+}
+
+// Card b689393d (Klodel 55342, Viktor 51181): the process-environment gate. An agent shell does not print process
+// environments (pgrep/pkill -l, ps -E, BSD e, legacy -e) nor the unfiltered full process list with command lines
+// (ps aux / -ef / -A ...). On 2026-11-24 `pgrep -fl` printed an npm process with its environment, a session token
+// included (a titled node process: the environment fills its argument area, measured), and on 2026-11-28 it ran again
+// from a handoff text: the text rule did not hold. An ACCIDENT guard, not a boundary (same uid; the script header
+// lists what it does not see). Every sub-agent; the main agent's project settings are the owner's call.
+export function agentGetsProcEnvGate(name: string): boolean {
+  return name !== MAIN_AGENT_ID
+}
+
+export function injectProcEnvGate(existing: Record<string, unknown>): void {
+  const hooks = (existing.hooks && typeof existing.hooks === 'object'
+    ? existing.hooks
+    : (existing.hooks = {})) as Record<string, unknown>
+  const command = pythonHookCommand(join(PROJECT_ROOT, 'scripts', 'hooks', 'proc-env-gate.py'))
+  // Registration guard: a /tmp or missing path must never enter shared settings.
+  if (isUnsafeHookCommand(command)) return
+  // timeout 10 s above the gate's internal 5 s watchdog
+  const entry = {
+    matcher: 'Bash',
+    hooks: [{ type: 'command', command, timeout: 10 }],
+  }
+  const prev = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : []
+  // One canonical entry: a prior one under another matcher or with a stale command is a gate that never fires.
+  hooks.PreToolUse = [
+    ...prev.filter((e) => !JSON.stringify(e).includes('proc-env-gate.py')),
+    entry,
+  ]
+}
+
+// Idempotent migration for the running fleet (same shape as ensureTmuxKillGate). Returns true if written; a settings
+// file that is not there is not created (a never-spawned agent gets the hook on its first spawn).
+export function ensureProcEnvGate(name: string): boolean {
+  if (!agentGetsProcEnvGate(name)) return false
+  const settingsPath = agentSettingsPath(name)
+  if (!existsSync(settingsPath)) return false
+  let settings: Record<string, unknown> = {}
+  try { settings = JSON.parse(readRegularFileSync(settingsPath)) } catch { return false }
+  const command = pythonHookCommand(join(PROJECT_ROOT, 'scripts', 'hooks', 'proc-env-gate.py'))
+  if (hookEntriesSettled(settings, 'PreToolUse', 'proc-env-gate.py', injectProcEnvGate)) return false
+  if (isUnsafeHookCommand(command)) return false
+  injectProcEnvGate(settings)
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2))
   return true
 }
