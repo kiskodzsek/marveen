@@ -22,6 +22,13 @@ BLOCK = [
     'tmux kill-server',
     'TMUX_TMPDIR=/private/tmp/iso tmux kill-server',
     'env TMUX_TMPDIR=/x tmux kill-server',
+    # Viktor 55361 J1: a quoted VALUE keeps the word an assignment prefix (NAME= unquoted in the source)
+    'FOO="1" tmux kill-server',
+    'TMUX_TMPDIR="/private/tmp/iso" tmux kill-server',
+    "TMUX_TMPDIR='x' FOO=1 tmux kill-server",
+    'A=$\'b\' tmux kill-server',
+    'arch -arch arm64 tmux kill-server',  # 55361: -arch takes a value
+    'arch -d DYLD_X -arch x86_64 tmux kill-server',
     'tmux kill-ser',
     'tmux -L default kill-server',
     f'tmux -S /private/tmp/tmux-{UID}/default kill-server',
@@ -301,6 +308,9 @@ for _k in ('tmux kill-server', 'tmux kill-session -t agent-x', 'pkill tmux'):
         f'case x in a) ls;; b|c) {_k};; esac',
     ]
 ALLOW = [
+    # a fully quoted "FOO=1" (or F"OO"=1) is the command NAME in bash, not an assignment: tmux is its argument (55361 J1)
+    '"FOO=1" tmux kill-server',
+    'F"OO"=1 tmux kill-server',
     'tmux -L kernelprobe kill-server',
     'tmux -Lkernelprobe kill-server',
     'tmux -S /private/tmp/claude-501/iso.sock kill-server',

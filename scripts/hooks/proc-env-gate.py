@@ -31,9 +31,11 @@ work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
         reaches the output unfiltered.
   What the pipeline after a DIRECT ps / pgrep / pkill segment does (relax()): only counting (| wc, | grep -c / -q / -l
   / -L, through tr / cut / sort / uniq / head / tail / grep) or stdout to /dev/null prints no line: nothing is
-  flagged. A grep whose every pattern is non-trivial (not -v, not '.', no -A / -B / -C context) prints the lines
+  flagged. A grep whose every pattern is non-trivial (not -v, not -z / --null-data: one record, every line; not '.',
+  no -A / -B / -C context; long options by their unique prefix: --invert) prints the lines
   `ps -o command= -p $(pgrep -d, -f PATTERN)` prints, which is allowed: (c) is dropped, (a) and (b) stay (a selected
-  line still carries the environment). Not relaxed: a stdout redirect to a file or stderr (> f, >&2, tee); an xargs in
+  line still carries the environment). Not relaxed: a stdout redirect to a file or stderr (> f, >&2, tee; also glued to
+  a word: ps eww>&2, Viktor 55361); an xargs in
   the chain (ps eww | xargs wc -l: the words become file names and wc prints them, Viktor 55344); a payload
   (bash -c 'ps eww >&2' | wc -l: the reasons of a shell -c / eval / find / trap segment are never dropped); awk, sed, a
   while loop, $( ) (E1 2026-11-28: 116 such sub-agent calls in 14 days, the message names grep).
@@ -44,26 +46,39 @@ work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
   a sub-agent rule.
 
 Read through the shared lexer (scripts/lib/shell_lex.py) and the tmux-kill-gate's wrapper reading (strip_wrappers,
-reviewed there: VAR= prefixes, env / command / exec / nohup / nice / time / sudo / timeout / xargs / caffeinate /
-script ... wrappers, compound keywords, redirections before the command word); shell -c payloads (sh bash zsh dash
+reviewed there: VAR= prefixes, decided on the raw text: FOO="1" is one, "FOO=1" a command name; env / command /
+exec / nohup / nice / time / sudo / timeout / xargs / caffeinate / arch / script ... wrappers, compound keywords,
+redirections before the command word); shell -c payloads (sh bash zsh dash
 ksh tcsh csh fish; -c -- skipped), here-strings (<<< x and the glued <<<'x') and heredocs and pipes fed to a shell
 that reads its commands from stdin, eval, trap's command text, find -exec / -execdir / -ok / -okdir, $( ) and
 backtick substitutions, the live substitutions of an unquoted heredoc body. A shell reads stdin when it has -s, or no
 operand, or the operand -, /dev/stdin, /dev/fd/0; -o / -O / +o / +O (also as a cluster's last letter) and --rcfile /
 --init-file take the next word. NOT a stdin reader: bash script.sh <<'MSG' (the body is the script's data; E1: message
 prose naming "ps aux" was the false block). Interpreter code (python3 / python3.N, node, bun, deno, ruby, perl, tsx,
-ts-node, osascript, php): a heredoc body or a here-string, an -e / -c / -p payload (also as a cluster's last letter:
-python3 -Ic, node -pe, perl -we), the text piped into an interpreter that reads stdin; in it a string a shell-running
-call gets (os.system / popen / subprocess.* / exec* / spawn*, a [fFrRbBuU] prefix allowed, args=, osascript's do shell
-script, a backtick literal, perl / ruby qx() and %x()) is read as a command line, and an argv list starting with a
-'pgrep' / 'pkill' / 'ps' literal or a path ending in one (['/bin/ps', 'eww'], execFileSync('ps', ['-E'])) is read word
-by word, all three rules included (Viktor 55344 J4: subprocess.run(['ps','aux']) prints to the output).
+ts-node, osascript, php), read with each interpreter's own option table (INTERP_OPTS; Viktor 55361 J2: perl -W / -p
+are switches, python -W takes a value): a heredoc body or a here-string, a code option's value (python3 -Ic, node
+-pe, perl -we, perl -p -e, node --eval=X), the text piped into an interpreter that reads stdin; in it a string a
+shell-running call gets (os.system / popen / subprocess.* / exec* / spawn*, exec(, JXA doShellScript, a [fFrRbBuU]
+prefix allowed, args=, osascript's do shell script, a backtick literal, perl / ruby qx() and %x()) is read as a
+command line, an argv list starting with a 'pgrep' / 'pkill' / 'ps' literal or a path ending in one
+(['/bin/ps', 'eww'], execFileSync('ps', ['-E'])) is read word by word, all three rules included (Viktor 55344 J4:
+subprocess.run(['ps','aux']) prints to the output; a non-literal element such as str(pid) fills its place), and an
+argv list running a shell with -c (['bash', '-c', X]) hands X over as a command line. What echo / printf (a %
+format: its arguments) or a here-string feed an xargs ps / pgrep is read as its arguments (xargs -I R: in R's place).
 
 NOT MODELLED (an ACCIDENT guard, not a boundary: same uid): a script file written earlier and run later; a value
 built at run time ($P -fl, an -o list in a variable is read as showing command lines: fail-closed); an interpreter's
 own process API (psutil, sysctl KERN_PROCARGS2, libproc); launchctl procinfo, lsof, top, Activity Monitor; ps -o
 command -p <a foreign pid> (one named process, not the list); a grep pattern that matches nearly every line (the
-caller's user name); in the main agent (--env-only) the list rule (c): it runs (a) and (b) only.
+caller's user name); in the main agent (--env-only) the list rule (c): it runs (a) and (b) only. Measured to pass by
+Viktor 55361's fresh probe (probe_peg2 labels in brackets), rare: a process substitution run as a script or stdin
+(bash <(...), bash < <(...), . <(...)) [shell_procsub_as_script, shell_stdin_from_procsub, shell_dot_procsub];
+source /dev/stdin <<< [shell_source_dev_stdin]; a heredoc / here-string glued to the shell word (bash<<'EOF',
+bash<<<'...') [shell_glued_heredoc, shell_glued_herestring]; a file written and run in the same command
+[shell_written_here_then_run_borderline]; awk system() / getline [interp_awk_system, interp_awk_getline_list];
+perl open(... "ps eww |") [interp_perl_open_pipe]; shlex.split [interp_py_shlex_split];
+asyncio.create_subprocess_shell [interp_py_create_subprocess_shell]; Ruby Open3 [interp_ruby_open3_capture2];
+php -r and deno (no php on the machine).
 
 Exit 2 + the reason on stderr = block; exit 0 = allow. Internal error or watchdog: block only when the command text
 names pgrep, pkill or ps (fail closed where it matters). Deny lines are logged to store/proc-env-gate/gate.jsonl
@@ -114,6 +129,7 @@ GREP_VALUE_LONG = {'regexp', 'file', 'max-count', 'after-context', 'before-conte
                    'directories', 'label', 'binary-files'}
 GREP_CONTEXT_LONG = {'after-context', 'before-context', 'context'}
 ARGV_HEAD_RX = re.compile(r'''(['"])((?:[^'"\s\\]*/)?(pgrep|pkill|ps))\1''')
+ARGV_SHELL_RX = re.compile(r'''(['"])((?:[^'"\s\\]*/)?(sh|bash|zsh|dash|ksh|tcsh|csh|fish))\1''')
 ARGV_NEXT_RX = re.compile(r'''\s*,\s*\[?\s*(?:(['"])((?:(?!\1)[^\\\n]|\\.){0,400})\1|([A-Za-z_][\w.\[\]]*))''')
 STR_LIT_RX = re.compile(r"""'((?:[^'\\\n]|\\.){1,4000})'|"((?:[^"\\\n]|\\.){1,4000})"|`((?:[^`\\\n]|\\.){1,4000})`""")
 # a call that hands its string argument to a shell; the literal follows it directly (an optional string prefix
@@ -123,7 +139,8 @@ CALL_RX = re.compile(r'(?:\b(?:system|popen|getoutput|getstatusoutput|run|call|c
                      r'\bdo\s+shell\s+script\s+)[fFrRbBuU]{0,2}$')
 QX_RX = re.compile(r'''(?:\bqx|%x)\s*(?:\(([^)\n]{1,4000})\)|\{([^}\n]{1,4000})\}|\[([^\]\n]{1,4000})\]|'''
                    r'''([/'"|!])((?:(?!\4)[^\n]){1,4000})\4)''')
-BODY_SHELL_CALL_RX = re.compile(r'\b(?:system|popen|getoutput|getstatusoutput|execSync|spawnSync)\s*\(|'
+BODY_SHELL_CALL_RX = re.compile(r'\b(?:system|popen|getoutput|getstatusoutput|execSync|spawnSync|exec|doShellScript)'
+                                r'\s*\(|'
                                 r'\bshell\s*[=:]\s*(?:True|true)\b|\bdo\s+shell\s+script\b')
 MAX_LITERALS = 2000
 
@@ -277,28 +294,95 @@ def shell_mode(sw):
     return 'script', None
 
 
+# Per interpreter (Viktor 55361 J2: -W / -X take a value only in python, -p is code only in node, perl -p -e is a loop
+# switch and then code). For a short-option cluster: CODE letters take the rest of the cluster or the next word as code,
+# VALUE letters the rest or the next word as a value, ATTACHED letters only the rest of the cluster (a value glued to
+# them, never the next word); any other letter is a switch. LONG: long options; MODULE: the code is a module (python -m);
+# GLUE: a code letter may carry its code glued (python3 -c'x', perl -e'x'); node takes the next word only (node -pe X).
+INTERP_OPTS = {
+    'python': {'glue': True, 'code': 'c', 'value': 'WX', 'attached': '', 'module': 'm',
+               'long_code': (), 'long_value': ('--check-hash-based-pycs',)},
+    'node': {'glue': False, 'code': 'ep', 'value': 'r', 'attached': '', 'module': '',
+             'long_code': ('--eval', '--print'),
+             'long_value': ('--require', '--import', '--loader', '--experimental-loader', '--env-file', '--input-type',
+                            '--conditions', '--title', '--inspect-port')},
+    'perl': {'glue': True, 'code': 'eE', 'value': 'IM', 'attached': 'il0xdDCmV', 'module': '',
+             'long_code': (), 'long_value': ()},
+    'ruby': {'glue': True, 'code': 'e', 'value': 'IrCE', 'attached': 'WxiK0F', 'module': '', 'long_code': (),
+             'long_value': ('--encoding', '--external-encoding', '--internal-encoding')},
+    'osascript': {'glue': False, 'code': 'e', 'value': 'ls', 'attached': '', 'module': '',
+                  'long_code': (), 'long_value': ()},
+    'php': {'glue': True, 'code': 'rBRE', 'value': 'dcfFz', 'attached': '', 'module': '',
+            'long_code': (), 'long_value': ()},
+}
+
+
+def _interp_family(name):
+    if name.startswith('python'):
+        return 'python'
+    if name in ('node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node'):
+        return 'node'
+    return name if name in INTERP_OPTS else None
+
+
 def interp_code(sw):
-    """(payload texts, reads stdin as code) for an interpreter: -c / -e / -p and a cluster ending in one of them
-    (python3 -Ic, node -pe, perl -we), --eval / --print; stdin is code with no script operand or the operand -."""
+    """(payload texts, reads stdin as code) for an interpreter, read with its own option table (INTERP_OPTS): a code
+    option's value (python3 -Ic X, node -pe X, perl -we X, perl -p -e X, node --eval=X) is a payload; stdin is code
+    with no script operand or the operand -, /dev/stdin, /dev/fd/0. An interpreter with no table: every later word is
+    also read as code (the stricter reading)."""
     rest = sw[1:]
+    fam = _interp_family(_base(sw[0]))
+    if fam is None:
+        return [w['text'] for w in rest], True
+    o = INTERP_OPTS[fam]
     payloads = []
     k = 0
     module = False
     while k < len(rest):
         t = rest[k]['text']
-        if t in ('--eval', '--print') or re.fullmatch(r'-[A-Za-z]*[cep]', t):
-            if k + 1 < len(rest):
-                payloads.append(rest[k + 1]['text'])
-            k += 2
-            continue
-        if t in ('-m',) or re.fullmatch(r'-[A-Za-z]*m', t):
-            module = True
+        if t == '--':
+            k += 1
             break
-        if t in ('-r', '--require', '--import', '--loader', '--env-file', '-W', '-X'):
-            k += 2  # an option taking the next word (node, python)
+        if t.startswith('--'):
+            name, eq, val = t.partition('=')
+            if name in o['long_code']:
+                if eq:
+                    payloads.append(val)
+                    k += 1
+                else:
+                    if k + 1 < len(rest):
+                        payloads.append(rest[k + 1]['text'])
+                    k += 2
+                continue
+            k += 1 if eq or name not in o['long_value'] else 2
             continue
         if t.startswith('-') and t != '-':
-            k += 1
+            step = 1
+            for j in range(1, len(t)):
+                ch = t[j]
+                glued = t[j + 1:]
+                if ch in o['code']:
+                    if glued and o['glue']:
+                        payloads.append(glued)
+                        break
+                    if k + 1 < len(rest) and step == 1:
+                        payloads.append(rest[k + 1]['text'])
+                        step = 2
+                    if o['glue']:
+                        break
+                    continue  # node -pe X: both letters name the next word (node takes no glued value)
+                if ch in o['module']:
+                    module = True
+                    break
+                if ch in o['value']:
+                    if not glued:
+                        step = 2
+                    break
+                if ch in o['attached']:
+                    break
+            if module:
+                break
+            k += step
             continue
         break
     operands = rest[k:]
@@ -317,6 +401,35 @@ def _here_strings(sw):
     return out
 
 
+def _xargs_placeholder(wrap):
+    """The replace-string of an xargs among the wrapper words (-I R, -IR, -J R, -JR, -i / --replace: {}), or None."""
+    for k, w in enumerate(wrap):
+        if _base(w) != 'xargs':
+            continue
+        for j in range(k + 1, len(wrap)):
+            t = wrap[j]['text']
+            if t in ('-I', '-J') and j + 1 < len(wrap):
+                return wrap[j + 1]['text']
+            if (t.startswith('-I') or t.startswith('-J')) and len(t) > 2:
+                return t[2:]
+            if t == '-i' or t.startswith('--replace'):
+                return t.partition('=')[2] or '{}'
+    return None
+
+
+def _printed_words(psw):
+    """What echo / printf print (their arguments), split into words: echo's -n / -e / -E flags dropped; printf with a
+    % format prints its arguments, without one the format itself (Viktor 55361: printf '%s\\n' eww | xargs ps)."""
+    T = tkg()
+    args = [T.unescape(w['text']) for w in psw[1:]]
+    if _base(psw[0]) == 'echo':
+        while args and re.fullmatch(r'-[neE]+', args[0]):
+            args = args[1:]
+    elif args:
+        args = args[1:] if '%' in args[0] and len(args) > 1 else [re.sub(r'%[a-z]|\\n', ' ', args[0])]
+    return [{'text': x, 'quoted': True} for a in args for x in a.split()]
+
+
 def segment_reasons(words, depth, legacy, fed=None):
     """(reasons, direct): direct is True when the reasons come from this segment's own ps / pgrep / pkill (only those
     may be relaxed by the pipeline after them). fed: the words a pipe hands an `xargs ps ...` (appended)."""
@@ -326,8 +439,16 @@ def segment_reasons(words, depth, legacy, fed=None):
         return [], False
     name = _base(sw[0])
     rest = T._drop_redirs(sw[1:])
-    if fed and name in ('ps', 'pgrep', 'pkill') and any(_base(w) == 'xargs' for w in words[:len(words) - len(sw)]):
-        rest = rest + fed
+    wrap = words[:len(words) - len(sw)]
+    if name in ('ps', 'pgrep', 'pkill') and any(_base(w) == 'xargs' for w in wrap):
+        if not fed:  # xargs pgrep <<< '-fl node': the here-string is xargs's input (Viktor 55361 probe)
+            fed = [{'text': x, 'quoted': True} for h in _here_strings(words) for x in h.split()]
+        if fed:
+            ph = _xargs_placeholder(wrap)
+            if ph and any(ph in w['text'] for w in rest):  # xargs -I{} ps {}: the input replaces the placeholder
+                rest = [x for w in rest for x in (fed if ph in w['text'] else [w])]
+            else:
+                rest = rest + fed
     if name in ('pgrep', 'pkill'):
         return pgrep_reasons(name, rest), True
     if name == 'ps':
@@ -367,10 +488,34 @@ def _direct_payload(payload):
     lx = L.lex(payload)
     if len(lx['segments']) != 1 or lx['heredocs']:
         return False
-    ws = L.words(payload, lx, lx['segments'][0])
+    ws = T.lex_words(payload, lx, lx['segments'][0])
     sw = T.strip_wrappers(ws)
     return bool(sw) and _base(sw[0]) in ('ps', 'pgrep', 'pkill') and len(sw) == len(ws) and not _out_redirect(ws) \
         and not any(T.REDIR_RX.match(w['text']) for w in ws)
+
+
+def _redir_match(w):
+    """REDIR_RX's match for a redirection word, also one glued to a word (ps eww>&2, ps eww>/dev/null: the lexer keeps
+    them one word; Viktor 55361 J3): the first unquoted, unescaped < or > in the raw text starts it (fd = stdout)."""
+    T = tkg()
+    m = T.REDIR_RX.match(w['text'])
+    if m:
+        return m
+    raw = w.get('raw') or ''
+    q, esc = None, False
+    for i, ch in enumerate(raw):
+        if esc:
+            esc = False
+        elif ch == '\\' and q != "'":
+            esc = True
+        elif q:
+            if ch == q:
+                q = None
+        elif ch in '\'"':
+            q = ch
+        elif ch in '<>':
+            return T.REDIR_RX.match(re.sub('[\'"]', '', raw[i:])) if i else None
+    return None
 
 
 def _stdout_null(ws):
@@ -378,7 +523,7 @@ def _stdout_null(ws):
     T = tkg()
     null = False
     for k, w in enumerate(ws):
-        m = T.REDIR_RX.match(w['text'])
+        m = _redir_match(w)
         if not m or m.group(2).startswith('<') or m.group(1) not in ('', '1', '&'):
             continue
         tgt = m.group(3) or (ws[k + 1]['text'] if k + 1 < len(ws) else '')
@@ -393,7 +538,7 @@ def _out_redirect(ws):
     lands there, not in the pipe."""
     T = tkg()
     for k, w in enumerate(ws):
-        m = T.REDIR_RX.match(w['text'])
+        m = _redir_match(w)
         if not m:
             continue
         fd, op, tgt = m.group(1), m.group(2), m.group(3)
@@ -409,6 +554,19 @@ def _out_redirect(ws):
 # A pattern built at run time: a parameter / command / arithmetic expansion or a backtick ($USER, ${X}, $(id), $1, $$).
 # A '$' at the end or before a regex operator is an anchor (grep "sleep 30$", 'a$|b'): E1 2026-11-28, false blocks.
 RUNTIME_PATTERN_RX = re.compile(r"\$[A-Za-z_{(\[0-9@*#?!$-]|`")
+
+
+GREP_FLAG_LONG = ('count', 'quiet', 'silent', 'files-with-matches', 'files-without-match', 'invert-match',
+                  'null-data')
+
+
+def _grep_long(name):
+    """A long option by its unique prefix (getopt_long: grep node --invert = --invert-match; Viktor 55361 probe)."""
+    known = GREP_FLAG_LONG + tuple(GREP_VALUE_LONG)
+    if name in known:
+        return name
+    hits = [k for k in known if k.startswith(name)] if name else []
+    return hits[0] if len(hits) == 1 else name
 
 
 def _grep_kind(sw):
@@ -427,10 +585,11 @@ def _grep_kind(sw):
             done = True
         elif not done and t.startswith('--'):
             name, eq, val = t[2:].partition('=')
+            name = _grep_long(name)
             if name in ('count', 'quiet', 'silent', 'files-with-matches', 'files-without-match'):
                 count = True
-            elif name == 'invert-match':
-                invert = True
+            elif name in ('invert-match', 'null-data'):
+                invert = True  # --null-data: the input is one NUL-ended record, every line goes through
             elif name in GREP_VALUE_LONG:
                 if not eq:
                     val = rest[k + 1]['text'] if k + 1 < len(rest) else ''
@@ -444,8 +603,8 @@ def _grep_kind(sw):
                 ch = t[j]
                 if ch in 'cqlL':
                     count = True
-                elif ch == 'v':
-                    invert = True
+                elif ch in 'vz':
+                    invert = True  # -z: the input is one NUL-ended record, every line goes through (55361)
                 elif ch.isdigit():
                     context = True  # -5: GNU/BSD shorthand for -C 5
                 elif ch in GREP_VALUE_LETTERS:
@@ -544,18 +703,71 @@ def piped_target(text, lx, segwords, idx):
     return None
 
 
+def _skip_element(body, p):
+    """From p (after an argv element), the position of the next top-level ',' that starts another element, skipping a
+    non-literal element such as str(os.getppid()) or a[0] (Viktor 55361 J3); None at the list's end."""
+    m = re.match(r'\s*,', body[p:p + 64])
+    if not m:
+        return None
+    i = p + m.end()
+    depth, q = 0, None
+    for _ in range(4000):
+        if i >= len(body):
+            return None
+        ch = body[i]
+        if q:
+            if ch == '\\':
+                i += 1
+            elif ch == q:
+                q = None
+        elif ch in '\'"`':
+            q = ch
+        elif ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            if depth == 0:
+                return None
+            depth -= 1
+        elif ch == ',' and depth == 0:
+            return i
+        elif ch == '\n' and depth == 0:
+            return None
+        i += 1
+    return None
+
+
 def _argv_words(body, start):
     """The string literals of an argv list after a 'pgrep' / 'pkill' / 'ps' literal: ['ps', '-E'] or
-    execFileSync('ps', ['-E', x]). A non-literal element (a name) is skipped; anything else ends the list."""
+    execFileSync('ps', ['-E', x]). A non-literal element (a name, a call: str(pid)) is skipped up to the next top-level
+    comma; the list's end stops it."""
     out = []
     p = start
     for _ in range(64):
         m = ARGV_NEXT_RX.match(body, p)
-        if not m:
+        if m and re.match(r'\s*[,\])}]', body[m.end():m.end() + 64]):
+            # a name stands in as an empty word: it still fills an option's value (['ps', '-p', pid, '-E'])
+            out.append({'text': m.group(2) if m.group(2) is not None else '', 'quoted': True})
+            p = m.end()
+            continue
+        nxt = _skip_element(body, p)
+        if nxt is None:
             break
-        if m.group(2) is not None:
-            out.append({'text': m.group(2), 'quoted': True})
-        p = m.end()
+        out.append({'text': '', 'quoted': True})
+        p = nxt
+    return out
+
+
+def _argv_shell_payloads(body):
+    """argv lists that run a shell with -c: ['bash', '-c', 'ps aux'], execFileSync('sh', ['-c', X]): the literal
+    after the -c (or a cluster ending in c: -lc, -ec) is a command line (Viktor 55361 J3)."""
+    out = []
+    for m in ARGV_SHELL_RX.finditer(body):
+        ws = _argv_words(body, m.end())
+        for k, w in enumerate(ws):
+            if re.fullmatch(r'-[A-Za-z]*c', w['text']):
+                if k + 1 < len(ws):
+                    out.append(ws[k + 1]['text'])
+                break
     return out
 
 
@@ -568,6 +780,8 @@ def interpreter_reasons(bodies, depth, legacy):
             name = m.group(3)
             ws = _argv_words(b, m.end())
             out += pgrep_reasons(name, ws) if name in ('pgrep', 'pkill') else ps_reasons(ws, legacy)
+        for payload in _argv_shell_payloads(b):
+            out += decide_text(T.unescape(payload), depth + 1, legacy)
         for k, m in enumerate(STR_LIT_RX.finditer(b)):
             if k >= MAX_LITERALS:
                 break
@@ -577,7 +791,11 @@ def interpreter_reasons(bodies, depth, legacy):
             # a backtick literal runs (perl / ruby / shell); a quoted one when a shell-running call takes it, or
             # anywhere in a body that has such a call (c = 'ps eww'; os.system(c), Viktor 55344 probe)
             if m.group(3) is not None or shell_call or CALL_RX.search(b[max(0, m.start() - 60):m.start()]):
-                out += decide_text(T.unescape(lit.replace('\\"', '"').replace("\\'", "'")), depth + 1, legacy)
+                code = T.unescape(lit.replace('\\"', '"').replace("\\'", "'"))
+                out += decide_text(code, depth + 1, legacy)
+                # the literal may itself be code with a nested literal (exec("os.system('ps eww')"); fresh probe r3)
+                if depth < MAX_DEPTH and STR_LIT_RX.search(code):
+                    out += interpreter_reasons([code], depth + 1, legacy)
         for m in QX_RX.finditer(b):
             lit = next((x for x in (m.group(1), m.group(2), m.group(3), m.group(5)) if x is not None), '')
             if NAMES_RX.search(lit):
@@ -597,7 +815,7 @@ def decide_text(text, depth=0, legacy=None):
     T = tkg()
     L = T.lexer()
     lx = L.lex(text)
-    segwords = [L.words(text, lx, seg) for seg in lx['segments']]
+    segwords = [T.lex_words(text, lx, seg) for seg in lx['segments']]
     reasons = []
     bodies = []
     runs_interp = False
@@ -606,7 +824,7 @@ def decide_text(text, depth=0, legacy=None):
         if idx and text[lx['segments'][idx - 1]['end']:lx['segments'][idx]['start']].strip() in ('|', '|&'):
             psw = T.strip_wrappers(segwords[idx - 1])
             if psw and _base(psw[0]) in ('echo', 'printf'):  # what they print is their arguments; others: unknown
-                fed_words = [{'text': x, 'quoted': True} for w in psw[1:] for x in T.unescape(w['text']).split()]
+                fed_words = _printed_words(psw)
         r, direct = segment_reasons(ws, depth, legacy, fed_words)
         reasons += relax(r, text, lx, segwords, idx) if direct else r
         sw = T.strip_wrappers(ws)
@@ -632,7 +850,7 @@ def decide_text(text, depth=0, legacy=None):
                     key=lambda sg: sg['depth'], default=None)
         if owner is None:
             continue
-        ws = T.strip_wrappers(L.words(text, lx, owner))
+        ws = T.strip_wrappers(T.lex_words(text, lx, owner))
         if ws and _base(ws[0]) in SHELLS and shell_mode([ws[0]] + T._drop_redirs(ws[1:]))[0] == 'stdin':
             reasons += decide_text(text[h['bodyStart']:h['bodyEnd']], depth + 1, legacy)
     # the live substitutions of an unquoted heredoc body run as commands

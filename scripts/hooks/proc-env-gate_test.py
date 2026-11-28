@@ -24,6 +24,43 @@ g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
 
 BLOCK = [
+    # Viktor 55361 (r3): J1 a quoted VALUE keeps the word an assignment prefix
+    'FOO="1" pgrep -fl node',
+    "LC_ALL='C' ps eww",
+    "COMMAND_MODE='legacy' ps -e",
+    'A="x y" B=$\'z\' ps -E',
+    # J2: the option table per interpreter (-W / -X only take a value in python; perl -p is a switch)
+    "perl -W -e 'system(\"ps eww\")'",
+    "perl -p -e 'BEGIN { system(\"ps eww\") }' /dev/null",
+    "perl -X -e 'system(\"ps eww\")'",
+    "ruby -W -e 'system(\"ps eww\")'",
+    "perl -E 'system(\"ps eww\")'",
+    "ruby -E utf-8 -e 'system(\"ps eww\")'",  # ruby -E takes a value, the -e after it is still code
+    'node --eval="require(\'child_process\').execSync(\'ps eww\')"',
+    "node -pe \"require('child_process').execSync('ps -E').toString()\"",
+    "osascript -s s -e 'do shell script \"pgrep -fl node\"'",
+    # W23: python3 -W takes its value, the piped text is still the code
+    "echo \"import os; os.system('ps eww')\" | python3 -W ignore",
+    # J3: a glued redirect is not a pipe consumer; argv shell -c; exec(; a non-literal argv element
+    'ps eww>&2 | wc -l',
+    'pgrep -fl node>&2 | wc -l',
+    'ps eww>out.txt | wc -l',
+    "python3 -c \"import subprocess; subprocess.run(['bash','-c','ps aux'])\"",
+    "python3 -c \"import subprocess; subprocess.run(['sh','-c','ps eww'])\"",
+    "node -e \"require('child_process').execFileSync('sh',['-c','pgrep -fl node'])\"",
+    "node -e \"const cp=require('child_process'); const c='ps eww'; cp.exec(c, ()=>{})\"",
+    "python3 -c \"import subprocess,os; subprocess.run(['ps','-p',str(os.getppid()),'-E'])\"",
+    "python3 -c \"import subprocess; subprocess.run(['ps','-p',pid,'-E'])\"",
+    "osascript -l JavaScript -e 'var a = Application.currentApplication(); a.includeStandardAdditions = true; a.doShellScript(\"ps eww\")'",
+    # fresh probe rows (55361): xargs input, a grep long option by prefix, grep -z, arch -arch
+    "printf '%s\\n' eww | xargs ps",
+    "printf '%s\\n' aux | xargs ps",
+    'echo eww | xargs -I{} ps {}',
+    "xargs pgrep <<< '-fl node'",
+    'ps aux | grep node --invert',
+    'ps aux | grep -z node',
+    'arch -arch arm64 ps eww',
+    'python3 -c "exec(\\"import os; os.system(\'ps eww\')\\")"',  # a nested literal in exec'd code (fresh probe r3)
     # (a) pgrep / pkill with l in a cluster: the 11-24 and 11-28 shapes first
     'pgrep -fl vitest',
     'pgrep -fl 1128b',
@@ -192,6 +229,19 @@ BLOCK = [
     "python3 - <<'PY'\nimport subprocess\nsubprocess.check_output(['ps', 'auxe'])\nPY",
 ]
 ALLOW = [
+    # Viktor 55361 (r3): a glued /dev/null redirect is the plain one; a value is not a code flag
+    'ps eww>/dev/null',
+    'ps eww> /dev/null',
+    'python3 -W ignore script.py',
+    'node -r ts-node/register app.ts',
+    "perl -ne 'print if /x/' f",
+    "ruby -E utf-8 -e 'puts 1'",
+    "python3 -c \"import subprocess,os; subprocess.run(['ps','-p',str(os.getppid()),'-o','comm='])\"",
+    "python3 -c \"import subprocess; subprocess.run(['bash','-c','echo hi'])\"",
+    "python3 -c \"import subprocess; subprocess.run(['bash','script.sh'])\"",
+    '"FOO=1" pgrep -fl node',  # the command NAME is FOO=1 (bash runs no pgrep)
+    "echo -n 123 | xargs ps -o pid=,comm= -p",
+    'python3 -c "exec(\\"print(\'ps eww\')\\")"',  # exec'd code that only prints the text
     'ps -axo pid,etime,command | grep "[s]leep 30$" | head',  # E1: a trailing $ is an anchor
     "ps -Ao pid,command | grep -E 'mutate-copy-|[/]bin/sleep 3417$' | grep -v grep | cut -c1-200",
     'pgrep -f vitest',

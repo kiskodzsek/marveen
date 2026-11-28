@@ -434,9 +434,26 @@ REDIR_RX = re.compile(r'^(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9]*|&)(<<<|<<-|<<|>>|>\|
 # options taking a value, per wrapper
 WRAPPER_ARGS = {
     'command': '', 'builtin': '', 'nohup': '', 'time': '', 'caffeinate': '-t -w', 'noglob': '', 'stdbuf': '-i -o -e',
-    'exec': '-a', 'setsid': '', 'arch': '-e', 'sandbox-exec': '-f -p -n -D', 'screen': '-S -c -e -p -t -T -h',
+    'exec': '-a', 'setsid': '', 'arch': '-e -d', 'sandbox-exec': '-f -p -n -D', 'screen': '-S -c -e -p -t -T -h',
     'nice': '-n', 'sudo': '-u -g -C -D -h -p -r -t -U', 'xargs': '-n -I -L -P -s -E -d -J -R', 'watch': '-n',
 }
+
+
+def lex_words(text, lx, seg):
+    """The lexer's words with each word's raw source text: an assignment prefix is decided on it (FOO="1" is one,
+    the fully quoted "FOO=1" is a command name; Viktor 55361 J1: the dequoted text could not tell them apart)."""
+    ws = lexer().words(text, lx, seg)
+    for w in ws:
+        w['raw'] = text[w['start']:w['end']]
+    return ws
+
+
+def is_assignment(w):
+    """NAME=value as a command prefix: NAME= unquoted in the source, the value may be quoted. A word without its raw
+    text (built by a caller, not by lex_words) keeps the old reading: quoted = not an assignment."""
+    if not ASSIGN_RX.match(w['text']):
+        return False
+    return not w['quoted'] or bool(ASSIGN_RX.match(w.get('raw', '')))
 
 
 def strip_wrappers(words):
@@ -444,7 +461,7 @@ def strip_wrappers(words):
     real command word."""
     i = 0
     for _ in range(64):
-        while i < len(words) and ASSIGN_RX.match(words[i]['text']) and not words[i]['quoted']:
+        while i < len(words) and is_assignment(words[i]):
             i += 1
         if i >= len(words):
             return []
@@ -504,7 +521,7 @@ def strip_wrappers(words):
                     L = lexer()
                     val = (t.split('=', 1)[1] if t.startswith('--') else t[spos + 1:]) if glued else words[i + 1]['text']
                     lx = L.lex(val)
-                    head = L.words(val, lx, lx['segments'][0]) if lx['segments'] else []
+                    head = lex_words(val, lx, lx['segments'][0]) if lx['segments'] else []
                     words = head + words[i + (1 if glued else 2):]
                     i = 0
                     break
@@ -542,6 +559,9 @@ def skip_wrapper_opts(name, words, i):
     while i < len(words) and words[i]['text'].startswith('-') and len(words[i]['text']) > 1:
         t = words[i]['text']
         step = 1
+        if name == 'arch' and t == '-arch':  # arch -arch arm64 CMD: a word-long option with a value (Viktor 55361)
+            i += 2
+            continue
         if not t.startswith('--'):
             for j in range(1, len(t)):
                 ch = t[j]
@@ -702,7 +722,7 @@ def decide_text(text, depth=0):
         text = ''.join(chars)
         lx = L.lex(text)
     reasons = []
-    segwords = [L.words(text, lx, seg) for seg in lx['segments']]
+    segwords = [lex_words(text, lx, seg) for seg in lx['segments']]
     assigns = dict(_ASSIGNS[-1])
     for ws in segwords:
         if ws and all(ASSIGN_RX.match(w['text']) for w in ws):
@@ -789,7 +809,7 @@ def decide_text(text, depth=0):
                     key=lambda sg: sg['depth'], default=None)
         if owner is None:
             continue
-        ws = strip_wrappers(L.words(text, lx, owner))
+        ws = strip_wrappers(lex_words(text, lx, owner))
         if ws and os.path.basename(ws[0]['text']) in SHELLS and not any(
                 re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', w['text']) for w in ws[1:]):
             reasons += decide_text(text[h['bodyStart']:h['bodyEnd']], depth + 1)
