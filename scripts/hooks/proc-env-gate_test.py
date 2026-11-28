@@ -24,6 +24,31 @@ g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
 
 BLOCK = [
+    # Viktor 55371 (r4): J1 a digits-only option letter does not swallow the cluster (perl -l / -0, ruby -W / -0)
+    "perl -le 'system(\"ps eww\")'",
+    "perl -lne 'BEGIN { system(\"ps eww\") }' /dev/null",
+    "ruby -We 'system(\"ps eww\")'",
+    "perl -0e 'system(\"ps eww\")'",
+    "perl -0777e 'system(\"ps eww\")'",
+    "perl -0x1Fle 'system(\"ps eww\")'",  # hex ends at l (perl -0x1Fe would read e as a hex digit: a script file)
+    "perl -l0ne 'BEGIN { system(\"ps eww\") }' /dev/null",
+    "ruby -W2e 'system(\"ps eww\")'",
+    "ruby -W:no-deprecated -e 'system(\"ps eww\")'",  # ruby >= 2.7 (the system ruby 2.6 rejects -W:)
+    # J1: printf prints its format's own text too
+    "printf 'e%sw\\n' w | xargs ps",
+    "printf 'a%s\\n' ux | xargs ps",
+    "printf -- 'e%s\\n' ww | xargs ps",
+    "printf '%s%s\\n' e ww | xargs ps",
+    "printf '%se\\n' ww | xargs ps",  # the format's tail after the last conversion (wwe)
+    "printf '%s\\n' '' eww | xargs ps",  # the format is reused while arguments remain
+    "echo \"system('ps eww')\" | ruby -W:deprecated",  # -W:category is no code option: ruby reads stdin as code
+    # J1: an ANSI-C quoted argument is not a redirection
+    "pgrep -fl node $'x\\'>/dev/null'",
+    "bash -c 'ps aux' $'x\\'>/dev/null'",
+    "ps eww $'a\\'>/dev/null'",
+    # X03 (Viktor mutant): an argv shell with a -c cluster
+    "python3 -c \"import subprocess; subprocess.run(['bash','-lc','ps aux'])\"",
+    "python3 -c \"import subprocess; subprocess.run(['sh','-ec','ps eww'])\"",
     # Viktor 55361 (r3): J1 a quoted VALUE keeps the word an assignment prefix
     'FOO="1" pgrep -fl node',
     "LC_ALL='C' ps eww",
@@ -229,6 +254,15 @@ BLOCK = [
     "python3 - <<'PY'\nimport subprocess\nsubprocess.check_output(['ps', 'auxe'])\nPY",
 ]
 ALLOW = [
+    # Viktor 55371 (r4): J2 --null is -Z (an exact long name wins over a prefix); harmless digit / one-letter values
+    'ps aux | grep --null node',
+    "perl -lne 'print if /x/' f",
+    "perl -0777 -ne 'print' f",
+    "ruby -W0 -e 'puts 1'",
+    "ruby -Ku -e 'puts 1'",
+    "printf '%s\\n' 123 | xargs ps -o pid=,comm= -p",
+    "printf 'x%sy\\n' 1 | xargs echo",
+    "ps eww $'a\\'b'>/dev/null",  # the ANSI-C quote ends before the >: a real redirection to /dev/null
     # Viktor 55361 (r3): a glued /dev/null redirect is the plain one; a value is not a code flag
     'ps eww>/dev/null',
     'ps eww> /dev/null',

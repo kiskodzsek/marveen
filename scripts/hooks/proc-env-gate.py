@@ -32,10 +32,11 @@ work/proc-env-gate-1128/probe-out.txt; Viktor 55344 the BSD shapes):
   What the pipeline after a DIRECT ps / pgrep / pkill segment does (relax()): only counting (| wc, | grep -c / -q / -l
   / -L, through tr / cut / sort / uniq / head / tail / grep) or stdout to /dev/null prints no line: nothing is
   flagged. A grep whose every pattern is non-trivial (not -v, not -z / --null-data: one record, every line; not '.',
-  no -A / -B / -C context; long options by their unique prefix: --invert) prints the lines
+  no -A / -B / -C context; a long option by its exact name, else its unique prefix: --invert; --null is -Z, Viktor
+  55371) prints the lines
   `ps -o command= -p $(pgrep -d, -f PATTERN)` prints, which is allowed: (c) is dropped, (a) and (b) stay (a selected
   line still carries the environment). Not relaxed: a stdout redirect to a file or stderr (> f, >&2, tee; also glued to
-  a word: ps eww>&2, Viktor 55361); an xargs in
+  a word: ps eww>&2, Viktor 55361; a > inside $'...' quoting is an argument, Viktor 55371); an xargs in
   the chain (ps eww | xargs wc -l: the words become file names and wc prints them, Viktor 55344); a payload
   (bash -c 'ps eww >&2' | wc -l: the reasons of a shell -c / eval / find / trap segment are never dropped); awk, sed, a
   while loop, $( ) (E1 2026-11-28: 116 such sub-agent calls in 14 days, the message names grep).
@@ -56,15 +57,17 @@ operand, or the operand -, /dev/stdin, /dev/fd/0; -o / -O / +o / +O (also as a c
 --init-file take the next word. NOT a stdin reader: bash script.sh <<'MSG' (the body is the script's data; E1: message
 prose naming "ps aux" was the false block). Interpreter code (python3 / python3.N, node, bun, deno, ruby, perl, tsx,
 ts-node, osascript, php), read with each interpreter's own option table (INTERP_OPTS; Viktor 55361 J2: perl -W / -p
-are switches, python -W takes a value): a heredoc body or a here-string, a code option's value (python3 -Ic, node
--pe, perl -we, perl -p -e, node --eval=X), the text piped into an interpreter that reads stdin; in it a string a
+are switches, python -W takes a value; 55371 J1: perl -l / -0 and ruby -W / -0 take only digits, perl -0 also a
+0xHH hex, and the cluster goes on: perl -lne X): a heredoc body or a here-string, a code option's value (python3
+-Ic, node -pe, perl -we, perl -p -e, node --eval=X), the text piped into an interpreter that reads stdin; in it a string a
 shell-running call gets (os.system / popen / subprocess.* / exec* / spawn*, exec(, JXA doShellScript, a [fFrRbBuU]
 prefix allowed, args=, osascript's do shell script, a backtick literal, perl / ruby qx() and %x()) is read as a
 command line, an argv list starting with a 'pgrep' / 'pkill' / 'ps' literal or a path ending in one
 (['/bin/ps', 'eww'], execFileSync('ps', ['-E'])) is read word by word, all three rules included (Viktor 55344 J4:
 subprocess.run(['ps','aux']) prints to the output; a non-literal element such as str(pid) fills its place), and an
-argv list running a shell with -c (['bash', '-c', X]) hands X over as a command line. What echo / printf (a %
-format: its arguments) or a here-string feed an xargs ps / pgrep is read as its arguments (xargs -I R: in R's place).
+argv list running a shell with -c (['bash', '-c', X]) hands X over as a command line. What echo / printf (printf's
+output rendered from its format, the format's own text included: printf 'e%sw\\n' w is eww, Viktor 55371) or a
+here-string feed an xargs ps / pgrep is read as its arguments (xargs -I R: in R's place).
 
 NOT MODELLED (an ACCIDENT guard, not a boundary: same uid): a script file written earlier and run later; a value
 built at run time ($P -fl, an -o list in a variable is read as showing command lines: fail-closed); an interpreter's
@@ -78,7 +81,13 @@ bash<<<'...') [shell_glued_heredoc, shell_glued_herestring]; a file written and 
 [shell_written_here_then_run_borderline]; awk system() / getline [interp_awk_system, interp_awk_getline_list];
 perl open(... "ps eww |") [interp_perl_open_pipe]; shlex.split [interp_py_shlex_split];
 asyncio.create_subprocess_shell [interp_py_create_subprocess_shell]; Ruby Open3 [interp_ruby_open3_capture2];
-php -r and deno (no php on the machine).
+php -r and deno (no php on the machine). Follow-up, not modelled (Viktor 55371 list, Klodel 55373 C, card
+6eb82ba6; they passed the reviewed d034ea8c too): a command name hidden by a backslash, an empty quote, a brace
+expansion, a glob (/bin/p[s]) or quotes split inside an eval text; a quoted > as an argument; ps -d and -f / -j / -l
+next to -o; the -g / -u value in legacy mode; a quoted or ANSI-C COMMAND_MODE value; a sort -o / uniq output file
+before the counter; node -C's value; bash -c -x; xargs -S's value and a heredoc as xargs input; a FOO+= prefix; a
+prefix continued over a line break; bash /dev/fd/3 with a here-string. Also on that card: ruby -K's one-letter value
+read as swallowing the rest of the cluster (ruby -Kue X runs X).
 
 Exit 2 + the reason on stderr = block; exit 0 = allow. Internal error or watchdog: block only when the command text
 names pgrep, pkill or ps (fail closed where it matters). Deny lines are logged to store/proc-env-gate/gate.jsonl
@@ -297,24 +306,43 @@ def shell_mode(sw):
 # Per interpreter (Viktor 55361 J2: -W / -X take a value only in python, -p is code only in node, perl -p -e is a loop
 # switch and then code). For a short-option cluster: CODE letters take the rest of the cluster or the next word as code,
 # VALUE letters the rest or the next word as a value, ATTACHED letters only the rest of the cluster (a value glued to
-# them, never the next word); any other letter is a switch. LONG: long options; MODULE: the code is a module (python -m);
+# them, never the next word); any other letter is a switch. DIGITS letters (Viktor 55371 J1: perl -l / -0, ruby -W / -0)
+# take only the digits after them (perl -0 also a hex 0xHH; ruby -W also a :category, the rest of the cluster) and the
+# cluster goes on (perl -lne X: -l, -n, then -e X).
+# LONG: long options; MODULE: the code is a module (python -m);
 # GLUE: a code letter may carry its code glued (python3 -c'x', perl -e'x'); node takes the next word only (node -pe X).
 INTERP_OPTS = {
-    'python': {'glue': True, 'code': 'c', 'value': 'WX', 'attached': '', 'module': 'm',
+    'python': {'glue': True, 'code': 'c', 'value': 'WX', 'attached': '', 'digits': '', 'module': 'm',
                'long_code': (), 'long_value': ('--check-hash-based-pycs',)},
-    'node': {'glue': False, 'code': 'ep', 'value': 'r', 'attached': '', 'module': '',
+    'node': {'glue': False, 'code': 'ep', 'value': 'r', 'attached': '', 'digits': '', 'module': '',
              'long_code': ('--eval', '--print'),
              'long_value': ('--require', '--import', '--loader', '--experimental-loader', '--env-file', '--input-type',
                             '--conditions', '--title', '--inspect-port')},
-    'perl': {'glue': True, 'code': 'eE', 'value': 'IM', 'attached': 'il0xdDCmV', 'module': '',
-             'long_code': (), 'long_value': ()},
-    'ruby': {'glue': True, 'code': 'e', 'value': 'IrCE', 'attached': 'WxiK0F', 'module': '', 'long_code': (),
-             'long_value': ('--encoding', '--external-encoding', '--internal-encoding')},
-    'osascript': {'glue': False, 'code': 'e', 'value': 'ls', 'attached': '', 'module': '',
-                  'long_code': (), 'long_value': ()},
-    'php': {'glue': True, 'code': 'rBRE', 'value': 'dcfFz', 'attached': '', 'module': '',
-            'long_code': (), 'long_value': ()},
+    'perl': {'glue': True, 'code': 'eE', 'value': 'IM', 'attached': 'ixdDCmV', 'digits': 'l0',
+             'module': '', 'long_code': (), 'long_value': ()},
+    'ruby': {'glue': True, 'code': 'e', 'value': 'IrCE', 'attached': 'xiKF', 'digits': 'W0',
+             'module': '', 'long_code': (), 'long_value': ('--encoding', '--external-encoding', '--internal-encoding')},
+    'osascript': {'glue': False, 'code': 'e', 'value': 'ls', 'attached': '', 'digits': '',
+                  'module': '', 'long_code': (), 'long_value': ()},
+    'php': {'glue': True, 'code': 'rBRE', 'value': 'dcfFz', 'attached': '', 'digits': '',
+            'module': '', 'long_code': (), 'long_value': ()},
 }
+
+
+def _digits_end(fam, ch, t, j):
+    """The index after the value of a DIGITS letter at t[j]: its digits (perl -0 also 0xHH / 0XHH hex), or the end of
+    the cluster for ruby -W:category."""
+    i = j + 1
+    if fam == 'ruby' and ch == 'W' and t[i:i + 1] == ':':
+        return len(t)
+    if fam == 'perl' and ch == '0' and t[i:i + 1] in ('x', 'X'):
+        i += 1
+        while i < len(t) and t[i] in '0123456789abcdefABCDEF':
+            i += 1
+        return i
+    while i < len(t) and t[i].isdigit():
+        i += 1
+    return i
 
 
 def _interp_family(name):
@@ -358,9 +386,14 @@ def interp_code(sw):
             continue
         if t.startswith('-') and t != '-':
             step = 1
-            for j in range(1, len(t)):
+            j = 0
+            while j + 1 < len(t):
+                j += 1
                 ch = t[j]
                 glued = t[j + 1:]
+                if ch in o['digits']:
+                    j = _digits_end(fam, ch, t, j) - 1
+                    continue
                 if ch in o['code']:
                     if glued and o['glue']:
                         payloads.append(glued)
@@ -417,16 +450,49 @@ def _xargs_placeholder(wrap):
     return None
 
 
+PRINTF_SPEC_RX = re.compile(r'%([-+ #0]*)(\*|[0-9]*)(?:\.(\*|[0-9]*))?([a-zA-Z%])')
+
+
+def _printf_render(fmt, args):
+    """What printf FMT ARGS prints, close enough to split into words (Viktor 55371 J1: printf 'e%sw\\n' w prints eww,
+    the format's own text is output too): every %-conversion takes the next argument (a missing one is empty, %c its
+    first character, %% a %), a * width / precision consumes one more; backslash escapes are a space; the format is
+    reused while arguments remain (bash / zsh printf)."""
+    fmt = re.sub(r'\\.', ' ', fmt)
+    out, k = [], 0
+    while True:
+        pos, used = 0, False
+        for m in PRINTF_SPEC_RX.finditer(fmt):
+            out.append(fmt[pos:m.start()])
+            pos = m.end()
+            if m.group(4) == '%':
+                out.append('%')
+                continue
+            for star in (m.group(2), m.group(3)):
+                if star == '*':
+                    k += 1
+            a = args[k] if k < len(args) else ''
+            k += 1
+            used = True
+            out.append(a[:1] if m.group(4) == 'c' else a)
+        out.append(fmt[pos:])
+        if not used or k >= len(args):
+            break
+    return ''.join(out)
+
+
 def _printed_words(psw):
-    """What echo / printf print (their arguments), split into words: echo's -n / -e / -E flags dropped; printf with a
-    % format prints its arguments, without one the format itself (Viktor 55361: printf '%s\\n' eww | xargs ps)."""
+    """What echo / printf print (their arguments), split into words: echo's -n / -e / -E flags dropped; printf's
+    output rendered from its format (Viktor 55361: printf '%s\\n' eww | xargs ps; 55371: printf 'e%sw\\n' w)."""
     T = tkg()
     args = [T.unescape(w['text']) for w in psw[1:]]
     if _base(psw[0]) == 'echo':
         while args and re.fullmatch(r'-[neE]+', args[0]):
             args = args[1:]
     elif args:
-        args = args[1:] if '%' in args[0] and len(args) > 1 else [re.sub(r'%[a-z]|\\n', ' ', args[0])]
+        if args[0] == '--':
+            args = args[1:]
+        args = [_printf_render(args[0], args[1:])] if args else []
     return [{'text': x, 'quoted': True} for a in args for x in a.split()]
 
 
@@ -496,21 +562,25 @@ def _direct_payload(payload):
 
 def _redir_match(w):
     """REDIR_RX's match for a redirection word, also one glued to a word (ps eww>&2, ps eww>/dev/null: the lexer keeps
-    them one word; Viktor 55361 J3): the first unquoted, unescaped < or > in the raw text starts it (fd = stdout)."""
+    them one word; Viktor 55361 J3): the first unquoted, unescaped < or > in the raw text starts it (fd = stdout).
+    $'...' (ANSI-C) quoting is followed with its own backslash escapes (Viktor 55371 J1: $'x\\'>/dev/null' is one
+    quoted argument, not a redirection)."""
     T = tkg()
     m = T.REDIR_RX.match(w['text'])
     if m:
         return m
     raw = w.get('raw') or ''
-    q, esc = None, False
+    q, esc, ansi = None, False, False
     for i, ch in enumerate(raw):
         if esc:
             esc = False
-        elif ch == '\\' and q != "'":
+        elif ch == '\\' and (q != "'" or ansi):
             esc = True
         elif q:
             if ch == q:
-                q = None
+                q, ansi = None, False
+        elif ch == '$' and raw[i + 1:i + 2] == "'":
+            ansi = True  # the next character opens the quote
         elif ch in '\'"':
             q = ch
         elif ch in '<>':
@@ -560,9 +630,15 @@ GREP_FLAG_LONG = ('count', 'quiet', 'silent', 'files-with-matches', 'files-witho
                   'null-data')
 
 
+# Switches that change neither which lines nor how many go through; listed so an exact name wins over a prefix
+# (Viktor 55371 J2: --null is -Z, not a prefix of --null-data).
+GREP_NEUTRAL_LONG = ('null',)
+
+
 def _grep_long(name):
-    """A long option by its unique prefix (getopt_long: grep node --invert = --invert-match; Viktor 55361 probe)."""
-    known = GREP_FLAG_LONG + tuple(GREP_VALUE_LONG)
+    """A long option by its exact name first, else by its unique prefix (getopt_long: grep node --invert =
+    --invert-match; Viktor 55361 probe; 55371 J2: --null exact)."""
+    known = GREP_FLAG_LONG + tuple(GREP_VALUE_LONG) + GREP_NEUTRAL_LONG
     if name in known:
         return name
     hits = [k for k in known if k.startswith(name)] if name else []
