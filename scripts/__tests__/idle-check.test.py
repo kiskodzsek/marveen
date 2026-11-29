@@ -268,5 +268,111 @@ class BackgroundWait(unittest.TestCase):
         self.assertEqual(out, ['dave-szabad 0 hatter-futas shell-3'])
 
 
+NOW = 1795944586
+
+
+def qline(fleet_pct=36, fleet_status='ok', own_pct=97, own_status='ok', resets=NOW + 86400, ts=NOW, sources=('dave',),
+          fleet_expired=False, own_expired=False, extra=None):
+    import json as _json
+    seats = {
+        'fleet': {'status': fleet_status, 'sources': ['kernel'],
+                  'sevenDay': {'pct': fleet_pct, 'expired': fleet_expired, 'resetsAt': NOW + 400000}},
+        'own:dave': {'status': own_status, 'sources': list(sources),
+                     'sevenDay': {'pct': own_pct, 'expired': own_expired, 'resetsAt': resets}},
+    }
+    seats.update(extra or {})
+    return _json.dumps({'seats': seats, 'ts': ts})
+
+
+OWN = lambda a: a == 'dave'  # noqa: E731
+
+
+class KeretReport(unittest.TestCase):
+    """11. KERETATALL1129 (card 47cc8d46, TG 6895/6896): own seat >= 90 % while the fleet < 80 % -> one line."""
+
+    def test_the_11_29_case(self):
+        self.assertEqual(ic.keret_report(qline(), NOW, OWN), ['keret-atallitas dave 97 flotta 36'])
+
+    def test_thresholds(self):
+        self.assertEqual(ic.keret_report(qline(own_pct=90), NOW, OWN), ['keret-atallitas dave 90 flotta 36'])
+        self.assertEqual(ic.keret_report(qline(own_pct=89), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(fleet_pct=79), NOW, OWN), ['keret-atallitas dave 97 flotta 79'])
+        self.assertEqual(ic.keret_report(qline(fleet_pct=80), NOW, OWN), [])
+
+    def test_stale_own_seat_still_counts_until_reset(self):
+        # an idle agent's seat goes stale exactly when it stands (own:dave 11-28 21:28 - 11-29 07:45)
+        self.assertEqual(ic.keret_report(qline(own_status='stale'), NOW, OWN), ['keret-atallitas dave 97 flotta 36'])
+        self.assertEqual(ic.keret_report(qline(own_status='stale', resets=NOW - 1), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(own_expired=True), NOW, OWN), [])
+
+    def test_the_fleet_must_be_measured_fresh(self):
+        self.assertEqual(ic.keret_report(qline(fleet_status='stale'), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(fleet_expired=True), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(ts=NOW - 31 * 60), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(ts=NOW + 60), NOW, OWN), [])
+
+    def test_only_agents_still_on_their_own_auth(self):
+        # a seat left behind after the switch (09:55 on 11-29) prints nothing
+        self.assertEqual(ic.keret_report(qline(), NOW, lambda a: False), [])
+
+    def test_names_never_reach_the_line_unless_agent_shaped(self):
+        self.assertEqual(ic.keret_report(qline(sources=('$(id)', 'Dave X', 'klodel', 'patrik', 7)), NOW, lambda a: True), [])
+
+    def test_several_seats_one_line_per_agent(self):
+        extra = {'tok:abcd1234': {'status': 'ok', 'sources': ['dave', 'viktor'],
+                                  'sevenDay': {'pct': 99, 'expired': False, 'resetsAt': NOW + 10}}}
+        self.assertEqual(ic.keret_report(qline(extra=extra), NOW, lambda a: True),
+                         ['keret-atallitas dave 99 flotta 36', 'keret-atallitas viktor 99 flotta 36'])
+
+    def test_malformed_input_prints_nothing(self):
+        for bad in ('', 'nem json', '[]', '{"seats": [], "ts": 1}', '{"seats": {"fleet": 1}, "ts": %d}' % NOW,
+                    qline(fleet_pct='36'), qline(own_pct=True), qline(resets='holnap')):
+            self.assertEqual(ic.keret_report(bad, NOW, OWN), [], bad)
+
+    def test_r2_viktor_55490_mutant_gaps(self):
+        # I14: several own seats of one agent -> the highest, whatever the order
+        for first, second in ((99, 91), (91, 99)):
+            extra = {'tok:a': {'status': 'ok', 'sources': ['dave'],
+                               'sevenDay': {'pct': first, 'expired': False, 'resetsAt': NOW + 10}},
+                     'tok:b': {'status': 'ok', 'sources': ['dave'],
+                               'sevenDay': {'pct': second, 'expired': False, 'resetsAt': NOW + 10}}}
+            self.assertEqual(ic.keret_report(qline(own_pct=50, extra=extra), NOW, OWN),
+                             ['keret-atallitas dave 99 flotta 36'])
+        # I15: a bool is not a percentage, on the fleet side either (True would read as 1 %)
+        self.assertEqual(ic.keret_report(qline(fleet_pct=True), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(fleet_pct=False), NOW, OWN), [])
+
+    def test_last_line_is_the_last_one(self):
+        # I16: the last non-empty line of the file, also when the read window starts mid-file
+        import tempfile
+        with tempfile.NamedTemporaryFile('w', delete=False, suffix='.jsonl') as fh:
+            fh.write('első\n' + ('x' * 100 + '\n') * 50 + 'utolsó\n\n')
+            path = fh.name
+        try:
+            self.assertEqual(ic._last_line(path), 'utolsó')
+            self.assertEqual(ic._last_line(path, max_bytes=300), 'utolsó')
+        finally:
+            os.unlink(path)
+
+    def test_own_auth_reads_the_agent_config(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            for name, cfg in (('own', '{"authMode": "own_team"}'), ('fleet', '{"model": "claude-opus-5-5"}'),
+                              ('broken', '{'), ('plan', '{"claudePlan": "max"}'), ('ccd', '{"claudeConfigDir": "/x"}'),
+                              ('otf', '{"oauthTokenFile": "/y"}'), ('empty', '{"authMode": ""}')):
+                os.makedirs(os.path.join(root, 'agents', name))
+                with open(os.path.join(root, 'agents', name, 'agent-config.json'), 'w') as fh:
+                    fh.write(cfg)
+            old = ic.ROOT
+            ic.ROOT = root
+            try:
+                self.assertEqual([ic.own_auth(n) for n in ('own', 'fleet', 'broken', 'missing')],
+                                 [True, False, False, False])
+                # I13: every own-auth key counts, an empty value does not
+                self.assertEqual([ic.own_auth(n) for n in ('plan', 'ccd', 'otf', 'empty')], [True, True, True, False])
+            finally:
+                ic.ROOT = old
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

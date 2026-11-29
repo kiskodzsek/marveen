@@ -26,6 +26,19 @@ script path, or else whose working folder, is under agents/<agent>/), else "shel
 say "N shell(s) still running" (the Claude Code status of a finished turn: "✻ Baked for 34s · done 10:46 AM · 2
 shells still running"). Only digits reach the line, never a command line. A ps or lsof error means no mark (the old
 line), never a dropped line. The other lines are unchanged.
+
+KERETATALL1129 (card 47cc8d46, hibanapló 2026-11-29 10:05, Patrik TG 6896 "Masszon at oda ahol van keret"): an
+agent on its OWN Claude seat with a weekly quota >= OWN_PCT_MIN while the fleet seat is < FLEET_PCT_MAX gets the line
+"keret-atallitas <agent> <own %> flotta <fleet %>", whether it is idle or not. On 11-29 Dave's own seat stood at 97 %,
+the idle watcher read it as an intended pause and Patrik was told "after Monday's reset" (TG 6895), with the fleet at
+36 %. The source is the last line of store/fleet-quota.jsonl only:
+  - the fleet seat must be status "ok", its sevenDay not expired, and the line at most FLEET_MAX_AGE_S old;
+  - an own seat is any other seat whose sources name the agent; its sevenDay reading counts while it is not expired and
+    its resetsAt is still ahead, even when the seat is "stale": a weekly percentage only rises until its reset, and an
+    idle agent's seat goes stale exactly when it stands (11-28 21:28 - 11-29 07:45, own:dave);
+  - the agent must still run on its own auth (agent-config.json authMode / claudePlan / claudeConfigDir /
+    oauthTokenFile, as tools/seat/fleet-switch.sh reads it), so a seat left behind after a switch prints nothing.
+Any read or parse error prints nothing for this check (the old output); the other lines are unchanged.
 """
 import collections
 import datetime
@@ -34,6 +47,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 API = 'http://localhost:3420'
@@ -250,6 +264,72 @@ def make_bg_wait(capture=capture_pane, ps=None, cwd=_cwd):
     return bg_wait
 
 
+QUOTA_LOG = os.path.join(ROOT, 'store', 'fleet-quota.jsonl')
+OWN_PCT_MIN = 90
+FLEET_PCT_MAX = 80
+FLEET_MAX_AGE_S = 30 * 60
+OWN_AUTH_KEYS = ('authMode', 'claudePlan', 'claudeConfigDir', 'oauthTokenFile')
+
+
+def _last_line(path, max_bytes=65536):
+    with open(path, 'rb') as fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        fh.seek(max(0, size - max_bytes))
+        lines = [l for l in fh.read().splitlines() if l.strip()]
+    return lines[-1].decode('utf-8') if lines else ''
+
+
+def own_auth(agent):
+    """True if the agent's agent-config.json names its own auth (not the fleet token)."""
+    try:
+        with open(os.path.join(ROOT, 'agents', agent, 'agent-config.json'), encoding='utf-8') as fh:
+            cfg = json.load(fh)
+    except Exception:
+        return False
+    return isinstance(cfg, dict) and any(cfg.get(k) for k in OWN_AUTH_KEYS)
+
+
+def _pct(seven):
+    p = seven.get('pct') if isinstance(seven, dict) else None
+    return p if isinstance(p, (int, float)) and not isinstance(p, bool) else None
+
+
+def keret_report(line, now, own_auth=own_auth):
+    """The KERETATALL1129 lines for one fleet-quota.jsonl line (text). Any malformed part prints nothing."""
+    try:
+        d = json.loads(line)
+        seats = d.get('seats') if isinstance(d, dict) else None
+        ts = d.get('ts') if isinstance(d, dict) else None
+        if not isinstance(seats, dict) or not isinstance(ts, (int, float)) or not 0 <= now - ts <= FLEET_MAX_AGE_S:
+            return []
+        fleet = seats.get('fleet')
+        if not isinstance(fleet, dict) or fleet.get('status') != 'ok':
+            return []
+        fseven = fleet.get('sevenDay')
+        fpct = _pct(fseven)
+        if fpct is None or fseven.get('expired') or fpct >= FLEET_PCT_MAX:
+            return []
+        out = {}
+        for key, seat in seats.items():
+            if key == 'fleet' or not isinstance(seat, dict):
+                continue
+            seven = seat.get('sevenDay')
+            pct = _pct(seven)
+            resets = seven.get('resetsAt') if isinstance(seven, dict) else None
+            if pct is None or pct < OWN_PCT_MIN or seven.get('expired'):
+                continue
+            if not isinstance(resets, (int, float)) or resets <= now:
+                continue
+            for agent in seat.get('sources') or []:
+                if (isinstance(agent, str) and _AGENT_RE.fullmatch(agent) and agent not in SKIP_AGENTS
+                        and own_auth(agent)):
+                    out[agent] = max(out.get(agent, 0), pct)
+        return [f'keret-atallitas {a} {int(p)} flotta {int(fpct)}' for a, p in sorted(out.items())]
+    except Exception:
+        return []
+
+
 def _get(path, token, timeout):
     req = urllib.request.Request(API + path, headers={'Authorization': f'Bearer {token}'})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -267,6 +347,12 @@ def main():
         return max(rows, key=lambda r: r.get('id', 0)).get('content', '') if rows else ''
 
     for line in idle_report(cards, pane_idle, last_comment, datetime.date.today(), make_bg_wait()):
+        print(line)
+    try:
+        quota_line = _last_line(QUOTA_LOG)
+    except Exception:
+        quota_line = ''
+    for line in keret_report(quota_line, time.time()):
         print(line)
 
 
