@@ -20,7 +20,7 @@ import { json } from './web/http-helpers.js'
 import { detectLanIp } from './web/network-info.js'
 import { AGENTS_BASE_DIR, listAgentNames, listAllAgentNames } from './web/agent-config.js'
 import { ensureRotationHeartbeatTask } from './web/claude-rotation-heartbeat.js'
-import { ensureAgentHooks, ensureProjectRootInClaudeMd, ensureAgentStalenessHook, ensureAgentProvenanceHook, ensureEgressGate, ensureBashEgressDeny, ensureBashEgressParser, ensureImageQuarantineGate, ensureKeychainReadGate, ensureKeychainWriteGate, ensureCredentialsWriteGate, ensureHexIdSourceGate, ensureCommitChainGuard, ensureTimeClaimTelegramGate, ensureProdTreeWriteGate, ensureTmuxKillGate, ensureBigReadGate, ensureRevocationNote, ensureNoHookKillSwitch, ensureGovernanceGateCommands, ensureTelegramCopyGate, ensureQuarantineReader, watchEgressAllowlistForReaderRender, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureSkillsPathTrapSection, ensureSystemDirectiveAuthSection, ensureAgentIdHeaderSection, ensureMemorySearchLabelSection, ensureFleetAuthSection, ensureEvidenceSection, ensureMcpListChannelSection, ensureMessageCloseSection } from './web/agent-scaffold.js'
+import { ensureAgentHooks, ensureProjectRootInClaudeMd, ensureAgentStalenessHook, ensureAgentProvenanceHook, ensureEgressGate, ensureBashEgressDeny, ensureBashEgressParser, ensureImageQuarantineGate, ensureKeychainReadGate, ensureKeychainWriteGate, ensureCredentialsWriteGate, ensureHexIdSourceGate, ensureCommitChainGuard, ensureTimeClaimTelegramGate, ensureProdTreeWriteGate, ensureTmuxKillGate, ensureProcEnvGate, ensureBigReadGate, ensureRevocationNote, ensureNoHookKillSwitch, ensureGovernanceGateCommands, ensureTelegramCopyGate, ensureQuarantineReader, watchEgressAllowlistForReaderRender, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureSkillsPathTrapSection, ensureSystemDirectiveAuthSection, ensureAgentIdHeaderSection, ensureMemorySearchLabelSection, ensureFleetAuthSection, ensureEvidenceSection, ensureMcpListChannelSection, ensureMessageCloseSection } from './web/agent-scaffold.js'
 import { shouldRegisterHooks, pruneStaleHooksFromSettingsFile } from './web/hook-registration-guard.js'
 import { mainAgentConfigDirIfSeparate } from './web/agent-process.js'
 import { refreshMarveenBotUsername } from './web/telegram.js'
@@ -660,6 +660,7 @@ setInterval(() => { try { sweepExpiredDesktopLock() } catch { /* never kill the 
       const timeClaimTgPatched: string[] = []
       const prodTreeGatePatched: string[] = []
       const tmuxKillGatePatched: string[] = []
+      const procEnvGatePatched: string[] = []
       const bigReadGatePatched: string[] = []
       const revokeNotePatched: string[] = []
       const killSwitch: Array<{ agent: string; path: string; result: string }> = []
@@ -706,6 +707,7 @@ setInterval(() => { try { sweepExpiredDesktopLock() } catch { /* never kill the 
         if (ensureTimeClaimTelegramGate(agentName)) timeClaimTgPatched.push(agentName)
         if (ensureProdTreeWriteGate(agentName)) prodTreeGatePatched.push(agentName)
         if (ensureTmuxKillGate(agentName)) tmuxKillGatePatched.push(agentName)
+        if (ensureProcEnvGate(agentName)) procEnvGatePatched.push(agentName)
         if (ensureBigReadGate(agentName)) bigReadGatePatched.push(agentName)
         if (ensureRevocationNote(agentName)) revokeNotePatched.push(agentName)
         for (const k of ensureNoHookKillSwitch(agentName)) killSwitch.push({ agent: agentName, ...k })
@@ -744,6 +746,7 @@ setInterval(() => { try { sweepExpiredDesktopLock() } catch { /* never kill the 
       if (timeClaimTgPatched.length) logger.info({ patched: timeClaimTgPatched }, 'time-claim-gate hook wired onto Telegram reply/edit_message in agent settings.json (0faaa397)')
       if (prodTreeGatePatched.length) logger.info({ patched: prodTreeGatePatched }, 'prod-tree-write-gate hook wired onto Write|Edit|MultiEdit|NotebookEdit|Bash in agent settings.json (11c4a5fe)')
       if (tmuxKillGatePatched.length) logger.info({ patched: tmuxKillGatePatched }, 'tmux-kill-gate hook wired onto Bash in agent settings.json (ad7edaec)')
+      if (procEnvGatePatched.length) logger.info({ patched: procEnvGatePatched }, 'proc-env-gate hook wired onto Bash in agent settings.json (b689393d)')
       if (bigReadGatePatched.length) logger.info({ patched: bigReadGatePatched }, 'big-read-gate hook wired onto Read in agent settings.json (b073a7e3)')
       if (killSwitch.length) logger.warn({ killSwitch }, 'disableAllHooks found in sub-agent settings: removed where the file is the agent\'s own, reported otherwise (d4180ec8)')
       if (revokeNotePatched.length) logger.info({ patched: revokeNotePatched }, 'revocation-evening-note hook wired onto Bash PostToolUse in agent settings.json (7702bb13)')
