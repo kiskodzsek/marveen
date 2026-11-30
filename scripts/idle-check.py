@@ -43,6 +43,7 @@ Any read or parse error prints nothing for this check (the old output); the othe
 import collections
 import datetime
 import json
+import math
 import os
 import re
 import subprocess
@@ -265,7 +266,7 @@ def make_bg_wait(capture=capture_pane, ps=None, cwd=_cwd):
 
 
 QUOTA_LOG = os.path.join(ROOT, 'store', 'fleet-quota.jsonl')
-OWN_PCT_MIN = 90
+OWN_PCT_MIN = 97  # Patrik TG 7027 (Klodel 56954): move at 97 %, do not wait for the reset; was 90
 FLEET_PCT_MAX = 80
 FLEET_MAX_AGE_S = 30 * 60
 OWN_AUTH_KEYS = ('authMode', 'claudePlan', 'claudeConfigDir', 'oauthTokenFile')
@@ -292,7 +293,8 @@ def own_auth(agent):
 
 def _pct(seven):
     p = seven.get('pct') if isinstance(seven, dict) else None
-    return p if isinstance(p, (int, float)) and not isinstance(p, bool) else None
+    # a finite number only: NaN read as 0 % and printed a line (Viktor 57118, indep7)
+    return p if isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p) else None
 
 
 def keret_report(line, now, own_auth=own_auth):
@@ -308,7 +310,8 @@ def keret_report(line, now, own_auth=own_auth):
             return []
         fseven = fleet.get('sevenDay')
         fpct = _pct(fseven)
-        if fpct is None or fseven.get('expired') or fpct >= FLEET_PCT_MAX:
+        # expired must be exactly False (the writer always sets a bool); missing or null is not "live" (Viktor 57118)
+        if fpct is None or fseven.get('expired') is not False or fpct >= FLEET_PCT_MAX:
             return []
         out = {}
         for key, seat in seats.items():
@@ -317,11 +320,14 @@ def keret_report(line, now, own_auth=own_auth):
             seven = seat.get('sevenDay')
             pct = _pct(seven)
             resets = seven.get('resetsAt') if isinstance(seven, dict) else None
-            if pct is None or pct < OWN_PCT_MIN or seven.get('expired'):
+            if pct is None or pct < OWN_PCT_MIN or seven.get('expired') is not False:
                 continue
-            if not isinstance(resets, (int, float)) or resets <= now:
+            if not isinstance(resets, (int, float)) or isinstance(resets, bool) or not math.isfinite(resets) or resets <= now:
                 continue
-            for agent in seat.get('sources') or []:
+            sources = seat.get('sources')
+            if not isinstance(sources, list):  # a dict or a string iterated its keys or letters (Viktor 57118)
+                continue
+            for agent in sources:
                 if (isinstance(agent, str) and _AGENT_RE.fullmatch(agent) and agent not in SKIP_AGENTS
                         and own_auth(agent)):
                     out[agent] = max(out.get(agent, 0), pct)
