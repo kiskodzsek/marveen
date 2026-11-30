@@ -265,7 +265,7 @@ def make_bg_wait(capture=capture_pane, ps=None, cwd=_cwd):
 
 
 QUOTA_LOG = os.path.join(ROOT, 'store', 'fleet-quota.jsonl')
-OWN_PCT_MIN = 90
+OWN_PCT_MIN = 97  # Patrik TG 7027 (Klodel 56954): move at 97 %, do not wait for the reset; was 90
 FLEET_PCT_MAX = 80
 FLEET_MAX_AGE_S = 30 * 60
 OWN_AUTH_KEYS = ('authMode', 'claudePlan', 'claudeConfigDir', 'oauthTokenFile')

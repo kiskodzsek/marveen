@@ -288,14 +288,15 @@ OWN = lambda a: a == 'dave'  # noqa: E731
 
 
 class KeretReport(unittest.TestCase):
-    """11. KERETATALL1129 (card 47cc8d46, TG 6895/6896): own seat >= 90 % while the fleet < 80 % -> one line."""
+    """11. KERETATALL1129 (card 47cc8d46, TG 6895/6896; 97 since TG 7027): own seat >= 97 % while the fleet < 80 % -> one line."""
 
     def test_the_11_29_case(self):
         self.assertEqual(ic.keret_report(qline(), NOW, OWN), ['keret-atallitas dave 97 flotta 36'])
 
     def test_thresholds(self):
-        self.assertEqual(ic.keret_report(qline(own_pct=90), NOW, OWN), ['keret-atallitas dave 90 flotta 36'])
-        self.assertEqual(ic.keret_report(qline(own_pct=89), NOW, OWN), [])
+        self.assertEqual(ic.keret_report(qline(own_pct=97), NOW, OWN), ['keret-atallitas dave 97 flotta 36'])
+        self.assertEqual(ic.keret_report(qline(own_pct=96), NOW, OWN), [], '97 % since Patrik TG 7027 (was 90)')
+        self.assertEqual(ic.keret_report(qline(own_pct=90), NOW, OWN), [])
         self.assertEqual(ic.keret_report(qline(fleet_pct=79), NOW, OWN), ['keret-atallitas dave 97 flotta 79'])
         self.assertEqual(ic.keret_report(qline(fleet_pct=80), NOW, OWN), [])
 
