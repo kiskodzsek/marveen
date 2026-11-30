@@ -72,12 +72,14 @@ WINDOW_MAX = 4
 GUIDED_S = 15 * 60  # the guided-step exception (card 8c5f49d8): a PATRIK-LEPES step at most this old
 # the direct-question exception (Klodel 57452): a "?" anywhere, or one of these words on its own (any case). Before
 # matching (question_text): NFC, format characters (Cf: soft hyphen, zero-width space) dropped, lower-cased instead
-# of re.IGNORECASE ("MİN", "mıkor" do not match; Viktor 57496 L1), and then every dash (Pd: "-", U+2010-2015, en and
-# em dash, U+FE63, U+FF0D ...; plus the minus sign U+2212) and every combining mark (M*: a decomposed accent, U+034F,
-# a variation selector) becomes a word character, so "min-max", "min\u2013max", "Benja\u0301min" are one word
-# (Viktor 57538 L1b). A dash between spaces ("min \u2013 max") still leaves "min" on its own.
-WORD_JOINERS = {'\u2212'}  # Sm, but read as a hyphen
-QUESTION_WORDS = re.compile(r'(?<!\w)(meddig|mikor|min)(?!\w)')
+# of re.IGNORECASE ("MİN", "mıkor" do not match; Viktor 57496 L1). "On its own" is an ALLOW-list of the boundary
+# (KLODEL-DÖNTÉS A, 57566; Viktor 57559 L1c): a word stands only between the text edge, whitespace (str.isspace) or a
+# character of QUESTION_BOUNDARY. Every other character (any dash, minus, mark, symbol, digit, letter, an unknown
+# one) is a word part, so "min-max", "min\u207bmax", "Benja\u0301min" stay one word, and a character nobody listed
+# can only CLOSE the exception (fail-closed by construction; three rounds of a deny-list each opened on a new family).
+# A dash between spaces ("min \u2013 max") still leaves "min" on its own.
+QUESTION_BOUNDARY = frozenset('.,!?;:()[]{}"\'\u201e\u201d\u201c\u2018\u2019\u00ab\u00bb\u2026')
+QUESTION_WORDS = re.compile(r'meddig|mikor|min')
 MSG_ID = re.compile(r'(?<!\d)\d{4,7}(?!\d)')
 
 
@@ -104,16 +106,23 @@ def owner_chats():
 def is_question(text):
     """Patrik's message asks something directly (Klodel 57452): a question mark, or meddig / mikor / min as a word."""
     text = question_text(text)
-    return '?' in text or QUESTION_WORDS.search(text) is not None
+    if '?' in text:
+        return True
+    for m in QUESTION_WORDS.finditer(text):
+        a, b = m.start(), m.end()
+        if (a == 0 or _boundary(text[a - 1])) and (b == len(text) or _boundary(text[b])):
+            return True
+    return False
+
+
+def _boundary(c):
+    return c.isspace() or c in QUESTION_BOUNDARY
 
 
 def question_text(text):
-    """The text the question words are matched in (see QUESTION_WORDS): NFC, no Cf, lower case, and each dash or
-    combining mark replaced by "x" (a word character)."""
+    """The text the question words are matched in (see QUESTION_BOUNDARY): NFC, no Cf, lower case."""
     text = unicodedata.normalize('NFC', str(text or ''))
-    text = ''.join(c for c in text if unicodedata.category(c) != 'Cf').lower()
-    return ''.join('x' if c in WORD_JOINERS or unicodedata.category(c) == 'Pd' or unicodedata.category(c)[0] == 'M'
-                   else c for c in text)
+    return ''.join(c for c in text if unicodedata.category(c) != 'Cf').lower()
 
 
 def question_open(upset, n, n_read, guided, newest_text):

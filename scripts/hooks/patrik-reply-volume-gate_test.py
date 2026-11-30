@@ -688,11 +688,40 @@ class Hook(unittest.TestCase):
 
     def test_l1b_question_text_core(self):
         self.assertEqual(gate.question_text('Benja\u0301min'), 'benjámin')  # NFC composes first
-        self.assertEqual(gate.question_text('min\u2013max'), 'minxmax')
-        self.assertEqual(gate.question_text('mikor\u0308'), 'mikorx')  # no precomposed form: a mark, a word part
-        self.assertEqual(gate.question_text('MİN'), 'mixn')  # the lower-cased dot above is a mark too
-        self.assertEqual(gate.question_text('min\u200bden'), 'minden')
+        self.assertEqual(gate.question_text('min\u200bden'), 'minden')     # Cf dropped
+        self.assertEqual(gate.question_text('MIKOR'), 'mikor')
         self.assertEqual(gate.question_text(None), '')
+        # a dash or a mark is not mapped any more: it is simply not a boundary (KLODEL-DÖNTÉS A, 57566)
+        for t in ('min\u2013max', 'mikor\u0308', 'MİN'):
+            self.assertFalse(gate.is_question(t), repr(t))
+
+    # Viktor 57559 L1c: 16 independent fail-open cases of the deny-list (indep-trial-1, probe 7953e7e4); with the
+    # allow-list of the boundary every one of them blocks.
+    L1C_CHARS = ('\u207b', '\u208b', '\u2052', '\u02d7', '\u2796', '\u2043', '\u2027')
+
+    def test_l1c_allow_list_boundary_closes_the_16(self):
+        for ch in self.L1C_CHARS:
+            self.assertFalse(gate.is_question(f'min{ch}max'), repr(ch))
+            self.assertFalse(gate.is_question(f'akkor{ch}mikor'), repr(ch))
+        self.assertFalse(gate.is_question('min\u2800'))
+        self.assertFalse(gate.is_question('\u2800mikor'))
+
+    def test_l1c_boundaries_that_open(self):
+        for t in ('min', 'min.', '(meddig)', 'na, mikor', 'mikor\u2026', '\u201emin\u201d', 'min\tkell', 'min\u00a0kell', '\u00abmeddig\u00bb'):
+            self.assertTrue(gate.is_question(t), repr(t))
+
+    def test_l1c_every_unlisted_character_closes(self):
+        """Fail-closed by construction: over every code point, a character that is not whitespace, not Cf and does not
+        become a listed boundary under NFC keeps "min" / "mikor" a word part."""
+        import unicodedata
+        for cp in range(0x110000):
+            if 0xD800 <= cp <= 0xDFFF:
+                continue
+            c = chr(cp)
+            if unicodedata.category(c) == 'Cf' or c.isspace() or unicodedata.normalize('NFC', c) in gate.QUESTION_BOUNDARY:
+                continue
+            if gate.is_question('min' + c) or gate.is_question(c + 'mikor'):
+                self.fail(f'U+{cp:04X} opens the exception')
 
     def test_l1b_word_parts_still_block_in_the_hook(self):
         for q in ('a min\u2013max mező', 'a min\u2014max mező', 'Benja\u0301min jön', 'ad\ufe0fmin'):
