@@ -219,6 +219,30 @@ def take(kind, chat, agent, now=None):
     return None
 
 
+def last_spent(kind, chat, agent, now=None):
+    """When a mark of this kind for this chat by this agent was last SPENT (its message went out): the unix time of the
+    newest "used" row of such a mark, else None. Read only; any error = None (card 8c5f49d8: the reply-volume gate's
+    guided-step exception reads when the last PATRIK-LEPES step went to Patrik)."""
+    try:
+        fd = _open(ledger_path(), False)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        rows = _rows(fd)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    chat = norm_chat(chat)
+    nonces = {r['nonce'] for r in rows if r.get('kind') == kind and r.get('chat') == chat
+              and r.get('agent') == str(agent) and isinstance(r.get('nonce'), str)}
+    times = [r['ts'] for r in rows if r.get('used') in nonces and isinstance(r.get('ts'), int)]
+    now = time.time() if now is None else now
+    times = [t for t in times if t <= now]
+    return max(times) if times else None
+
+
 def reserve_once(token):
     """A one-time permission that is not an agent's mark (e.g. the owner's own message, Viktor 40974 LOW): True when
     `token` was never spent; it is then reserved for this hook run and spent by spend_pending() when the hook passes,

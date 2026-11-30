@@ -495,6 +495,95 @@ class Hook(unittest.TestCase):
         self.log_at(GROUP, 'in', now)
         self.assertEqual(self.run_gate(GROUP, 'Rendben.')[0], 0)
 
+    # --- the guided-step exception (card 8c5f49d8, Klodel 56914; Patrik TG 19339, 19348) ---
+    def step(self, minutes_ago, chat=GROUP, agent='main', spent=True):
+        """A PATRIK-LEPES-marked step that went out minutes_ago (the mark plus its "used" row, as the spend hook
+        writes it); spent=False: the mark was only taken, its message never went out."""
+        at = int(time.time() - minutes_ago * 60)
+        os.environ['REPLY_MARKS_PATH'] = self.marks_path()
+        nonce = reply_marks.add('PATRIK-LEPES', chat, agent, 'mira 41144: a gépnél kell', now=at - 2)
+        if spent:
+            with open(self.marks_path(), 'a') as f:
+                f.write(json.dumps({'used': nonce, 'ts': at}) + '\n')
+        return at
+
+    def guided_setup(self, step_min=2, answer_min=1, chat=GROUP, **kw):
+        """Patrik upset, 4 replies in the window (the 5th would block), a step step_min ago, Patrik's answer after."""
+        self.upset()
+        self.todays_series(4)
+        at = self.step(step_min, chat=chat, **kw)
+        self.log_at(GROUP, 'out', at)  # the step message itself is an out row
+        self.log_at(GROUP, 'in', time.time() - answer_min * 60)
+
+    def test_guided_answer_after_a_step_passes_the_count(self):
+        self.guided_setup()
+        rc, err = self.run_gate(GROUP, 'Látom, jó. Következő: Register.')
+        self.assertEqual(rc, 0, err)
+
+    def test_guided_without_a_step_the_count_still_blocks(self):  # the old behaviour: no PATRIK-LEPES, no exception
+        self.upset()
+        self.todays_series(5)
+        self.log_at(GROUP, 'in', time.time())
+        rc, err = self.run_gate(GROUP, 'Megnéztem.')
+        self.assertEqual(rc, 2)
+        self.assertIn('PATRIK-LEPES jel az utolsó 15 percben', err)
+
+    def test_guided_step_older_than_15_minutes_blocks(self):
+        self.guided_setup(step_min=16)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_guided_step_mark_taken_but_never_sent_blocks(self):
+        self.guided_setup(spent=False)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_guided_step_of_another_chat_or_agent_blocks(self):
+        self.guided_setup(chat=PRIV)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.tearDown(); self.setUp()
+        self.guided_setup(agent='dave')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_guided_message_before_the_step_does_not_count(self):
+        # Patrik's newest message came BEFORE the step (no out row logged after it): not an answer to the step
+        self.upset()
+        self.todays_series(4)
+        self.log_at(GROUP, 'in', time.time() - 5 * 60)
+        self.step(2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_guided_second_reply_to_the_same_message_blocks(self):  # spam protection: one reply per message
+        self.guided_setup()
+        self.log_at(GROUP, 'out', time.time())
+        rc, err = self.run_gate(GROUP, 'Még valami.')
+        self.assertEqual(rc, 2)
+        self.assertIn('Egy Patrik-üzenetre egy válasz', err)
+
+    def test_guided_unrequested_message_without_inbound_blocks(self):
+        self.upset()
+        self.todays_series(4)
+        self.step(1)  # the step went out, Patrik has not answered: nothing to answer
+        self.log_at(GROUP, 'out', time.time() - 60)
+        self.assertEqual(self.run_gate(GROUP, 'Szólok, ha kész.')[0], 2)
+
+    def test_guided_answer_still_has_the_size_limit(self):
+        self.guided_setup()
+        self.assertEqual(self.run_gate(GROUP, '1\n2\n3\n4\n5\n6\n7')[0], 2)
+
+    def test_guided_answer_takes_no_finished_result_mark(self):
+        self.guided_setup()
+        self.mark(GROUP, kind='KESZ-EREDMENY')
+        self.assertEqual(self.run_gate(GROUP, 'Látom, jó.')[0], 0)
+        self.assertEqual(reply_marks.take('KESZ-EREDMENY', GROUP, 'main'), 'a kért képek', 'the mark is still free')
+
+    def test_last_spent_reads_only_used_rows(self):
+        os.environ['REPLY_MARKS_PATH'] = self.marks_path()
+        self.assertIsNone(reply_marks.last_spent('PATRIK-LEPES', GROUP, 'main'))
+        at = self.step(3)
+        self.step(1, spent=False)
+        self.assertEqual(reply_marks.last_spent('PATRIK-LEPES', GROUP, 'main'), at)
+        self.assertIsNone(reply_marks.last_spent('PATRIK-LEPES', PRIV, 'main'))
+        self.assertIsNone(reply_marks.last_spent('KESZ-EREDMENY', GROUP, 'main'))
+
     def test_bad_payload_passes(self):
         p = subprocess.run([sys.executable, '-I', GATE], input='nem json', capture_output=True, text=True,
                            timeout=30)
