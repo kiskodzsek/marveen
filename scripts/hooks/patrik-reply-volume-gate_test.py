@@ -584,6 +584,202 @@ class Hook(unittest.TestCase):
         self.assertIsNone(reply_marks.last_spent('PATRIK-LEPES', PRIV, 'main'))
         self.assertIsNone(reply_marks.last_spent('KESZ-EREDMENY', GROUP, 'main'))
 
+    # --- the direct-question exception (Klodel 57452; Patrik TG 19638 "Megint nem reagalaz csak ket emojival") ---
+    def log_text_at(self, chat, direction, at, text, agent='main'):
+        con = sqlite3.connect(self.db)
+        con.execute('INSERT INTO conversation_log (agent_id, chat_id, direction, text, created_at) '
+                    'VALUES (?, ?, ?, ?, ?)', (agent, chat, direction, text, int(at)))
+        con.commit()
+        con.close()
+
+    def question_setup(self, text, chat=GROUP):
+        """Patrik upset, 4 replies in the window (the 5th would block), then his newest message with this text."""
+        self.upset()
+        self.todays_series(4)
+        self.log_text_at(chat, 'in', time.time(), text)
+
+    def test_question_mark_passes_the_count(self):  # the case itself: TG 19636 "na gyerünk lássuk meddig tart?"
+        self.question_setup('meddig tart még?')
+        rc, err = self.run_gate(GROUP, 'Kb. 20 perc, mérve a futó folyamatból.')
+        self.assertEqual(rc, 0, err)
+
+    def test_question_words_without_mark_pass(self):
+        for q in ('na?', 'mikor lesz kész', 'Min dolgozol', 'MEDDIG', 'és akkor mikor.'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                rc, err = self.run_gate(GROUP, 'Válasz.')
+                self.assertEqual(rc, 0, f'{q!r}: {err}')
+
+    def test_not_a_question_still_blocks(self):  # "min" only as a word: "minden", "mindig" are no question
+        for q in ('ok', 'Megint nem reagalaz csak ket emojival', 'minden jó', 'mindig ez van', 'mintha', 'Mikorra'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                rc, err = self.run_gate(GROUP, 'Megnéztem.')
+                self.assertEqual(rc, 2, f'{q!r} passed')
+                self.assertIn('közvetlen kérdésére', err)
+
+    def test_question_second_reply_to_the_same_question_blocks(self):  # rule 2 stays: one reply per message
+        self.question_setup('meddig tart?')
+        self.log_text_at(GROUP, 'out', time.time(), 'Kb. 20 perc.')
+        rc, err = self.run_gate(GROUP, 'Még egy dolog.')
+        self.assertEqual(rc, 2)
+        self.assertIn('Egy Patrik-üzenetre egy válasz', err)
+
+    def test_question_answer_still_has_the_size_limit(self):  # rule 1 stays
+        self.question_setup('meddig tart?')
+        self.assertEqual(self.run_gate(GROUP, '1\n2\n3\n4\n5\n6\n7')[0], 2)
+        self.tearDown(); self.setUp()
+        self.question_setup('meddig tart?')
+        self.assertEqual(self.run_gate(GROUP, 'x' * 601)[0], 2)
+
+    def test_question_is_the_newest_inbound_only(self):  # an older question, answered, then a plain line: blocks
+        self.upset()
+        self.todays_series(3)
+        now = time.time()
+        self.log_text_at(GROUP, 'in', now - 30, 'meddig tart?')
+        self.log_text_at(GROUP, 'out', now - 20, 'Kb. 20 perc.')
+        self.log_text_at(GROUP, 'in', now, 'ok')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_question_in_another_chat_does_not_count(self):
+        # the newest inbound row overall is a question in the private chat; the group's newest is a plain line
+        self.upset()
+        self.todays_series(4)
+        self.log_text_at(GROUP, 'in', time.time() - 10, 'ok')
+        self.log_text_at(PRIV, 'in', time.time(), 'meddig tart?')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_question_answer_takes_no_finished_result_mark(self):
+        self.question_setup('mikor lesz kész?')
+        self.mark(GROUP, kind='KESZ-EREDMENY')
+        self.assertEqual(self.run_gate(GROUP, 'Ma este.')[0], 0)
+        self.assertEqual(reply_marks.take('KESZ-EREDMENY', GROUP, 'main'), 'a kért képek', 'the mark is still free')
+
+    def test_question_calm_day_unchanged(self):  # not upset: rule 3 never counted, nothing changes
+        self.todays_series(6)
+        self.log_text_at(GROUP, 'in', time.time(), 'ok')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
+
+    def test_is_question_core(self):
+        yes = ('?', 'na?', 'meddig', 'Mikor', 'min dolgozol', 'és min?', 'x (mikor) y', 'mikor!')
+        no = ('', None, 'ok', 'minden', 'mindig', 'mintha', 'Mikorra', 'meddigre', 'admin', 'kmin', 'mín',
+              # Viktor 57496 L1: a hyphen is part of a word, format characters are dropped, no Turkish case folding
+              'min-max ertek', 'akkor-mikor nem szamit', 'min\u00adden', 'min\u200bden', 'min\u2011max', 'MİN', 'mıkor')
+        for t in yes:
+            self.assertTrue(gate.is_question(t), repr(t))
+        for t in no:
+            self.assertFalse(gate.is_question(t), repr(t))
+
+    # Viktor 57538 L1b: other dash shapes and combining marks next to the word are word parts too
+    L1B_NO = ('a min\u2012max mező', 'a min\u2013max mező', 'a min\u2014max mező', 'a min\u2212max mező',
+              'a min\ufe63max mező', 'a min\uff0dmax mező', 'a min\u058amax mező', 'a min\u2e3amax mező',
+              'akkor\u2013mikor', 'Benja\u0301min jön', 'e\u0301min', 'mikor\u0308 x', 'ad\u034fmin',
+              'ad\ufe0fmin', 'min\u0301', 'Mi\u0301kor', 'meddig\u20dd')
+    L1B_YES = ('min \u2013 max', 'min \u2014 max', 'mikor \u2212 most', 'min, \u2013 max', 'na de mi\u0301kor?',
+               'MIKOR', 'min\u00a0kell', '(meddig)')
+
+    def test_l1b_dashes_and_marks_are_word_parts(self):
+        for t in self.L1B_NO:
+            self.assertFalse(gate.is_question(t), repr(t))
+        for t in self.L1B_YES:
+            self.assertTrue(gate.is_question(t), repr(t))
+
+    def test_l1b_question_text_core(self):
+        self.assertEqual(gate.question_text('Benja\u0301min'), 'benjámin')  # NFC composes first
+        self.assertEqual(gate.question_text('min\u200bden'), 'minden')     # Cf dropped
+        self.assertEqual(gate.question_text('MIKOR'), 'mikor')
+        self.assertEqual(gate.question_text(None), '')
+        # a dash or a mark is not mapped any more: it is simply not a boundary (KLODEL-DÖNTÉS A, 57566)
+        for t in ('min\u2013max', 'mikor\u0308', 'MİN'):
+            self.assertFalse(gate.is_question(t), repr(t))
+
+    # Viktor 57559 L1c: 16 independent fail-open cases of the deny-list (indep-trial-1, probe 7953e7e4); with the
+    # allow-list of the boundary every one of them blocks.
+    L1C_CHARS = ('\u207b', '\u208b', '\u2052', '\u02d7', '\u2796', '\u2043', '\u2027')
+
+    def test_l1c_allow_list_boundary_closes_the_16(self):
+        for ch in self.L1C_CHARS:
+            self.assertFalse(gate.is_question(f'min{ch}max'), repr(ch))
+            self.assertFalse(gate.is_question(f'akkor{ch}mikor'), repr(ch))
+        self.assertFalse(gate.is_question('min\u2800'))
+        self.assertFalse(gate.is_question('\u2800mikor'))
+
+    def test_l1c_boundaries_that_open(self):
+        for t in ('min', 'min.', '(meddig)', 'na, mikor', 'mikor\u2026', '\u201emin\u201d', 'min\tkell', 'min\u00a0kell', '\u00abmeddig\u00bb'):
+            self.assertTrue(gate.is_question(t), repr(t))
+
+    def test_l1c_every_unlisted_character_closes(self):
+        """Fail-closed by construction: over every code point, a character that is not whitespace, not Cf and does not
+        become a listed boundary under NFC keeps "min" / "mikor" a word part."""
+        import unicodedata
+        for cp in range(0x110000):
+            if 0xD800 <= cp <= 0xDFFF:
+                continue
+            c = chr(cp)
+            if unicodedata.category(c) == 'Cf' or c.isspace() or unicodedata.normalize('NFC', c) in gate.QUESTION_BOUNDARY:
+                continue
+            if gate.is_question('min' + c) or gate.is_question(c + 'mikor'):
+                self.fail(f'U+{cp:04X} opens the exception')
+
+    def test_l1b_word_parts_still_block_in_the_hook(self):
+        for q in ('a min\u2013max mező', 'a min\u2014max mező', 'Benja\u0301min jön', 'ad\ufe0fmin'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2, repr(q))
+
+    def test_l1b_spaced_dash_still_opens_in_the_hook(self):
+        self.question_setup('min \u2013 max')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
+
+    def test_l1_word_parts_still_block_in_the_hook(self):  # Viktor 57496 L1, the four fail-open rows
+        for q in ('min-max ertek', 'akkor-mikor nem szamit', 'min\u00adden', 'min\u200bden'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2, repr(q))
+
+    def test_l2_question_opens_only_on_a_measured_count(self):  # Viktor 57496 L2
+        q = lambda: 'meddig tart?'
+        self.assertTrue(gate.question_open('6617', 0, True, None, q))
+        self.assertFalse(gate.question_open('6617', 0, False, None, q), 'n unreadable: 0 is a fallback, not a measurement')
+        self.assertFalse(gate.question_open('6617', 1, True, None, q), 'already answered')
+        self.assertFalse(gate.question_open(None, 0, True, None, q), 'not upset: rule 3 does not count anyway')
+        self.assertFalse(gate.question_open('6617', 0, True, 123, q), 'a guided step has its own exception')
+        self.assertFalse(gate.question_open('6617', 0, True, None, lambda: 'ok'))
+        def boom():
+            raise OSError('locked')
+        self.assertFalse(gate.question_open('6617', 0, True, None, boom), 'unreadable text: rule 3 as before')
+        read = []
+        gate.question_open(None, 0, True, None, lambda: read.append(1) or 'meddig?')
+        self.assertEqual(read, [], 'the text is read only when it can matter')
+
+    def test_l2_unreadable_count_keeps_rule_three_in_the_hook(self):
+        # Viktor 57496 L2 end to end, in process: the count read fails (a lock), the newest text reads 'meddig?'.
+        import io
+        from unittest import mock
+        self.question_setup('meddig tart?')
+        env = {'LEDGER_DB_PATH': self.db, 'MAIN_AGENT_ID': 'main', 'MARVEEN_AGENT_ID': 'main',
+               'MARVEEN_OWNER_CHATS': f'{PRIV},{GROUP}', 'REPLY_MARKS_PATH': self.marks_path(),
+               'TELEGRAM_STATE_DIR': self.state_dir(), 'MARVEEN_OWNER_PRIVATE_CHAT': PATRIK, 'CLAUDE_PROJECT_DIR': self.tmp}
+        payload = json.dumps({'tool_name': TOOL, 'tool_input': {'chat_id': GROUP, 'text': 'Válasz.'}})
+        def locked(*_a, **_k):
+            raise sqlite3.OperationalError('database is locked')
+        with mock.patch.dict(os.environ, env), mock.patch.object(gate, 'replies_since_inbound', locked), \
+                mock.patch.object(sys, 'stdin', io.StringIO(payload)), mock.patch.object(sys, 'stderr', io.StringIO()):
+            self.assertEqual(gate.main(), 2, 'rule 3 counts: the 0 of a failed read is not "no reply yet"')
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, 'stdin', io.StringIO(payload)), \
+                mock.patch.object(sys, 'stderr', io.StringIO()):
+            self.assertEqual(gate.main(), 0, 'the control: the same state with a readable count passes')
+
+    def test_check_core_question_lifts_only_rule_three(self):
+        self.assertIsNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=True))
+        self.assertIsNotNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=False))
+        self.assertIsNotNone(gate.check('Válasz.', 1, recent=4, upset='6617', question=True), 'rule 2 stays')
+        self.assertIsNotNone(gate.check('\n'.join(['s'] * 7), 0, recent=4, upset='6617', question=True), 'rule 1 stays')
+
     def test_bad_payload_passes(self):
         p = subprocess.run([sys.executable, '-I', GATE], input='nem json', capture_output=True, text=True,
                            timeout=30)
