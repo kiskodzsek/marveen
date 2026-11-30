@@ -584,6 +584,98 @@ class Hook(unittest.TestCase):
         self.assertIsNone(reply_marks.last_spent('PATRIK-LEPES', PRIV, 'main'))
         self.assertIsNone(reply_marks.last_spent('KESZ-EREDMENY', GROUP, 'main'))
 
+    # --- the direct-question exception (Klodel 57452; Patrik TG 19638 "Megint nem reagalaz csak ket emojival") ---
+    def log_text_at(self, chat, direction, at, text, agent='main'):
+        con = sqlite3.connect(self.db)
+        con.execute('INSERT INTO conversation_log (agent_id, chat_id, direction, text, created_at) '
+                    'VALUES (?, ?, ?, ?, ?)', (agent, chat, direction, text, int(at)))
+        con.commit()
+        con.close()
+
+    def question_setup(self, text, chat=GROUP):
+        """Patrik upset, 4 replies in the window (the 5th would block), then his newest message with this text."""
+        self.upset()
+        self.todays_series(4)
+        self.log_text_at(chat, 'in', time.time(), text)
+
+    def test_question_mark_passes_the_count(self):  # the case itself: TG 19636 "na gyerünk lássuk meddig tart?"
+        self.question_setup('meddig tart még?')
+        rc, err = self.run_gate(GROUP, 'Kb. 20 perc, mérve a futó folyamatból.')
+        self.assertEqual(rc, 0, err)
+
+    def test_question_words_without_mark_pass(self):
+        for q in ('na?', 'mikor lesz kész', 'Min dolgozol', 'MEDDIG', 'és akkor mikor.'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                rc, err = self.run_gate(GROUP, 'Válasz.')
+                self.assertEqual(rc, 0, f'{q!r}: {err}')
+
+    def test_not_a_question_still_blocks(self):  # "min" only as a word: "minden", "mindig" are no question
+        for q in ('ok', 'Megint nem reagalaz csak ket emojival', 'minden jó', 'mindig ez van', 'mintha', 'Mikorra'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                rc, err = self.run_gate(GROUP, 'Megnéztem.')
+                self.assertEqual(rc, 2, f'{q!r} passed')
+                self.assertIn('közvetlen kérdésére', err)
+
+    def test_question_second_reply_to_the_same_question_blocks(self):  # rule 2 stays: one reply per message
+        self.question_setup('meddig tart?')
+        self.log_text_at(GROUP, 'out', time.time(), 'Kb. 20 perc.')
+        rc, err = self.run_gate(GROUP, 'Még egy dolog.')
+        self.assertEqual(rc, 2)
+        self.assertIn('Egy Patrik-üzenetre egy válasz', err)
+
+    def test_question_answer_still_has_the_size_limit(self):  # rule 1 stays
+        self.question_setup('meddig tart?')
+        self.assertEqual(self.run_gate(GROUP, '1\n2\n3\n4\n5\n6\n7')[0], 2)
+        self.tearDown(); self.setUp()
+        self.question_setup('meddig tart?')
+        self.assertEqual(self.run_gate(GROUP, 'x' * 601)[0], 2)
+
+    def test_question_is_the_newest_inbound_only(self):  # an older question, answered, then a plain line: blocks
+        self.upset()
+        self.todays_series(3)
+        now = time.time()
+        self.log_text_at(GROUP, 'in', now - 30, 'meddig tart?')
+        self.log_text_at(GROUP, 'out', now - 20, 'Kb. 20 perc.')
+        self.log_text_at(GROUP, 'in', now, 'ok')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_question_in_another_chat_does_not_count(self):
+        # the newest inbound row overall is a question in the private chat; the group's newest is a plain line
+        self.upset()
+        self.todays_series(4)
+        self.log_text_at(GROUP, 'in', time.time() - 10, 'ok')
+        self.log_text_at(PRIV, 'in', time.time(), 'meddig tart?')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+
+    def test_question_answer_takes_no_finished_result_mark(self):
+        self.question_setup('mikor lesz kész?')
+        self.mark(GROUP, kind='KESZ-EREDMENY')
+        self.assertEqual(self.run_gate(GROUP, 'Ma este.')[0], 0)
+        self.assertEqual(reply_marks.take('KESZ-EREDMENY', GROUP, 'main'), 'a kért képek', 'the mark is still free')
+
+    def test_question_calm_day_unchanged(self):  # not upset: rule 3 never counted, nothing changes
+        self.todays_series(6)
+        self.log_text_at(GROUP, 'in', time.time(), 'ok')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
+
+    def test_is_question_core(self):
+        yes = ('?', 'na?', 'meddig', 'Mikor', 'min dolgozol', 'és min?', 'x (mikor) y', 'mikor!')
+        no = ('', None, 'ok', 'minden', 'mindig', 'mintha', 'Mikorra', 'meddigre', 'admin', 'kmin', 'mín')
+        for t in yes:
+            self.assertTrue(gate.is_question(t), repr(t))
+        for t in no:
+            self.assertFalse(gate.is_question(t), repr(t))
+
+    def test_check_core_question_lifts_only_rule_three(self):
+        self.assertIsNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=True))
+        self.assertIsNotNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=False))
+        self.assertIsNotNone(gate.check('Válasz.', 1, recent=4, upset='6617', question=True), 'rule 2 stays')
+        self.assertIsNotNone(gate.check('\n'.join(['s'] * 7), 0, recent=4, upset='6617', question=True), 'rule 1 stays')
+
     def test_bad_payload_passes(self):
         p = subprocess.run([sys.executable, '-I', GATE], input='nem json', capture_output=True, text=True,
                            timeout=30)
