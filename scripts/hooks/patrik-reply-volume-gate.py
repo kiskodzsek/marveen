@@ -70,12 +70,14 @@ RELEASE_MSG_MAX_AGE_S = 6 * 3600
 WINDOW_S = 20 * 60   # rule 3 (Klodel 48564): at most WINDOW_MAX own replies per chat in this window
 WINDOW_MAX = 4
 GUIDED_S = 15 * 60  # the guided-step exception (card 8c5f49d8): a PATRIK-LEPES step at most this old
-# the direct-question exception (Klodel 57452): a "?" anywhere, or one of these words on its own (any case). A hyphen
-# is part of a word ("min-max", "akkor-mikor"), format characters (Cf: soft hyphen, zero-width space) are dropped
-# first, and the text is lower-cased before matching instead of re.IGNORECASE ("MİN", "mıkor" do not match; Viktor
-# 57496 L1).
-HYPHENS = '\u2010\u2011\\-'  # last and escaped: inside a character class
-QUESTION_WORDS = re.compile(rf'(?<![\w{HYPHENS}])(meddig|mikor|min)(?![\w{HYPHENS}])')
+# the direct-question exception (Klodel 57452): a "?" anywhere, or one of these words on its own (any case). Before
+# matching (question_text): NFC, format characters (Cf: soft hyphen, zero-width space) dropped, lower-cased instead
+# of re.IGNORECASE ("MİN", "mıkor" do not match; Viktor 57496 L1), and then every dash (Pd: "-", U+2010-2015, en and
+# em dash, U+FE63, U+FF0D ...; plus the minus sign U+2212) and every combining mark (M*: a decomposed accent, U+034F,
+# a variation selector) becomes a word character, so "min-max", "min\u2013max", "Benja\u0301min" are one word
+# (Viktor 57538 L1b). A dash between spaces ("min \u2013 max") still leaves "min" on its own.
+WORD_JOINERS = {'\u2212'}  # Sm, but read as a hyphen
+QUESTION_WORDS = re.compile(r'(?<!\w)(meddig|mikor|min)(?!\w)')
 MSG_ID = re.compile(r'(?<!\d)\d{4,7}(?!\d)')
 
 
@@ -101,8 +103,17 @@ def owner_chats():
 
 def is_question(text):
     """Patrik's message asks something directly (Klodel 57452): a question mark, or meddig / mikor / min as a word."""
-    text = ''.join(c for c in str(text or '') if unicodedata.category(c) != 'Cf').lower()
+    text = question_text(text)
     return '?' in text or QUESTION_WORDS.search(text) is not None
+
+
+def question_text(text):
+    """The text the question words are matched in (see QUESTION_WORDS): NFC, no Cf, lower case, and each dash or
+    combining mark replaced by "x" (a word character)."""
+    text = unicodedata.normalize('NFC', str(text or ''))
+    text = ''.join(c for c in text if unicodedata.category(c) != 'Cf').lower()
+    return ''.join('x' if c in WORD_JOINERS or unicodedata.category(c) == 'Pd' or unicodedata.category(c)[0] == 'M'
+                   else c for c in text)
 
 
 def question_open(upset, n, n_read, guided, newest_text):

@@ -672,6 +672,39 @@ class Hook(unittest.TestCase):
         for t in no:
             self.assertFalse(gate.is_question(t), repr(t))
 
+    # Viktor 57538 L1b: other dash shapes and combining marks next to the word are word parts too
+    L1B_NO = ('a min\u2012max mező', 'a min\u2013max mező', 'a min\u2014max mező', 'a min\u2212max mező',
+              'a min\ufe63max mező', 'a min\uff0dmax mező', 'a min\u058amax mező', 'a min\u2e3amax mező',
+              'akkor\u2013mikor', 'Benja\u0301min jön', 'e\u0301min', 'mikor\u0308 x', 'ad\u034fmin',
+              'ad\ufe0fmin', 'min\u0301', 'Mi\u0301kor', 'meddig\u20dd')
+    L1B_YES = ('min \u2013 max', 'min \u2014 max', 'mikor \u2212 most', 'min, \u2013 max', 'na de mi\u0301kor?',
+               'MIKOR', 'min\u00a0kell', '(meddig)')
+
+    def test_l1b_dashes_and_marks_are_word_parts(self):
+        for t in self.L1B_NO:
+            self.assertFalse(gate.is_question(t), repr(t))
+        for t in self.L1B_YES:
+            self.assertTrue(gate.is_question(t), repr(t))
+
+    def test_l1b_question_text_core(self):
+        self.assertEqual(gate.question_text('Benja\u0301min'), 'benjámin')  # NFC composes first
+        self.assertEqual(gate.question_text('min\u2013max'), 'minxmax')
+        self.assertEqual(gate.question_text('mikor\u0308'), 'mikorx')  # no precomposed form: a mark, a word part
+        self.assertEqual(gate.question_text('MİN'), 'mixn')  # the lower-cased dot above is a mark too
+        self.assertEqual(gate.question_text('min\u200bden'), 'minden')
+        self.assertEqual(gate.question_text(None), '')
+
+    def test_l1b_word_parts_still_block_in_the_hook(self):
+        for q in ('a min\u2013max mező', 'a min\u2014max mező', 'Benja\u0301min jön', 'ad\ufe0fmin'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2, repr(q))
+
+    def test_l1b_spaced_dash_still_opens_in_the_hook(self):
+        self.question_setup('min \u2013 max')
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
+
     def test_l1_word_parts_still_block_in_the_hook(self):  # Viktor 57496 L1, the four fail-open rows
         for q in ('min-max ertek', 'akkor-mikor nem szamit', 'min\u00adden', 'min\u200bden'):
             with self.subTest(q=q):
