@@ -343,6 +343,34 @@ class KeretReport(unittest.TestCase):
         self.assertEqual(ic.keret_report(qline(fleet_pct=True), NOW, OWN), [])
         self.assertEqual(ic.keret_report(qline(fleet_pct=False), NOW, OWN), [])
 
+    def test_r3_viktor_57118_fail_open_inputs(self):
+        # indep7: the malformed inputs that printed a line (card b311cf33; 9/9 on 60e8acb8): each must print nothing
+        import json as _json
+
+        def edit(f):
+            d = _json.loads(qline())
+            f(d['seats'])
+            return _json.dumps(d, allow_nan=True)
+
+        own = lambda s: s['own:dave']['sevenDay']  # noqa: E731
+        fl = lambda s: s['fleet']['sevenDay']  # noqa: E731
+        cases = {
+            'own pct NaN': lambda s: own(s).update(pct=float('nan')),
+            'own expired null': lambda s: own(s).update(expired=None),
+            'resetsAt NaN': lambda s: own(s).update(resetsAt=float('nan')),
+            'resetsAt Infinity': lambda s: own(s).update(resetsAt=float('inf')),
+            'sources a dict': lambda s: s['own:dave'].update(sources={'dave': 1}),
+            'sources a string': lambda s: s['own:dave'].update(sources='dave'),
+            'own expired missing': lambda s: own(s).pop('expired'),
+            'fleet expired null': lambda s: fl(s).update(expired=None),
+            'fleet expired missing': lambda s: fl(s).pop('expired'),
+        }
+        for name, f in cases.items():
+            with self.subTest(name):
+                # every agent counts as on its own auth, so a string of letters ('d', 'a', ...) would print lines too
+                self.assertEqual(ic.keret_report(edit(f), NOW, lambda a: True), [], name)
+        self.assertEqual(ic.keret_report(qline(), NOW, OWN), ['keret-atallitas dave 97 flotta 36'], 'the well-formed line still reports')
+
     def test_last_line_is_the_last_one(self):
         # I16: the last non-empty line of the file, also when the read window starts mid-file
         import tempfile
