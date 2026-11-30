@@ -32,8 +32,11 @@ elo_uzenet "privat" / "csoport", or MARVEEN_OWNER_CHATS):
   emojival", 1st TG 19339): while Patrik is upset, rule 3 blocked the answer to his own question and he got an emoji
   only. Rule 3 does not apply to the FIRST reply to the chat's newest inbound message when that message is a direct
   question (is_question: a "?" anywhere, or the word "meddig", "mikor" or "min"). Rules 1 and 2 stay: the size limit,
-  and one reply per message (a second reply to the same question blocks). No mark is taken for it. Known limit: the
-  ledger has no sender column, so in the group a question of another member (Balázs) counts the same way.
+  and one reply per message (a second reply to the same question blocks). No mark is taken for it. Viktor 57496: a
+  hyphen is part of a word ("min-max"), format characters are dropped and the text is lower-cased before matching
+  (L1); the exception opens only on a MEASURED count of replies, never on the 0 an unreadable ledger falls back to
+  (L2). Known limit: the ledger has no sender column, so in the group a question of another member (Balázs) counts
+  the same way.
   The release line (card 36731203, 2026-11-16 23:16): CLAUDE.md asks for one line to Patrik BEFORE and one AFTER a
   release; the "before" line came after an answer to Patrik's last message and was blocked. A KIADAS-ELOTTE mark lets
   ONE such line through; its value must hold the msg_id of Pulzus's release message to the main agent in the
@@ -51,6 +54,7 @@ import importlib.util
 import json
 import os
 import re
+import unicodedata
 import sqlite3
 import sys
 import time
@@ -66,8 +70,12 @@ RELEASE_MSG_MAX_AGE_S = 6 * 3600
 WINDOW_S = 20 * 60   # rule 3 (Klodel 48564): at most WINDOW_MAX own replies per chat in this window
 WINDOW_MAX = 4
 GUIDED_S = 15 * 60  # the guided-step exception (card 8c5f49d8): a PATRIK-LEPES step at most this old
-# the direct-question exception (Klodel 57452): a "?" anywhere, or one of these words on its own (any case)
-QUESTION_WORDS = re.compile(r'(?<!\w)(meddig|mikor|min)(?!\w)', re.IGNORECASE)
+# the direct-question exception (Klodel 57452): a "?" anywhere, or one of these words on its own (any case). A hyphen
+# is part of a word ("min-max", "akkor-mikor"), format characters (Cf: soft hyphen, zero-width space) are dropped
+# first, and the text is lower-cased before matching instead of re.IGNORECASE ("MİN", "mıkor" do not match; Viktor
+# 57496 L1).
+HYPHENS = '\u2010\u2011\\-'  # last and escaped: inside a character class
+QUESTION_WORDS = re.compile(rf'(?<![\w{HYPHENS}])(meddig|mikor|min)(?![\w{HYPHENS}])')
 MSG_ID = re.compile(r'(?<!\d)\d{4,7}(?!\d)')
 
 
@@ -93,8 +101,20 @@ def owner_chats():
 
 def is_question(text):
     """Patrik's message asks something directly (Klodel 57452): a question mark, or meddig / mikor / min as a word."""
-    text = str(text or '')
+    text = ''.join(c for c in str(text or '') if unicodedata.category(c) != 'Cf').lower()
     return '?' in text or QUESTION_WORDS.search(text) is not None
+
+
+def question_open(upset, n, n_read, guided, newest_text):
+    """The direct-question exception applies: Patrik upset, no reply yet to his newest message, MEASURED (n_read: the
+    count was read, not the 0 an unreadable ledger falls back to; Viktor 57496 L2), no guided step, and the newest
+    inbound text (a callable, read only then) is a question."""
+    if upset is None or not n_read or n != 0 or guided is not None:
+        return False
+    try:
+        return is_question(newest_text())
+    except Exception:
+        return False  # unreadable: no exception, rule 3 counts as before
 
 
 def check(text, replies_since_inbound, escaped=False, recent=0, upset=None, guided=None, question=False):
@@ -249,10 +269,11 @@ def main():
             return 0
     except Exception:
         return 0
+    n_read = True
     try:
         n = replies_since_inbound(agent_id, chat)
     except Exception:
-        n = 0  # no readable ledger: the volume rule cannot decide, the size rule still holds
+        n, n_read = 0, False  # no readable ledger: the volume rule cannot decide, the size rule still holds
     try:
         recent = replies_in_window(agent_id, chat)
     except Exception:
@@ -269,12 +290,7 @@ def main():
             guided = guided_step(agent_id, chat)
         except Exception:
             guided = None  # unreadable: no exception, rule 3 counts as before
-    question = False
-    if upset is not None and n == 0 and guided is None:
-        try:
-            question = is_question(newest_inbound_text(agent_id, chat))
-        except Exception:
-            question = False  # unreadable: no exception, rule 3 counts as before
+    question = question_open(upset, n, n_read, guided, lambda: newest_inbound_text(agent_id, chat))
     escaped = False
     mark_kind = 'KESZ-EREDMENY'
     if n >= 1 or (upset is not None and guided is None and not question):

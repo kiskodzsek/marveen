@@ -664,11 +664,53 @@ class Hook(unittest.TestCase):
 
     def test_is_question_core(self):
         yes = ('?', 'na?', 'meddig', 'Mikor', 'min dolgozol', 'és min?', 'x (mikor) y', 'mikor!')
-        no = ('', None, 'ok', 'minden', 'mindig', 'mintha', 'Mikorra', 'meddigre', 'admin', 'kmin', 'mín')
+        no = ('', None, 'ok', 'minden', 'mindig', 'mintha', 'Mikorra', 'meddigre', 'admin', 'kmin', 'mín',
+              # Viktor 57496 L1: a hyphen is part of a word, format characters are dropped, no Turkish case folding
+              'min-max ertek', 'akkor-mikor nem szamit', 'min\u00adden', 'min\u200bden', 'min\u2011max', 'MİN', 'mıkor')
         for t in yes:
             self.assertTrue(gate.is_question(t), repr(t))
         for t in no:
             self.assertFalse(gate.is_question(t), repr(t))
+
+    def test_l1_word_parts_still_block_in_the_hook(self):  # Viktor 57496 L1, the four fail-open rows
+        for q in ('min-max ertek', 'akkor-mikor nem szamit', 'min\u00adden', 'min\u200bden'):
+            with self.subTest(q=q):
+                self.tearDown(); self.setUp()
+                self.question_setup(q)
+                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2, repr(q))
+
+    def test_l2_question_opens_only_on_a_measured_count(self):  # Viktor 57496 L2
+        q = lambda: 'meddig tart?'
+        self.assertTrue(gate.question_open('6617', 0, True, None, q))
+        self.assertFalse(gate.question_open('6617', 0, False, None, q), 'n unreadable: 0 is a fallback, not a measurement')
+        self.assertFalse(gate.question_open('6617', 1, True, None, q), 'already answered')
+        self.assertFalse(gate.question_open(None, 0, True, None, q), 'not upset: rule 3 does not count anyway')
+        self.assertFalse(gate.question_open('6617', 0, True, 123, q), 'a guided step has its own exception')
+        self.assertFalse(gate.question_open('6617', 0, True, None, lambda: 'ok'))
+        def boom():
+            raise OSError('locked')
+        self.assertFalse(gate.question_open('6617', 0, True, None, boom), 'unreadable text: rule 3 as before')
+        read = []
+        gate.question_open(None, 0, True, None, lambda: read.append(1) or 'meddig?')
+        self.assertEqual(read, [], 'the text is read only when it can matter')
+
+    def test_l2_unreadable_count_keeps_rule_three_in_the_hook(self):
+        # Viktor 57496 L2 end to end, in process: the count read fails (a lock), the newest text reads 'meddig?'.
+        import io
+        from unittest import mock
+        self.question_setup('meddig tart?')
+        env = {'LEDGER_DB_PATH': self.db, 'MAIN_AGENT_ID': 'main', 'MARVEEN_AGENT_ID': 'main',
+               'MARVEEN_OWNER_CHATS': f'{PRIV},{GROUP}', 'REPLY_MARKS_PATH': self.marks_path(),
+               'TELEGRAM_STATE_DIR': self.state_dir(), 'MARVEEN_OWNER_PRIVATE_CHAT': PATRIK, 'CLAUDE_PROJECT_DIR': self.tmp}
+        payload = json.dumps({'tool_name': TOOL, 'tool_input': {'chat_id': GROUP, 'text': 'Válasz.'}})
+        def locked(*_a, **_k):
+            raise sqlite3.OperationalError('database is locked')
+        with mock.patch.dict(os.environ, env), mock.patch.object(gate, 'replies_since_inbound', locked), \
+                mock.patch.object(sys, 'stdin', io.StringIO(payload)), mock.patch.object(sys, 'stderr', io.StringIO()):
+            self.assertEqual(gate.main(), 2, 'rule 3 counts: the 0 of a failed read is not "no reply yet"')
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, 'stdin', io.StringIO(payload)), \
+                mock.patch.object(sys, 'stderr', io.StringIO()):
+            self.assertEqual(gate.main(), 0, 'the control: the same state with a readable count passes')
 
     def test_check_core_question_lifts_only_rule_three(self):
         self.assertIsNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=True))
