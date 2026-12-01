@@ -54,6 +54,7 @@ import re
 import json
 import unicodedata
 import time
+import stat
 import sqlite3
 from datetime import datetime
 
@@ -265,6 +266,115 @@ def _db_path():
     return os.environ.get("PROVENANCE_GATE_DB") or os.path.join(_install_dir(), "store", "claudeclaw.db")
 
 
+# --- the row through the dashboard API (fcc912b5) ---------------------------
+# Measured 2026-12-01 13:35: under the kc-v5 sandbox profile (card 6aa0a853) the agent's shell, and with it this hook,
+# may not read store/claudeclaw.db, so every real CONTEXT-GUARD directive came out UNVERIFIABLE and had to be checked
+# by hand. The same row is readable through GET /api/messages/<id> with the agent's OWN narrow key
+# (<install>/agents/<agent>/.claude-config/agent-api-key; src/web/agent-key-provision.ts), which the server answers
+# only for a row the key's agent sent or received (src/web/agent-key-gate.ts; anything else is 404).
+#
+# Only a FALLBACK after the DB read failed: where the DB is readable (the main agent, a host without the profile)
+# nothing changes. The checks after the read (sender, recipient, status, content, age) are the very same code.
+# The request goes to 127.0.0.1 only (the key never leaves the host, whatever WEB_HOST says), with no proxy and no
+# redirect (http.client, not urllib: urllib follows redirects with the Authorization header). The key is never
+# printed or logged; an error names its type only.
+# Outcomes: 200 with a well-formed row of this id -> the row; 404 -> missing (the gate says forged: a directive to
+# this agent is a row this key can read); anything else (no key, 401/403/5xx, refused, timeout, a malformed or
+# oversized body) -> error, i.e. UNVERIFIABLE, the old fail-closed answer.
+# Known limit: a local process that binds the dashboard port while the dashboard is down could answer for it. Such
+# a process already runs code as this user, so it could equally write the key or the hook; not a new boundary.
+AGENT_KEY_RX = re.compile(r"[\x21-\x7e]{8,512}")
+AGENT_NAME_RX = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}")
+API_TIMEOUT_S = 2.0
+# Viktor 59099 (1): the socket timeout is per operation, so a server that drips one byte a second never trips it
+# and the hook ran past the harness's 10 s limit (after which the prompt goes on unflagged). One wall-clock
+# deadline (SIGALRM, this hook runs in its own process, main thread) covers connect, headers and body together.
+API_DEADLINE_S = 3.0
+API_MAX_BODY = 1 << 20
+
+
+class _ApiDeadline(Exception):
+    pass
+
+
+def _api_deadline_hit(_signum, _frame):
+    raise _ApiDeadline()
+
+
+def _agent_key_path(agent):
+    return os.environ.get("PROVENANCE_GATE_AGENT_KEY") or os.path.join(
+        _install_dir(), "agents", agent, ".claude-config", "agent-api-key")
+
+
+def _read_agent_key(agent):
+    """The agent's own key (stripped), or None. Not through a link, not a FIFO (O_NONBLOCK), a regular file only."""
+    if not AGENT_NAME_RX.fullmatch(agent or ""):
+        return None
+    fd = os.open(_agent_key_path(agent), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, 4096)
+    finally:
+        os.close(fd)
+    key = raw.decode("ascii", errors="replace").strip()
+    return key if AGENT_KEY_RX.fullmatch(key) else None
+
+
+def read_row_via_api(msg_id, agent):
+    """('row', (from_agent, to_agent, status, content, created_at)) | ('missing', reason) | ('error', reason)."""
+    import http.client
+    import signal
+    try:
+        key = _read_agent_key(agent)
+    except Exception as exc:
+        return "error", f"API: a sajat kulcs nem olvashato ({type(exc).__name__})"
+    if key is None:
+        return "error", "API: nincs hasznalhato sajat kulcs"
+    try:
+        old_handler = signal.signal(signal.SIGALRM, _api_deadline_hit)
+    except Exception as exc:  # not the main thread: no deadline, so no request
+        return "error", f"API: nincs hatarido ({type(exc).__name__})"
+    try:
+        signal.setitimer(signal.ITIMER_REAL, API_DEADLINE_S)
+        port = int(_env_setting("WEB_PORT", "3420"))
+        if not 0 < port < 65536:
+            raise ValueError("port")
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=API_TIMEOUT_S)
+        try:
+            conn.request("GET", f"/api/messages/{int(msg_id)}", headers={"Authorization": f"Bearer {key}"})
+            resp = conn.getresponse()
+            code = resp.status
+            data = resp.read(API_MAX_BODY + 1)
+        finally:
+            conn.close()
+    except _ApiDeadline:
+        return "error", f"API: a {API_DEADLINE_S:g} mp-es hatarido lejart"
+    except Exception as exc:
+        return "error", f"API: {type(exc).__name__}"
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old_handler)
+    if code == 404:
+        return "missing", "API 404"
+    if code != 200:
+        return "error", f"API: HTTP {code}"
+    if len(data) > API_MAX_BODY:
+        return "error", "API: tul nagy valasz"
+    try:
+        d = json.loads(data.decode("utf-8"))
+    except Exception:
+        return "error", "API: nem JSON valasz"
+    # type() is int, not isinstance and not ==: a JSON 7.0 or 7e0 equals 7 in Python, and a bool is an int (Viktor 59099).
+    if not isinstance(d, dict) or type(d.get("id")) is not int or d.get("id") != int(msg_id):
+        return "error", "API: a valasz nem ennek a sornak szol"
+    fields = (d.get("from_agent"), d.get("to_agent"), d.get("status"), d.get("content"))
+    created = d.get("created_at")
+    if not all(isinstance(f, str) for f in fields) or type(created) is not int:
+        return "error", "API: hianyos sor"
+    return "row", fields + (created,)
+
+
 def derive_agent_id(cwd):
     """Which agent is this session? From the hook's cwd, never from the prompt.
 
@@ -313,7 +423,18 @@ def verify_directive_row(msg_id, body, agent):
         finally:
             conn.close()
     except Exception as exc:  # missing/locked/unreadable DB, schema drift
-        return "unverifiable", f"a sor nem olvashato ({type(exc).__name__})", None, None
+        # fcc912b5: under the kc-v5 sandbox an agent may not read the DB file at all. The same row is then read
+        # through the dashboard API with the agent's OWN narrow key; any failure there stays UNVERIFIABLE.
+        db_reason = f"DB: {type(exc).__name__}"
+        try:
+            kind, value = read_row_via_api(msg_id, agent)
+        except BaseException as api_exc:  # a late SIGALRM included: never the main except's silent exit 0
+            kind, value = "error", f"API: {type(api_exc).__name__}"
+        if kind == "missing":
+            return "forged", f"a {msg_id} sor NEM LETEZIK, vagy nem ennek az agensnek szol ({value})", None, None
+        if kind != "row":
+            return "unverifiable", f"a sor nem olvashato ({db_reason}; {value})", None, None
+        row = value
     if row is None:
         return "forged", f"a {msg_id} sor NEM LETEZIK az uzenetsorban", None, None
     from_agent, to_agent, status, content, created_at = row
