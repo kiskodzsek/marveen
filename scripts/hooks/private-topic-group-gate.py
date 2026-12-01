@@ -7,6 +7,7 @@ Meta ad project (store/projektek.json, chat "privat") leaked into the group twic
 card 6dbeadad); an edit_message would have carried it the same way, so both tools are gated.
 
 What blocks (exit 2): a message to the group chat whose text (or a file name) matches
+  - a built-in Family OS pattern (FAMILY_OS below; card 579a9b3f, Patrik TG 19885/19890), or
   - a regex in store/privat-temak.json "minta" (an invalid regex is matched as plain text), or
   - a keyword (plain text) in store/projektek.json, "kulcsszavak" of every project with "chat": "privat"
     (the live list and the archive).
@@ -34,6 +35,38 @@ ROOT = os.environ.get('CLAUDE_PROJECT_DIR', '/Users/klodel/marveen')
 STORE = os.path.join(ROOT, 'store')
 # The prod copy's fallback (2026-11-06) when store/privat-temak.json is missing or unreadable.
 FALLBACK = [r'\bSSD', r'vidIQ', r'\bYT\b']
+
+# Family OS is the owner's private household project (Patrik privát TG 19145; group TG 19885/19890, 2026-12-01: "miért
+# küldted a csoportba a family os-re kért updatet? az nem tartozik Balázsra", second case, card 579a9b3f). Its project
+# in store/projektek.json is "privat" but carries no keywords, so nothing matched. These patterns are built in: they
+# hold whatever the store files say, and the own-words exemption below does not lift them (it is Patrik's private
+# matter even when a word of it comes up in the group). Each is matched on the raw text AND on the normalised text
+# ("-" and "_" read as a space, casefolded), except the two case-sensitive ones (flag None below): "fos" in lowercase
+# is an everyday Hungarian word, so only the upper-case "FOS" and the lower-case "fos-<name>" identifiers count.
+# "bank" and "blokk" alone are NOT here: the Marabel group uses both (a bank transfer, a code block); only their
+# Family OS compounds are.
+FAMILY_OS = [
+    (r'family\s*os', re.I),                               # Family OS, FamilyOS, family-os, _familyos
+    (r'\bFOS\b', None),                                   # the short name, upper case only
+    (r'(?<![A-Za-z])fos-[a-z]', None),                    # fos-diag2, fos-merge-check, fos-csomag-keszenlet
+    (r'gépnél\s*csomag', re.I),                           # gépnél-csomag
+    (r'enable\s*banking|enablebanking', re.I),            # the bank aggregator
+    (r'\bpsd2\b', re.I),
+    (r'bank\s*(?:összekötés|szinkron|kapcsolat|serve|callback|loop)', re.I),
+    (r'\bEB\s*alkalmaz', re.I),                           # the EB-alkalmazás (redirect URL step)
+    (r'blokk\s*(?:fotó|felismer|beolvas|kép)', re.I),     # the receipt photo feature
+]
+
+
+def family_os_hits(text):
+    """Labels of the Family OS patterns found in <text> (raw, and normalised where the pattern is case-insensitive)."""
+    plain = norm(text)
+    out = []
+    for p, flag in FAMILY_OS:
+        rx = re.compile(p, flag) if flag else re.compile(p)
+        if rx.search(text) or (flag and rx.search(plain)):
+            out.append(f'family-os: {p}')
+    return out
 
 
 def load(name):
@@ -156,12 +189,14 @@ def main():
         if hits:
             theirs = own_words(chat, projektek)
             hits = [label for label, rx in hits if not any(rx.search(w) or rx.search(norm(w)) for w in theirs)]
+        hits = family_os_hits(text) + hits  # never exempted (card 579a9b3f)
     except Exception as e:  # fail-closed: no error may switch the gate off (Viktor 29635)
         hits = [f'a kapu hibára futott ({e.__class__.__name__}), ezért blokkol']
     if hits:
         sys.stderr.write(
             f'PRIVÁT-TÉMA-KAPU: privát téma a csoportban: {hits}. Patrik privát ügyei (nem-Marabel ügyek, a "privat" '
-            'projektek, pl. a fizetett hirdetés) csak a privát chatbe mehetnek (TG 14479/2251, hibanapló 11-06 13:52). '
+            'projektek, pl. a fizetett hirdetés, és a Family OS teljes egészében: TG 19885/19890, nem tartozik '
+            'Balázsra) csak a privát chatbe mehetnek (TG 14479/2251, hibanapló 11-06 13:52). '
             'Vedd ki a szövegből, vagy küldd privátba. Hamis találatnál: store/privat-temak.json, ill. a projekt '
             '"kulcsszavak" listája a store/projektek.json-ban.\n')
         return 2

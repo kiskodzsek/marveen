@@ -316,6 +316,80 @@ def own_word_corrupt_logs_still_block(root):
     return rc == 2 and 'trend-oldal-1111' in err
 
 
+# ---- Family OS (card 579a9b3f; Patrik group TG 19885/19890, 2026-12-01, second case after privát TG 19145). The
+# project is "privat" in the store but has no keywords, so the gate matched nothing; the patterns are built in now.
+FOS_PROJEKTEK = {
+    'elo_uzenet': {'csoport': {'chat_id': GROUP, 'message_id': 11}, 'privat': {'chat_id': PRIV, 'message_id': 12}},
+    'projektek': [{'id': 'family-os-f0', 'chat': 'privat', 'kulcsszavak': None}],
+}
+# The live status message as it would be edited in the group: Marabel lines plus one Family OS line.
+LIVE_STATUS_GROUP = ('Élő állapot\n1. Marabel receptkönyv: CI zöld, merge este\n2. Family OS: bank-összekötés javítás '
+                     'Viktornál, a gépnél-csomag utána\n3. Nyomda-minta: kész')
+
+
+@case
+def fos_update_reply_to_group_blocked(root):
+    setup(root, projektek=FOS_PROJEKTEK)
+    rc, err = run(root, {'chat_id': GROUP, 'text': 'Family OS frissítés: a bank-delta kész, Viktornál ítéleten.'})
+    return rc == 2 and 'family-os' in err and 'Balázsra' in err
+
+
+@case
+def fos_live_status_edit_in_group_blocked(root):
+    # the live status filter test: the group text of the live status, as an edit_message, with one FOS line in it
+    setup(root, projektek=FOS_PROJEKTEK)
+    rc, err = run(root, {'chat_id': GROUP, 'message_id': '11', 'text': LIVE_STATUS_GROUP})
+    without = LIVE_STATUS_GROUP.replace('2. Family OS: bank-összekötés javítás Viktornál, a gépnél-csomag utána\n', '')
+    return rc == 2 and 'family-os' in err and run(root, {'chat_id': GROUP, 'message_id': '11', 'text': without})[0] == 0
+
+
+@case
+def fos_to_private_chat_allowed(root):
+    setup(root, projektek=FOS_PROJEKTEK)
+    return run(root, {'chat_id': PRIV, 'text': LIVE_STATUS_GROUP})[0] == 0
+
+
+@case
+def fos_forms_blocked(root):
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['FamilyOS build kész', 'a family-os-bankloop ágon', 'a _familyos felhasználó', 'a FOS probe lefutott',
+             'fos-diag2 mappa', 'gépnél csomag v3', 'Enable Banking redirect', 'enablebanking sandbox',
+             'PSD2 hozzájárulás', 'bankösszekötés serve_failed', 'bank-szinkron', 'az EB-alkalmazásba kell',
+             'blokkfotó felismerés', 'Family OS', 'Fami​ly OS', 'family_os']
+    return all(run(root, {'chat_id': GROUP, 'text': t})[0] == 2 for t in texts)
+
+
+@case
+def fos_in_file_name_blocked(root):
+    setup(root, projektek=FOS_PROJEKTEK)
+    return run(root, {'chat_id': GROUP, 'text': 'csatolva', 'files': ['/tmp/x/familyos-status.png']})[0] == 2
+
+
+@case
+def fos_marabel_group_words_allowed(root):
+    # no overblock on the words the Marabel group uses: lowercase "fos", bank and blokk alone, Stripe, gépnél-tételek
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['ez a kép elég fos, újra', 'banki átutalással fizetett', 'a bankszámlára érkezett', 'bankkártyás fizetés',
+             'a (12) blokk kész', 'blokkoló hiba a CI-ban', 'kódblokk a PR-ban', 'Stripe payout', 'gépnél-tételek listája',
+             'FOSZLÁNY', 'professzionális', 'a fotós holnap jön']
+    return all(run(root, {'chat_id': GROUP, 'text': t})[0] == 0 for t in texts)
+
+
+@case
+def fos_own_word_does_not_exempt(root):
+    # Patrik or Balázs saying it in the group does not lift it: Family OS is the owner's private matter
+    setup(root, projektek=FOS_PROJEKTEK)
+    inbound(root, [(GROUP, '700', PRIV, 'mi van a Family OS-sel?'), (GROUP, '701', BALAZS, 'Family OS?')])
+    return run(root, {'chat_id': GROUP, 'text': 'A Family OS-ről privátban írok.'})[0] == 2
+
+
+@case
+def fos_blocked_without_any_store_file(root):
+    # built in: no privat-temak.json, no project keyword list, nothing known -> still blocked (and fail-closed anyway)
+    setup(root, temak=None, projektek=FOS_PROJEKTEK)
+    return run(root, {'chat_id': GROUP, 'text': 'Family OS kész'})[0] == 2
+
+
 def main():
     bad = 0
     for fn in CASES:
