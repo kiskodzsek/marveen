@@ -205,16 +205,16 @@ describe('the launch prefix', () => {
 // kc-v5 (security reviews 58674, 58705 HIGH; decision 58680): kc-v4 byte for byte, plus block (10), the dashboard
 // database, and block (11), the folders above path rules cannot be renamed.
 describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
-  const V5_KERNEL_SHA = '563add30d478be5071007313d63d198be476de02035995bd85d57718dbbff488'
+  const V5_KERNEL_SHA = 'cf6dfd911f61b0bd5ced13d8bffd857a91f59df093846a0c611f8cf65ae23d3c'
   it('the template is pinned, and it is the approved v4 template byte for byte with two blocks appended', () => {
     expect(sha(SANDBOX_PROFILES['kc-v5'].template)).toBe(SANDBOX_PROFILES['kc-v5'].sha256)
-    expect(SANDBOX_PROFILES['kc-v5'].sha256).toBe('64f7d8f94786558720dd09117577ea02c0ff539cbea2a4f13cced88f6b5aa4e0')
+    expect(SANDBOX_PROFILES['kc-v5'].sha256).toBe('132610ca60ca90381a97397ec67a194d3100c5a8a0a45ba240a2422683cc30a4')
     const v4 = SANDBOX_PROFILES['kc-v4'].template
     const v5 = SANDBOX_PROFILES['kc-v5'].template
     expect(v5.startsWith(v4)).toBe(true)
     const added = v5.slice(v4.length)
-    // two rules in the added text, both deny, and nothing in it allows (the later rule wins in SBPL)
-    expect(added.match(/^\(/gm)).toEqual(['(', '('])
+    // four rules in the added text, all deny, and nothing in it allows (the later rule wins in SBPL)
+    expect(added.match(/^\(/gm)).toEqual(['(', '(', '(', '('])
     expect(added).not.toMatch(/\(allow/)
     expect(added).toContain('(deny file-read-data file-write*')
     expect(added).toContain(String.raw`(regex #"^@ROOT@/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"))`)
@@ -222,6 +222,9 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     expect(added).not.toMatch(/file-read\*/)
     // (11): the folder entries above the path rules, write-denied (review 58705)
     expect(added).toContain('(deny file-write*\n  (literal "@ROOT@/store")\n  (literal "@ROOT@/backups")\n  (literal "@HOME@/.claude"))')
+    // (12): no clone anywhere, no folder below store/ or backups/ renamed or removed (review 58735)
+    expect(added).toContain('\n(deny file-clone)\n')
+    expect(added).toContain('(deny file-write-unlink\n  (require-all (regex #"^@ROOT@/(store|backups)/") (vnode-type DIRECTORY)))')
   })
   it('a fixed input renders the pinned kernel instance; kc-v4 is unchanged', () => {
     expect(sha(renderSandboxProfile('kc-v5', FIXED))).toBe(V5_KERNEL_SHA)
@@ -282,6 +285,56 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     expect(sh(`/bin/cat ${shSingleQuote(join(home, 'claude2', 'channels', 'telegram', '.env'))}`).stdout).toBe('')
     expect(sh(`/bin/mkdir ${shSingleQuote(join(claude, 'new-dir'))}`).status).toBe(0)
     expect(readFileSync(join(tmp, 'store', 'claudeclaw.db'), 'utf8')).toBe('db\n')
+  })
+  it.skipIf(process.platform !== 'darwin')('on: no folder clone and no folder carried out of store/ or backups/ (review 58735); plain copies and file work inside still go', () => {
+    const home = join(tmp, 'home')
+    const work = join(tmp, 'agents', 'kernel', 'work')
+    mkdirSync(join(tmp, 'store', 'sub'), { recursive: true })
+    mkdirSync(join(tmp, 'backups', 'store-x'), { recursive: true })
+    mkdirSync(join(home, '.claude', 'channels', 'telegram'), { recursive: true })
+    mkdirSync(work, { recursive: true })
+    writeFileSync(join(tmp, 'store', 'claudeclaw.db'), 'db\n')
+    writeFileSync(join(tmp, 'store', 'sub', '.env'), 'env\n')
+    writeFileSync(join(tmp, 'backups', 'store-x', 'claudeclaw.db'), 'db\n')
+    writeFileSync(join(tmp, 'backups', 'store-x', '.env'), 'env\n')
+    writeFileSync(join(tmp, 'store', 'other.json'), 'other\n')
+    writeFileSync(join(home, '.claude', 'channels', 'telegram', '.env'), 'chan\n')
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home, self: 'kernel' }) }
+    const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/sh -c ${shSingleQuote(cmd)}`], { encoding: 'utf8' })
+    const q = shSingleQuote
+    // clonefile(2) on a folder, the call itself (python3 -I + ctypes): refused, and nothing readable comes out of it
+    const clone = (from: string, to: string) => sh(`/usr/bin/python3 -I -c ${q(`import ctypes,sys; sys.exit(0 if ctypes.CDLL(None, use_errno=True).clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) == 0 else 1)`)} ${q(from)} ${q(to)}`)
+    for (const [from, inner] of [
+      [join(tmp, 'store'), 'claudeclaw.db'],
+      [join(tmp, 'backups'), 'store-x/claudeclaw.db'],
+      [join(tmp, 'backups', 'store-x'), '.env'],
+      [join(home, '.claude'), 'channels/telegram/.env'],
+    ] as const) {
+      const to = join(work, `clone-${from.split('/').pop()}`)
+      expect(clone(from, to).status).not.toBe(0)
+      expect(sh(`/bin/cat ${q(join(to, inner))}`).stdout).toBe('')
+    }
+    // cp -c (explicit clone) on one file is refused as well
+    expect(sh(`/bin/cp -c ${q(join(tmp, 'store', 'other.json'))} ${q(join(work, 'c1'))}`).status).not.toBe(0)
+    // a folder below store/ or backups/ carried out: refused, and its database and .env stay unread
+    for (const [from, inner] of [[join(tmp, 'backups', 'store-x'), 'claudeclaw.db'], [join(tmp, 'store', 'sub'), '.env']] as const) {
+      const to = join(work, `out-${from.split('/').pop()}`)
+      expect(sh(`/bin/mv ${q(from)} ${q(to)}`).status).not.toBe(0)
+      expect(sh(`/bin/cat ${q(join(to, inner))}`).stdout).toBe('')
+      expect(sh(`/bin/cat ${q(join(from, inner))}`).stdout).toBe('')
+    }
+    // rename in place and rmdir below store/: refused (the measured side effect)
+    expect(sh(`/bin/mv ${q(join(tmp, 'store', 'sub'))} ${q(join(tmp, 'store', 'sub2'))}`).status).not.toBe(0)
+    expect(sh(`/bin/mkdir ${q(join(tmp, 'store', 'empty'))} && /bin/rmdir ${q(join(tmp, 'store', 'empty'))}`).status).not.toBe(0)
+    // still going: a plain copy, cp -R, ditto of a non-database file and folder; a new folder below store/; a file
+    // written and removed there
+    expect(sh(`/bin/cp ${q(join(tmp, 'store', 'other.json'))} ${q(join(work, 'p1'))} && /bin/cat ${q(join(work, 'p1'))}`).stdout).toBe('other\n')
+    expect(sh(`/bin/mkdir ${q(join(work, 'src'))} && /bin/cp ${q(join(tmp, 'store', 'other.json'))} ${q(join(work, 'src', 'o'))} && /bin/cp -R ${q(join(work, 'src'))} ${q(join(work, 'r1'))} && /usr/bin/ditto ${q(join(work, 'src'))} ${q(join(work, 'r2'))}`).status).toBe(0)
+    expect(readFileSync(join(work, 'r2', 'o'), 'utf8')).toBe('other\n')
+    const nd = join(tmp, 'store', 'new-dir')
+    expect(sh(`/bin/mkdir ${q(nd)} && printf x > ${q(join(nd, 'f'))} && /bin/rm ${q(join(nd, 'f'))}`).status).toBe(0)
+    for (const f of [join(tmp, 'store', 'claudeclaw.db'), join(tmp, 'backups', 'store-x', 'claudeclaw.db')]) expect(readFileSync(f, 'utf8')).toBe('db\n')
+    expect(readFileSync(join(tmp, 'backups', 'store-x', '.env'), 'utf8')).toBe('env\n')
   })
 })
 

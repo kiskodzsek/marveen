@@ -24,7 +24,7 @@ import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha256: string }>> = Object.freeze({
   'kc-v4': { template: KC_V4_TEMPLATE, sha256: '057b2693f5eafc1ae3aa539d8850264ffea9a9d41f23f2ede72128b89c246817' },
   // kc-v4 + blocks (10), (11): the dashboard database refused, its ancestors not renamable (reviews 58674, 58705; decision 58680).
-  'kc-v5': { template: KC_V5_TEMPLATE, sha256: '64f7d8f94786558720dd09117577ea02c0ff539cbea2a4f13cced88f6b5aa4e0' },
+  'kc-v5': { template: KC_V5_TEMPLATE, sha256: '132610ca60ca90381a97397ec67a194d3100c5a8a0a45ba240a2422683cc30a4' },
 })
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'

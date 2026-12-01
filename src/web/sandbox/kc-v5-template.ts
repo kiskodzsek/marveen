@@ -1,5 +1,5 @@
-// kc-v5 = the approved kc-v4 template byte for byte, plus blocks (10) and (11) at the end (security reviews 58674 and
-// 58705, both HIGH; owner's deputy decision 58680; card 6aa0a853). Under kc-v4 the dashboard database was readable AND writable from inside the
+// kc-v5 = the approved kc-v4 template byte for byte, plus blocks (10), (11) and (12) at the end (security reviews 58674,
+// 58705 and 58735, all HIGH; owner's deputy decision 58680; card 6aa0a853). Under kc-v4 the dashboard database was readable AND writable from inside the
 // profile: a forged agent_messages row with from_agent='system' would pass the directive check, an inserted agent_keys
 // row would mint a narrow key in any agent's name, and every message, memory and conversation_log row was readable.
 // Do not edit by hand: a change is a new profile, a new name in SANDBOX_PROFILES and a new hash review.
@@ -26,4 +26,13 @@ export const KC_V5_TEMPLATE = KC_V4_TEMPLATE + String.raw`
   (literal "@ROOT@/store")
   (literal "@ROOT@/backups")
   (literal "@HOME@/.claude"))
+
+;; (12) no clone, no folder carried out (security review 58735 HIGH): clonefile(2) on a folder copies the whole tree
+;;      without a per-file read check, so a clone of an ancestor exposed every path rule above under a new path; and a
+;;      folder below store/ or backups/ moved out ("mv backups/store-x mine/") took its database and .env copies along.
+;;      Refused: every clone (cp -c included), rename and rmdir of any folder below store/ and backups/. Still going:
+;;      cp, cp -R, ditto, new folders and files below store/, writing and removing files there.
+(deny file-clone)
+(deny file-write-unlink
+  (require-all (regex #"^@ROOT@/(store|backups)/") (vnode-type DIRECTORY)))
 `
