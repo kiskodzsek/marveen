@@ -1,5 +1,5 @@
-// kc-v5 = the approved kc-v4 template byte for byte, plus block (10) at the end (security review 58674 HIGH, owner's
-// deputy decision 58680; card 6aa0a853). Under kc-v4 the dashboard database was readable AND writable from inside the
+// kc-v5 = the approved kc-v4 template byte for byte, plus blocks (10) and (11) at the end (security reviews 58674 and
+// 58705, both HIGH; owner's deputy decision 58680; card 6aa0a853). Under kc-v4 the dashboard database was readable AND writable from inside the
 // profile: a forged agent_messages row with from_agent='system' would pass the directive check, an inserted agent_keys
 // row would mint a narrow key in any agent's name, and every message, memory and conversation_log row was readable.
 // Do not edit by hand: a change is a new profile, a new name in SANDBOX_PROFILES and a new hash review.
@@ -17,4 +17,13 @@ export const KC_V5_TEMPLATE = KC_V4_TEMPLATE + String.raw`
 ;; (10) the dashboard database
 (deny file-read-data file-write*
   (regex #"^@ROOT@/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"))
+
+;; (11) the folders above path rules cannot be renamed (security review 58705 HIGH): a rule matches a path, so moving
+;;      an ancestor ("mv store store2") would expose the database, the store/backups .env copies (3) and the user-level
+;;      channel state (9) under a new path. The folder entries themselves: no rename, remove, chmod or utimes; new
+;;      files and folders inside them stay possible.
+(deny file-write*
+  (literal "@ROOT@/store")
+  (literal "@ROOT@/backups")
+  (literal "@HOME@/.claude"))
 `

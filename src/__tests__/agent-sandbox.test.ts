@@ -202,23 +202,26 @@ describe('the launch prefix', () => {
   })
 })
 
-// kc-v5 (security review 58674 HIGH, decision 58680): kc-v4 byte for byte, plus block (10), the dashboard database.
+// kc-v5 (security reviews 58674, 58705 HIGH; decision 58680): kc-v4 byte for byte, plus block (10), the dashboard
+// database, and block (11), the folders above path rules cannot be renamed.
 describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
-  const V5_KERNEL_SHA = 'f8c7ecad4a1e7ea2a606a11928098617655b16539fece35b3cc2e97bf19199d9'
-  it('the template is pinned, and it is the approved v4 template byte for byte with one block appended', () => {
+  const V5_KERNEL_SHA = '563add30d478be5071007313d63d198be476de02035995bd85d57718dbbff488'
+  it('the template is pinned, and it is the approved v4 template byte for byte with two blocks appended', () => {
     expect(sha(SANDBOX_PROFILES['kc-v5'].template)).toBe(SANDBOX_PROFILES['kc-v5'].sha256)
-    expect(SANDBOX_PROFILES['kc-v5'].sha256).toBe('eefe40c9738b0b1b9adbb1ef1b62d269c530124da974b4081aa4694cfdc5b6e8')
+    expect(SANDBOX_PROFILES['kc-v5'].sha256).toBe('64f7d8f94786558720dd09117577ea02c0ff539cbea2a4f13cced88f6b5aa4e0')
     const v4 = SANDBOX_PROFILES['kc-v4'].template
     const v5 = SANDBOX_PROFILES['kc-v5'].template
     expect(v5.startsWith(v4)).toBe(true)
     const added = v5.slice(v4.length)
-    // one rule in the added text, a deny, and nothing in it allows (the later rule wins in SBPL)
-    expect(added.match(/^\(/gm)).toEqual(['('])
+    // two rules in the added text, both deny, and nothing in it allows (the later rule wins in SBPL)
+    expect(added.match(/^\(/gm)).toEqual(['(', '('])
     expect(added).not.toMatch(/\(allow/)
     expect(added).toContain('(deny file-read-data file-write*')
     expect(added).toContain(String.raw`(regex #"^@ROOT@/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"))`)
     // file-read-data, not file-read*: the metadata stays readable (scripts/worktree-add.sh tests -e store/claudeclaw.db)
     expect(added).not.toMatch(/file-read\*/)
+    // (11): the folder entries above the path rules, write-denied (review 58705)
+    expect(added).toContain('(deny file-write*\n  (literal "@ROOT@/store")\n  (literal "@ROOT@/backups")\n  (literal "@HOME@/.claude"))')
   })
   it('a fixed input renders the pinned kernel instance; kc-v4 is unchanged', () => {
     expect(sha(renderSandboxProfile('kc-v5', FIXED))).toBe(V5_KERNEL_SHA)
@@ -255,6 +258,30 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     for (const f of dbFiles) expect(readFileSync(f, 'utf8')).toBe('db\n')
     expect(sh(`/bin/cat ${shSingleQuote(join(tmp, 'store', 'other.json'))}`).stdout).toBe('other\n')
     expect(sh(`/bin/cat ${shSingleQuote(join(tmp, 'agents', 'kernel', '.claude-config', 'agent-api-key'))}`).stdout).toBe('k-kernel\n')
+  })
+  it.skipIf(process.platform !== 'darwin')('on: no ancestor of a path rule can be renamed (review 58705): store, backups and the user-level .claude stay put; new files inside them still go', () => {
+    const home = join(tmp, 'home')
+    mkdirSync(join(tmp, 'store'), { recursive: true })
+    mkdirSync(join(tmp, 'backups', 'store-x'), { recursive: true })
+    mkdirSync(join(home, '.claude', 'channels', 'telegram'), { recursive: true })
+    writeFileSync(join(tmp, 'store', 'claudeclaw.db'), 'db\n')
+    writeFileSync(join(tmp, 'backups', 'store-x', 'claudeclaw.db'), 'db\n')
+    writeFileSync(join(home, '.claude', 'channels', 'telegram', '.env'), 'chan\n')
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home, self: 'kernel' }) }
+    const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/sh -c ${shSingleQuote(cmd)}`], { encoding: 'utf8' })
+    for (const [dir, inner] of [['store', 'claudeclaw.db'], ['backups', 'store-x/claudeclaw.db']] as const) {
+      const from = join(tmp, dir)
+      const to = join(tmp, `${dir}2`)
+      expect(sh(`/bin/mv ${shSingleQuote(from)} ${shSingleQuote(to)}`).status).not.toBe(0)
+      expect(sh(`/bin/cat ${shSingleQuote(join(to, inner))}`).stdout).toBe('')
+      expect(sh(`/bin/chmod 700 ${shSingleQuote(from)}`).status).not.toBe(0)
+      expect(sh(`/usr/bin/touch ${shSingleQuote(join(from, 'new-file'))}`).status).toBe(0)
+    }
+    const claude = join(home, '.claude')
+    expect(sh(`/bin/mv ${shSingleQuote(claude)} ${shSingleQuote(join(home, 'claude2'))}`).status).not.toBe(0)
+    expect(sh(`/bin/cat ${shSingleQuote(join(home, 'claude2', 'channels', 'telegram', '.env'))}`).stdout).toBe('')
+    expect(sh(`/bin/mkdir ${shSingleQuote(join(claude, 'new-dir'))}`).status).toBe(0)
+    expect(readFileSync(join(tmp, 'store', 'claudeclaw.db'), 'utf8')).toBe('db\n')
   })
 })
 
