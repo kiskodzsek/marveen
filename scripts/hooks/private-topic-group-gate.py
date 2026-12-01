@@ -7,6 +7,7 @@ Meta ad project (store/projektek.json, chat "privat") leaked into the group twic
 card 6dbeadad); an edit_message would have carried it the same way, so both tools are gated.
 
 What blocks (exit 2): a message to the group chat whose text (or a file name) matches
+  - a built-in Family OS pattern (FAMILY_OS below, on a case-kept and an accent-folded view; card 579a9b3f), or
   - a regex in store/privat-temak.json "minta" (an invalid regex is matched as plain text), or
   - a keyword (plain text) in store/projektek.json, "kulcsszavak" of every project with "chat": "privat"
     (the live list and the archive).
@@ -34,6 +35,85 @@ ROOT = os.environ.get('CLAUDE_PROJECT_DIR', '/Users/klodel/marveen')
 STORE = os.path.join(ROOT, 'store')
 # The prod copy's fallback (2026-11-06) when store/privat-temak.json is missing or unreadable.
 FALLBACK = [r'\bSSD', r'vidIQ', r'\bYT\b']
+
+# Family OS is the owner's private household project (Patrik privát TG 19145; group TG 19885/19890, 2026-12-01: "miért
+# küldted a csoportba a family os-re kért updatet? az nem tartozik Balázsra", second case, card 579a9b3f). Its project
+# in store/projektek.json is "privat" but carries no keywords, so nothing matched. These patterns are built in: they
+# hold whatever the store files say, and the own-words exemption below does not lift them (it is Patrik's private
+# matter even when a word of it comes up in the group).
+# Two views of the text (reviews 58770, 58802):
+#   'cs'   case kept: NFKC (a full-width FOS reads as FOS), zero-width characters dropped, typographic hyphens read as
+#          "-", "-" and "_" kept. For what depends on case: "fos" in lower case is an everyday Hungarian word, "eb" a
+#          common one, and "a lower-case letter follows" decides "Family ostor" vs "FamilyOSApp" (a case-blind part
+#          is written (?i:...)).
+#   'fold' casefolded, "-" and "_" read as a space (norm), and the accents folded away (NFD, combining marks dropped),
+#          so the patterns are written without accents and "gepnel-csomag" matches like "gépnél-csomag".
+# A short name is bounded by (Unicode) LETTERS, not word characters: FOS_DATA_DIR, FOS_PORT, FOS2, MY_FOS and
+# fos_private_dir are the project's own identifiers (the Family OS repository uses them in a technical update), "FOSZ",
+# "FOSÁS" and "fosztó" are not.
+# "bank" and "blokk" alone are NOT here: the Marabel group uses both (a bank transfer, a code block); only their Family
+# OS compounds are. "blokk fotójából" with a space is not either: the 11-11 group line about a fuel receipt (14289,
+# measured 58770) was not Family OS; the compound blokkfotó / blokk-fotó is, and "blokk felismerés" with any separator
+# (the app's own text, 58802 L3).
+# Separators between the parts of a name: whitespace, "_", the ASCII hyphen and the typographic ones (U+2010-U+2015,
+# U+2043 hyphen bullet, U+2212; reviews 58802 L4a, 58827 L2). The views map the typographic hyphens to "-", so
+# "Family‑OS" reads like "Family-OS".
+TYPO_DASH = dict.fromkeys(map(ord, '\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212'), '-')
+SEP = r'[\s_-]*'
+LETTER_BEFORE, LETTER_AFTER = r'(?<![^\W\d_])', r'(?![^\W\d_])'  # a Unicode letter (not a digit, not "_")
+# an upper-case letter after FOS makes another word (FOSZ, FOSÁS); a lower-case one is a suffix (FOSnál, FOSról)
+UPPER_AFTER = r'(?![A-ZÁÉÍÓÖŐÚÜŰ])'
+FAMILY_OS = [
+    # Family OS, FamilyOS, family-os, _familyos, FamilyOSApp, Family OSben, familyosapp, family-osapp. Fail-closed on
+    # purpose (KLODEL-DÖNTÉS 58829, A): no letter test after "os", because the all-lower-case identifiers cannot be
+    # told from "Family ostorcsapás" by case; that rare overblock only asks for a rewording.
+    (r'(?i:family)' + SEP + r'(?i:os)', 'cs'),
+    # the short name in upper case: FOS, FOS_DATA_DIR, FOS2, MY_FOS, FOSnál, FOSról (a suffix, review 58827 L1); not
+    # FOSZ, FOSÁS (an upper-case letter after it is another word)
+    (LETTER_BEFORE + r'FOS' + UPPER_AFTER, 'cs'),
+    # a path element: /srv/fos/, fos/ (KLODEL-DÖNTÉS 58829, review 58827 L3)
+    (r'[/\\]fos' + LETTER_AFTER + r'|' + LETTER_BEFORE + r'fos[/\\]', 'cs'),
+    # the lower-case identifiers: fos-diag2, fos_private_dir, fos2/, fos.install.dismissed; not "fos" or a sentence's
+    # "fos." (no letter after the dot), not "photofos-x"
+    (LETTER_BEFORE + r'fos(?:[-_][A-Za-z]|\d|\.[A-Za-z])', 'cs'),
+    (r'gepnel\s*csomag', 'fold'),                                         # gépnél-csomag
+    (r'enable\s*banking', 'fold'),                                        # the bank aggregator
+    (r'\bpsd\s*2\b', 'fold'),                                             # PSD2, PSD 2, PSD-2
+    # bank-összekötés, banki szinkron, bank_sync; not "banki kapcsolattartó"
+    (r'banki?\s*(?:osszekot|szinkron|sync|kapcsolat(?!tart)|serve|callback|loop)', 'fold'),
+    # the EB-alkalmazás (redirect URL step), EB-ALKALMAZÁS, EB_alkalmazas; not "eb alkalmazkodik", not "WEB-alkalmazás"
+    (LETTER_BEFORE + r'EB' + SEP + r'(?i:alkalmaz)', 'cs'),
+    # the receipt feature: blokkfelismerés with or without a separator ("Most egy másik blokk felismerése fut.", the
+    # app's own text); the photo only as a compound (blokkfotó, blokk-fotó, blokk_foto), "blokk fotójából" passes (14289)
+    (r'blokk\s*felismer', 'fold'),
+    (r'(?i:blokk)[-_]?(?i:fot[oó])', 'cs'),
+]
+
+
+def views(text):
+    """The two views of <text> the Family OS patterns run on (the raw text is matched too)."""
+    cs = unicodedata.normalize('NFKC', str(text)).translate(ZERO_WIDTH).translate(TYPO_DASH)
+    fold = ''.join(c for c in unicodedata.normalize('NFD', norm(cs)) if not unicodedata.combining(c))
+    return {'cs': cs, 'fold': fold}
+
+
+def family_os_matches(text):
+    """(pattern, view text, match) for each Family OS pattern found in <text>."""
+    v = views(text)
+    out = []
+    for p, view in FAMILY_OS:
+        rx = re.compile(p)
+        for src in ((str(text), v['cs']) if view == 'cs' else (v['fold'],)):
+            m = rx.search(src)
+            if m:
+                out.append((p, src, m))
+                break
+    return out
+
+
+def family_os_hits(text):
+    """Labels of the Family OS patterns found in <text>."""
+    return [f'family-os: {p}' for p, _src, _m in family_os_matches(text)]
 
 
 def load(name):
@@ -156,12 +236,14 @@ def main():
         if hits:
             theirs = own_words(chat, projektek)
             hits = [label for label, rx in hits if not any(rx.search(w) or rx.search(norm(w)) for w in theirs)]
+        hits = family_os_hits(text) + hits  # never exempted (card 579a9b3f)
     except Exception as e:  # fail-closed: no error may switch the gate off (Viktor 29635)
         hits = [f'a kapu hibára futott ({e.__class__.__name__}), ezért blokkol']
     if hits:
         sys.stderr.write(
             f'PRIVÁT-TÉMA-KAPU: privát téma a csoportban: {hits}. Patrik privát ügyei (nem-Marabel ügyek, a "privat" '
-            'projektek, pl. a fizetett hirdetés) csak a privát chatbe mehetnek (TG 14479/2251, hibanapló 11-06 13:52). '
+            'projektek, pl. a fizetett hirdetés, és a Family OS teljes egészében: TG 19885/19890, nem tartozik '
+            'Balázsra) csak a privát chatbe mehetnek (TG 14479/2251, hibanapló 11-06 13:52). '
             'Vedd ki a szövegből, vagy küldd privátba. Hamis találatnál: store/privat-temak.json, ill. a projekt '
             '"kulcsszavak" listája a store/projektek.json-ban.\n')
         return 2
