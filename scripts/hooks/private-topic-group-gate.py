@@ -56,16 +56,23 @@ FALLBACK = [r'\bSSD', r'vidIQ', r'\bYT\b']
 # measured 58770) was not Family OS; the compound blokkfotó / blokk-fotó is, and "blokk felismerés" with any separator
 # (the app's own text, 58802 L3).
 # Separators between the parts of a name: whitespace, "_", the ASCII hyphen and the typographic ones (U+2010-U+2015,
-# U+2212; review 58802 L4a). The views map the typographic hyphens to "-", so "Family‑OS" reads like "Family-OS".
-TYPO_DASH = dict.fromkeys(map(ord, '\u2010\u2011\u2012\u2013\u2014\u2015\u2212'), '-')
+# U+2043 hyphen bullet, U+2212; reviews 58802 L4a, 58827 L2). The views map the typographic hyphens to "-", so
+# "Family‑OS" reads like "Family-OS".
+TYPO_DASH = dict.fromkeys(map(ord, '\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212'), '-')
 SEP = r'[\s_-]*'
 LETTER_BEFORE, LETTER_AFTER = r'(?<![^\W\d_])', r'(?![^\W\d_])'  # a Unicode letter (not a digit, not "_")
-LOWER_AFTER = r'(?![a-záéíóöőúüű])'
+# an upper-case letter after FOS makes another word (FOSZ, FOSÁS); a lower-case one is a suffix (FOSnál, FOSról)
+UPPER_AFTER = r'(?![A-ZÁÉÍÓÖŐÚÜŰ])'
 FAMILY_OS = [
-    # Family OS, FamilyOS, family-os, _familyos, FamilyOSApp; not "Family ostorcsapás" (a lower-case letter after "os")
-    (r'(?i:family)' + SEP + r'(?i:os)' + LOWER_AFTER, 'cs'),
-    # the short name in upper case: FOS, FOS_DATA_DIR, FOS2, MY_FOS; not FOSZ, FOSÁS
-    (LETTER_BEFORE + r'FOS' + LETTER_AFTER, 'cs'),
+    # Family OS, FamilyOS, family-os, _familyos, FamilyOSApp, Family OSben, familyosapp, family-osapp. Fail-closed on
+    # purpose (KLODEL-DÖNTÉS 58829, A): no letter test after "os", because the all-lower-case identifiers cannot be
+    # told from "Family ostorcsapás" by case; that rare overblock only asks for a rewording.
+    (r'(?i:family)' + SEP + r'(?i:os)', 'cs'),
+    # the short name in upper case: FOS, FOS_DATA_DIR, FOS2, MY_FOS, FOSnál, FOSról (a suffix, review 58827 L1); not
+    # FOSZ, FOSÁS (an upper-case letter after it is another word)
+    (LETTER_BEFORE + r'FOS' + UPPER_AFTER, 'cs'),
+    # a path element: /srv/fos/, fos/ (KLODEL-DÖNTÉS 58829, review 58827 L3)
+    (r'[/\\]fos' + LETTER_AFTER + r'|' + LETTER_BEFORE + r'fos[/\\]', 'cs'),
     # the lower-case identifiers: fos-diag2, fos_private_dir, fos2/, fos.install.dismissed; not "fos" or a sentence's
     # "fos." (no letter after the dot), not "photofos-x"
     (LETTER_BEFORE + r'fos(?:[-_][A-Za-z]|\d|\.[A-Za-z])', 'cs'),

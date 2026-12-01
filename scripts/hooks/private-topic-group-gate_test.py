@@ -403,7 +403,7 @@ def fos_review_58770_allow_rows_pass(root):
     # Family OS)
     setup(root, projektek=FOS_PROJEKTEK)
     texts = ['ez a render fos lett, ujra', 'a bank atutalas megjott', 'a kód blokk hibás', 'a kapu blokkolja a pusht',
-             'foszlanyos a kep', 'family csomag a Marabelen', 'a PSD fájl kész', 'Family ostorcsapás',
+             'foszlanyos a kep', 'family csomag a Marabelen', 'a PSD fájl kész',
              'eb alkalmazkodik a gazdihoz', 'a tankolási blokk fotójából kiolvassa', 'FOSZTÓ', 'a fosztogatás',
              'banki átutalással', 'Fos lett']
     bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 0]
@@ -431,7 +431,31 @@ def fos_review_58802_rows_allowed(root):
     # INFO 1 overblocks, and the mutants' allow-side target rows (M11 WEB, M25 photofos); a sentence's "fos."
     setup(root, projektek=FOS_PROJEKTEK)
     texts = ['FOSÁS', 'a banki kapcsolattartónk írt', 'WEB-alkalmazás', 'photofos-x', 'ez fos.', 'ez fos. Újra kell',
-             'a tankolási blokk fotójából kiolvassa', 'Family ostorcsapás', 'eb alkalmazkodik a gazdihoz']
+             'a tankolási blokk fotójából kiolvassa', 'eb alkalmazkodik a gazdihoz']
+    bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 0]
+    return not bad
+
+
+@case
+def fos_review_58827_rows_blocked(root):
+    # L1 a suffix without a hyphen (FOSnál, Family OSben), L2 the U+2043 hyphen bullet, L3 fail-closed (KLODEL-DÖNTÉS
+    # 58829, A): the all-lower-case identifiers and a path element; and the accepted overblock "Family ostorcsapás".
+    # The en dash rows are the fold view's target rows (mutant N26: the fold must start from the dash-mapped view).
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['FOSnál kész', 'a FOSról írok', 'Family OSben', 'FamilyOSben', 'FAMILYOSnak', 'familyosapp indul',
+             'familyosd újraindítva', 'family-osapp', '/srv/fos/ alatt', 'fos/data kész', 'C:\\fos\\x',
+             'Family\u2043OS kész', 'EB\u2043alkalmazás', 'FOS\u2043PORT', 'Family ostorcsapás',
+             'gépnél\u2013csomag kész', 'Enable\u2013Banking redirect', 'gépnél\u2043csomag']
+    bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 2]
+    return not bad
+
+
+@case
+def fos_review_58827_rows_allowed(root):
+    # an upper-case letter after FOS is another word; a lower-case "fos" ending a Hungarian word before a hyphen or "_"
+    # (mutant N06: the letter bound before "fos" is Unicode, "csúfos-kép" is not fos-kép)
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['FOSZ', 'FOSÁS', 'FOSZTÓ', 'csúfos-kép', 'csúfos_x', 'a csúfos.Holnap', 'ez fos.', 'Fos lett']
     bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 0]
     return not bad
 
