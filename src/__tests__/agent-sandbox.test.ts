@@ -294,7 +294,7 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     mkdirSync(join(home, '.claude', 'channels', 'telegram'), { recursive: true })
     mkdirSync(work, { recursive: true })
     writeFileSync(join(tmp, 'store', 'claudeclaw.db'), 'db\n')
-    writeFileSync(join(tmp, 'store', 'sub', '.env'), 'env\n')
+    writeFileSync(join(tmp, 'store', 'sub', 'claudeclaw.db'), 'db\n')
     writeFileSync(join(tmp, 'backups', 'store-x', 'claudeclaw.db'), 'db\n')
     writeFileSync(join(tmp, 'backups', 'store-x', '.env'), 'env\n')
     writeFileSync(join(tmp, 'store', 'other.json'), 'other\n')
@@ -316,8 +316,10 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     }
     // cp -c (explicit clone) on one file is refused as well
     expect(sh(`/bin/cp -c ${q(join(tmp, 'store', 'other.json'))} ${q(join(work, 'c1'))}`).status).not.toBe(0)
-    // a folder below store/ or backups/ carried out: refused, and its database and .env stay unread
-    for (const [from, inner] of [[join(tmp, 'backups', 'store-x'), 'claudeclaw.db'], [join(tmp, 'store', 'sub'), '.env']] as const) {
+    // a folder below store/ or backups/ carried out: refused, and its database stays unread at both places. The .env
+    // copies are not read here: the kc-v4 block (3) binds them to the live root, not @ROOT@, so a tmp root does not
+    // match it (review 58746); the live render does.
+    for (const [from, inner] of [[join(tmp, 'backups', 'store-x'), 'claudeclaw.db'], [join(tmp, 'store', 'sub'), 'claudeclaw.db']] as const) {
       const to = join(work, `out-${from.split('/').pop()}`)
       expect(sh(`/bin/mv ${q(from)} ${q(to)}`).status).not.toBe(0)
       expect(sh(`/bin/cat ${q(join(to, inner))}`).stdout).toBe('')
