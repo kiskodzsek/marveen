@@ -41,33 +41,52 @@ FALLBACK = [r'\bSSD', r'vidIQ', r'\bYT\b']
 # in store/projektek.json is "privat" but carries no keywords, so nothing matched. These patterns are built in: they
 # hold whatever the store files say, and the own-words exemption below does not lift them (it is Patrik's private
 # matter even when a word of it comes up in the group).
-# Two views of the text (review 58770):
-#   'cs'   case kept: NFKC (a full-width FOS reads as FOS), zero-width characters dropped, "-" and "_" kept. For the
-#          upper-case short names: "fos" in lower case is an everyday Hungarian word, "eb" a common one.
+# Two views of the text (reviews 58770, 58802):
+#   'cs'   case kept: NFKC (a full-width FOS reads as FOS), zero-width characters dropped, typographic hyphens read as
+#          "-", "-" and "_" kept. For what depends on case: "fos" in lower case is an everyday Hungarian word, "eb" a
+#          common one, and "a lower-case letter follows" decides "Family ostor" vs "FamilyOSApp" (a case-blind part
+#          is written (?i:...)).
 #   'fold' casefolded, "-" and "_" read as a space (norm), and the accents folded away (NFD, combining marks dropped),
 #          so the patterns are written without accents and "gepnel-csomag" matches like "gépnél-csomag".
-# A short name is bounded by LETTERS, not word characters: FOS_DATA_DIR, FOS_PORT, FOS2 and fos_private_dir are the
-# project's own identifiers (the Family OS repository uses them in a technical update), "FOSZ" and "fosztó" are not.
+# A short name is bounded by (Unicode) LETTERS, not word characters: FOS_DATA_DIR, FOS_PORT, FOS2, MY_FOS and
+# fos_private_dir are the project's own identifiers (the Family OS repository uses them in a technical update), "FOSZ",
+# "FOSÁS" and "fosztó" are not.
 # "bank" and "blokk" alone are NOT here: the Marabel group uses both (a bank transfer, a code block); only their Family
 # OS compounds are. "blokk fotójából" with a space is not either: the 11-11 group line about a fuel receipt (14289,
-# measured 58770) was not Family OS; the compound blokkfotó / blokkfelismerés is.
+# measured 58770) was not Family OS; the compound blokkfotó / blokk-fotó is, and "blokk felismerés" with any separator
+# (the app's own text, 58802 L3).
+# Separators between the parts of a name: whitespace, "_", the ASCII hyphen and the typographic ones (U+2010-U+2015,
+# U+2212; review 58802 L4a). The views map the typographic hyphens to "-", so "Family‑OS" reads like "Family-OS".
+TYPO_DASH = dict.fromkeys(map(ord, '\u2010\u2011\u2012\u2013\u2014\u2015\u2212'), '-')
+SEP = r'[\s_-]*'
+LETTER_BEFORE, LETTER_AFTER = r'(?<![^\W\d_])', r'(?![^\W\d_])'  # a Unicode letter (not a digit, not "_")
+LOWER_AFTER = r'(?![a-záéíóöőúüű])'
 FAMILY_OS = [
-    (r'family\s*os(?![a-z])', 'fold'),                       # Family OS, FamilyOS, family-os, _familyos; not "ostor"
-    (r'(?<![A-Za-z])FOS(?![A-Za-z])', 'cs'),                   # FOS, FOS_DATA_DIR, FOS2; not FOSZ
-    (r'(?<![A-Za-z])fos[-_][A-Za-z]', 'cs'),                   # fos-diag2, fos-Diag, fos_private_dir, fos_status.md
-    (r'gepnel\s*csomag', 'fold'),                             # gépnél-csomag
-    (r'enable\s*banking', 'fold'),                            # the bank aggregator (EnableBanking, Enable-Banking)
-    (r'\bpsd2\b', 'fold'),
-    (r'banki?\s*(?:osszekot|szinkron|kapcsolat|serve|callback|loop)', 'fold'),  # bank-összekötés, banki szinkron
-    (r'(?<![A-Za-z])EB[-\s]*alkalmaz', 'cs'),                 # the EB-alkalmazás (redirect URL step); not "eb alkalmazkodik"
-    (r'blokk(?:foto|felismer)', 'fold'),                       # the receipt photo feature, as one word
+    # Family OS, FamilyOS, family-os, _familyos, FamilyOSApp; not "Family ostorcsapás" (a lower-case letter after "os")
+    (r'(?i:family)' + SEP + r'(?i:os)' + LOWER_AFTER, 'cs'),
+    # the short name in upper case: FOS, FOS_DATA_DIR, FOS2, MY_FOS; not FOSZ, FOSÁS
+    (LETTER_BEFORE + r'FOS' + LETTER_AFTER, 'cs'),
+    # the lower-case identifiers: fos-diag2, fos_private_dir, fos2/, fos.install.dismissed; not "fos" or a sentence's
+    # "fos." (no letter after the dot), not "photofos-x"
+    (LETTER_BEFORE + r'fos(?:[-_][A-Za-z]|\d|\.[A-Za-z])', 'cs'),
+    (r'gepnel\s*csomag', 'fold'),                                         # gépnél-csomag
+    (r'enable\s*banking', 'fold'),                                        # the bank aggregator
+    (r'\bpsd\s*2\b', 'fold'),                                             # PSD2, PSD 2, PSD-2
+    # bank-összekötés, banki szinkron, bank_sync; not "banki kapcsolattartó"
+    (r'banki?\s*(?:osszekot|szinkron|sync|kapcsolat(?!tart)|serve|callback|loop)', 'fold'),
+    # the EB-alkalmazás (redirect URL step), EB-ALKALMAZÁS, EB_alkalmazas; not "eb alkalmazkodik", not "WEB-alkalmazás"
+    (LETTER_BEFORE + r'EB' + SEP + r'(?i:alkalmaz)', 'cs'),
+    # the receipt feature: blokkfelismerés with or without a separator ("Most egy másik blokk felismerése fut.", the
+    # app's own text); the photo only as a compound (blokkfotó, blokk-fotó, blokk_foto), "blokk fotójából" passes (14289)
+    (r'blokk\s*felismer', 'fold'),
+    (r'(?i:blokk)[-_]?(?i:fot[oó])', 'cs'),
 ]
 
 
 def views(text):
     """The two views of <text> the Family OS patterns run on (the raw text is matched too)."""
-    cs = unicodedata.normalize('NFKC', str(text)).translate(ZERO_WIDTH)
-    fold = ''.join(c for c in unicodedata.normalize('NFD', norm(text)) if not unicodedata.combining(c))
+    cs = unicodedata.normalize('NFKC', str(text)).translate(ZERO_WIDTH).translate(TYPO_DASH)
+    fold = ''.join(c for c in unicodedata.normalize('NFD', norm(cs)) if not unicodedata.combining(c))
     return {'cs': cs, 'fold': fold}
 
 

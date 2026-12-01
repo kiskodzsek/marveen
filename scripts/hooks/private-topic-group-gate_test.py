@@ -411,6 +411,32 @@ def fos_review_58770_allow_rows_pass(root):
 
 
 @case
+def fos_review_58802_rows_blocked(root):
+    # L1 CamelCase, L2 EB in any case of "alkalmaz", L3 blokk felismerés with a separator (the app's own text) and the
+    # photo compound with a hyphen or "_", L4 typographic hyphens, PSD 2, lower-case fos with a digit or dot, bank_sync;
+    # and the surviving mutants' target rows (M02, M22, M27)
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['FamilyOSApp.swift kész', 'a FamilyOSTests zöld', 'EB-Alkalmazás', 'EB-ALKALMAZÁS', 'EB_alkalmazas',
+             'blokk-fotó beolvasva', 'blokk_felismeres.py', 'Most egy másik blokk felismerése fut.', 'BLOKKFOTÓ',
+             'Family‑OS kész', 'Family–OS kész', 'EB‑alkalmazás', 'PSD 2', 'PSD-2', 'a fos2/ útban',
+             'fos.diag lefutott', 'fos.install.dismissed', 'fos.receipt.scope', 'bank_sync kész',
+             'MY_FOS', '2FOS', 'X_FOS_PORT', 'blokkfelismerés', 'X_EB-alkalmazás', 'family−os']
+    bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 2]
+    files = run(root, {'chat_id': GROUP, 'text': 'csatolva', 'files': ['/tmp/x/FamilyOSApp.swift']})[0]
+    return not bad and files == 2
+
+
+@case
+def fos_review_58802_rows_allowed(root):
+    # INFO 1 overblocks, and the mutants' allow-side target rows (M11 WEB, M25 photofos); a sentence's "fos."
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['FOSÁS', 'a banki kapcsolattartónk írt', 'WEB-alkalmazás', 'photofos-x', 'ez fos.', 'ez fos. Újra kell',
+             'a tankolási blokk fotójából kiolvassa', 'Family ostorcsapás', 'eb alkalmazkodik a gazdihoz']
+    bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 0]
+    return not bad
+
+
+@case
 def fos_blocked_without_any_store_file(root):
     # built in: no privat-temak.json, no project keyword list, nothing known -> still blocked (and fail-closed anyway)
     setup(root, temak=None, projektek=FOS_PROJEKTEK)
