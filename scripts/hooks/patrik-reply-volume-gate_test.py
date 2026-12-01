@@ -363,14 +363,12 @@ class Hook(unittest.TestCase):
             self.log_at(GROUP, 'in', now - m * 60 - 5)
             self.log_at(GROUP, 'out', now - m * 60)
 
-    def test_count_four_in_window_then_the_fifth_blocks(self):
+    def test_count_fifth_answer_to_an_unanswered_message_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         self.upset()
         self.todays_series(4)
         self.log_at(GROUP, 'in', time.time())
         rc, err = self.run_gate(GROUP, 'Megnéztem.')
-        self.assertEqual(rc, 2)
-        self.assertIn('20 percben már 4', err)
-        self.assertIn('TG 6617', err)
+        self.assertEqual(rc, 0, err)
 
     def test_count_three_in_window_passes(self):
         self.upset()
@@ -378,13 +376,13 @@ class Hook(unittest.TestCase):
         self.log_at(GROUP, 'in', time.time())
         self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_count_todays_thirteen_blocks(self):
+    def test_count_todays_thirteen_answer_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         # the negative test of Klodel 48590: today's series, with Patrik's frustrated lines (TG 6615, 6617) in it
         self.upset(text='ez szánalmas', minutes_ago=12, msg_id='6615')
         self.upset(minutes_ago=6)
         self.todays_series(13)
         self.log_at(GROUP, 'in', time.time())
-        self.assertEqual(self.run_gate(GROUP, 'Még egy poén.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Még egy poén.')[0], 0)
 
     def test_count_calm_day_has_no_limit(self):  # Klodel 48590: no general cap
         self.todays_series(13)
@@ -403,11 +401,11 @@ class Hook(unittest.TestCase):
         self.log_at(GROUP, 'in', time.time())
         self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_count_private_frustration_counts_for_the_group(self):
+    def test_count_private_frustration_answer_in_the_group_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         self.upset(chat=PRIV)
         self.todays_series(5)
         self.log_at(GROUP, 'in', time.time())
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
     def test_count_no_owner_id_passes(self):  # Patrik's id unknown (no env, no projektek.json): rule 3 cannot decide
         self.upset()
@@ -436,10 +434,12 @@ class Hook(unittest.TestCase):
 
     def test_count_core_needs_upset(self):
         self.assertIsNone(gate.check('Rendben.', 0, recent=9))
-        self.assertIsNotNone(gate.check('Rendben.', 0, recent=4, upset='6617'))
+        # Patrik TG 19992: the answer to his unanswered message passes whatever the count; a second reply is rule 2
+        self.assertIsNone(gate.check('Rendben.', 0, recent=4, upset='6617'))
+        self.assertIsNone(gate.check('Rendben.', 0, recent=50, upset='6617'))
+        self.assertIsNotNone(gate.check('Rendben.', 1, recent=50, upset='6617'))
         self.assertIsNone(gate.check('Rendben.', 0, recent=3, upset='6617'))
         self.assertIsNone(gate.check('Rendben.', 0, escaped=True, recent=9, upset='6617'))
-
     def test_count_old_replies_fall_out_of_the_window(self):
         self.upset()
         now = time.time()
@@ -468,13 +468,12 @@ class Hook(unittest.TestCase):
         self.mark(GROUP, kind='KIESES', value='a marabel.hu nem válaszol')
         self.assertEqual(self.run_gate(GROUP, 'Kiesés: a marabel.hu áll, Pulzus dolgozik rajta.')[0], 0)
 
-    def test_count_outage_mark_of_another_chat_is_no_escape(self):
+    def test_count_outage_mark_of_another_chat_is_no_escape(self):  # on rule 2 since TG 19992 (rule 3 no longer blocks)
         self.upset()
         self.todays_series(5)
-        self.log_at(GROUP, 'in', time.time())
+        self.answered(GROUP)
         self.mark(PRIV, kind='KIESES', value='a marabel.hu nem válaszol')
         self.assertEqual(self.run_gate(GROUP, 'Kiesés.')[0], 2)
-
     def test_outage_mark_lifts_rule_2_on_a_calm_day(self):  # Viktor 48627 INFO 1 (B13): on purpose, CLAUDE.md "Kiesés"
         self.answered(GROUP)
         self.assertEqual(self.run_gate(GROUP, 'Kiesés, 15 perces jelzés.')[0], 2)
@@ -494,6 +493,22 @@ class Hook(unittest.TestCase):
             self.log_at(GROUP, 'out', now - m * 60, agent='dave')
         self.log_at(GROUP, 'in', now)
         self.assertEqual(self.run_gate(GROUP, 'Rendben.')[0], 0)
+
+    def test_tg19992_every_unanswered_message_gets_its_answer(self):
+        # Patrik TG 19992 (2026-12-01) "hát ha 50 választ várok akk 50-et küldjön": upset, 50 question-answer pairs in
+        # the window, his 51st message unanswered: its answer passes; a second unsolicited reply is still rule 2
+        self.upset()
+        now = time.time()
+        for k in range(50):
+            self.log_at(GROUP, 'in', now - 600 + k * 10)
+            self.log_at(GROUP, 'out', now - 600 + k * 10 + 5)
+        self.log_at(GROUP, 'in', now)
+        rc, err = self.run_gate(GROUP, 'Az 51. válasz.')
+        self.assertEqual(rc, 0, err)
+        self.log_at(GROUP, 'out', now + 1)
+        rc, err = self.run_gate(GROUP, 'Még egy, kérés nélkül.')
+        self.assertEqual(rc, 2)
+        self.assertIn('Egy Patrik-üzenetre egy válasz', err)
 
     # --- the guided-step exception (card 8c5f49d8, Klodel 56914; Patrik TG 19339, 19348) ---
     def step(self, minutes_ago, chat=GROUP, agent='main', spent=True):
@@ -520,36 +535,35 @@ class Hook(unittest.TestCase):
         rc, err = self.run_gate(GROUP, 'Látom, jó. Következő: Register.')
         self.assertEqual(rc, 0, err)
 
-    def test_guided_without_a_step_the_count_still_blocks(self):  # the old behaviour: no PATRIK-LEPES, no exception
+    def test_guided_without_a_step_the_count_still_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes  # the old behaviour: no PATRIK-LEPES, no exception
         self.upset()
         self.todays_series(5)
         self.log_at(GROUP, 'in', time.time())
         rc, err = self.run_gate(GROUP, 'Megnéztem.')
-        self.assertEqual(rc, 2)
-        self.assertIn('PATRIK-LEPES jel az utolsó 15 percben', err)
+        self.assertEqual(rc, 0, err)
 
-    def test_guided_step_older_than_15_minutes_blocks(self):
+    def test_guided_step_older_than_15_minutes_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         self.guided_setup(step_min=16)
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_guided_step_mark_taken_but_never_sent_blocks(self):
+    def test_guided_step_mark_taken_but_never_sent_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         self.guided_setup(spent=False)
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_guided_step_of_another_chat_or_agent_blocks(self):
+    def test_guided_step_of_another_chat_or_agent_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         self.guided_setup(chat=PRIV)
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
         self.tearDown(); self.setUp()
         self.guided_setup(agent='dave')
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_guided_message_before_the_step_does_not_count(self):
+    def test_guided_message_before_the_step_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         # Patrik's newest message came BEFORE the step (no out row logged after it): not an answer to the step
         self.upset()
         self.todays_series(4)
         self.log_at(GROUP, 'in', time.time() - 5 * 60)
         self.step(2)
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
     def test_guided_second_reply_to_the_same_message_blocks(self):  # spam protection: one reply per message
         self.guided_setup()
@@ -611,14 +625,13 @@ class Hook(unittest.TestCase):
                 rc, err = self.run_gate(GROUP, 'Válasz.')
                 self.assertEqual(rc, 0, f'{q!r}: {err}')
 
-    def test_not_a_question_still_blocks(self):  # "min" only as a word: "minden", "mindig" are no question
+    def test_not_a_question_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes  # "min" only as a word: "minden", "mindig" are no question
         for q in ('ok', 'Megint nem reagalaz csak ket emojival', 'minden jó', 'mindig ez van', 'mintha', 'Mikorra'):
             with self.subTest(q=q):
                 self.tearDown(); self.setUp()
                 self.question_setup(q)
                 rc, err = self.run_gate(GROUP, 'Megnéztem.')
-                self.assertEqual(rc, 2, f'{q!r} passed')
-                self.assertIn('közvetlen kérdésére', err)
+                self.assertEqual(rc, 0, f'{q!r}: {err}')
 
     def test_question_second_reply_to_the_same_question_blocks(self):  # rule 2 stays: one reply per message
         self.question_setup('meddig tart?')
@@ -634,22 +647,22 @@ class Hook(unittest.TestCase):
         self.question_setup('meddig tart?')
         self.assertEqual(self.run_gate(GROUP, 'x' * 601)[0], 2)
 
-    def test_question_is_the_newest_inbound_only(self):  # an older question, answered, then a plain line: blocks
+    def test_question_is_the_newest_inbound_only(self):  # Patrik TG 19992: the answer to his unanswered message passes  # an older question, answered, then a plain line: blocks
         self.upset()
         self.todays_series(3)
         now = time.time()
         self.log_text_at(GROUP, 'in', now - 30, 'meddig tart?')
         self.log_text_at(GROUP, 'out', now - 20, 'Kb. 20 perc.')
         self.log_text_at(GROUP, 'in', now, 'ok')
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_question_in_another_chat_does_not_count(self):
+    def test_question_in_another_chat_passes(self):  # Patrik TG 19992: the answer to his unanswered message passes
         # the newest inbound row overall is a question in the private chat; the group's newest is a plain line
         self.upset()
         self.todays_series(4)
         self.log_text_at(GROUP, 'in', time.time() - 10, 'ok')
         self.log_text_at(PRIV, 'in', time.time(), 'meddig tart?')
-        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2)
+        self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
     def test_question_answer_takes_no_finished_result_mark(self):
         self.question_setup('mikor lesz kész?')
@@ -723,23 +736,23 @@ class Hook(unittest.TestCase):
             if gate.is_question('min' + c) or gate.is_question(c + 'mikor'):
                 self.fail(f'U+{cp:04X} opens the exception')
 
-    def test_l1b_word_parts_still_block_in_the_hook(self):
+    def test_l1b_word_parts_pass_in_the_hook(self):  # Patrik TG 19992: the answer to his unanswered message passes
         for q in ('a min\u2013max mező', 'a min\u2014max mező', 'Benja\u0301min jön', 'ad\ufe0fmin'):
             with self.subTest(q=q):
                 self.tearDown(); self.setUp()
                 self.question_setup(q)
-                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2, repr(q))
+                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0, repr(q))
 
     def test_l1b_spaced_dash_still_opens_in_the_hook(self):
         self.question_setup('min \u2013 max')
         self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0)
 
-    def test_l1_word_parts_still_block_in_the_hook(self):  # Viktor 57496 L1, the four fail-open rows
+    def test_l1_word_parts_pass_in_the_hook(self):  # Patrik TG 19992: the answer to his unanswered message passes  # Viktor 57496 L1, the four fail-open rows
         for q in ('min-max ertek', 'akkor-mikor nem szamit', 'min\u00adden', 'min\u200bden'):
             with self.subTest(q=q):
                 self.tearDown(); self.setUp()
                 self.question_setup(q)
-                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 2, repr(q))
+                self.assertEqual(self.run_gate(GROUP, 'Megnéztem.')[0], 0, repr(q))
 
     def test_l2_question_opens_only_on_a_measured_count(self):  # Viktor 57496 L2
         q = lambda: 'meddig tart?'
@@ -756,7 +769,7 @@ class Hook(unittest.TestCase):
         gate.question_open(None, 0, True, None, lambda: read.append(1) or 'meddig?')
         self.assertEqual(read, [], 'the text is read only when it can matter')
 
-    def test_l2_unreadable_count_keeps_rule_three_in_the_hook(self):
+    def test_l2_unreadable_count_does_not_block_in_the_hook(self):
         # Viktor 57496 L2 end to end, in process: the count read fails (a lock), the newest text reads 'meddig?'.
         import io
         from unittest import mock
@@ -769,17 +782,17 @@ class Hook(unittest.TestCase):
             raise sqlite3.OperationalError('database is locked')
         with mock.patch.dict(os.environ, env), mock.patch.object(gate, 'replies_since_inbound', locked), \
                 mock.patch.object(sys, 'stdin', io.StringIO(payload)), mock.patch.object(sys, 'stderr', io.StringIO()):
-            self.assertEqual(gate.main(), 2, 'rule 3 counts: the 0 of a failed read is not "no reply yet"')
+            # TG 19992: rule 3 needs a reply since Patrik's message; an unreadable count (0) cannot show one
+            self.assertEqual(gate.main(), 0, 'rule 3 no longer blocks on the 0 of a failed read')
         with mock.patch.dict(os.environ, env), mock.patch.object(sys, 'stdin', io.StringIO(payload)), \
                 mock.patch.object(sys, 'stderr', io.StringIO()):
             self.assertEqual(gate.main(), 0, 'the control: the same state with a readable count passes')
 
     def test_check_core_question_lifts_only_rule_three(self):
         self.assertIsNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=True))
-        self.assertIsNotNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=False))
+        self.assertIsNone(gate.check('Válasz.', 0, recent=4, upset='6617', question=False), 'TG 19992: passes anyway')
         self.assertIsNotNone(gate.check('Válasz.', 1, recent=4, upset='6617', question=True), 'rule 2 stays')
         self.assertIsNotNone(gate.check('\n'.join(['s'] * 7), 0, recent=4, upset='6617', question=True), 'rule 1 stays')
-
     def test_bad_payload_passes(self):
         p = subprocess.run([sys.executable, '-I', GATE], input='nem json', capture_output=True, text=True,
                            timeout=30)

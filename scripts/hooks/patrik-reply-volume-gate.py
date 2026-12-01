@@ -157,7 +157,10 @@ def check(text, replies_since_inbound, escaped=False, recent=0, upset=None, guid
                 'nem kerül): python3 -I scripts/reply-mark.py KESZ-EREDMENY --chat <chat_id> "<mi>"; kiadás ELŐTTI sor: '
                 'python3 -I scripts/reply-mark.py KIADAS-ELOTTE --chat <chat_id> "<Pulzus kiadás-üzenetének msg_id-je>"; '
                 'kiesés-jelzés: python3 -I scripts/reply-mark.py KIESES --chat <chat_id> "<mi áll>"; minden más a kártyára.')
-    if upset is not None and recent >= WINDOW_MAX and not escaped and guided is None and not question:
+    # Patrik TG 19992 (2026-12-01): "hát ha 50 választ várok akk 50-et küldjön": rule 3 (the 20-minute count while he
+    # is upset) never blocks the one answer to his unanswered message; rule 2 above still stops a second unsolicited
+    # reply, so the count only applies when replies_since_inbound >= 1, which rule 2 has already refused.
+    if replies_since_inbound >= 1 and upset is not None and recent >= WINDOW_MAX and not escaped and guided is None and not question:
         return (f'VÁLASZ-KAPU (Patrik TG 18129 "spammels", Klodel 48564): Patrik az elmúlt órában frusztrált volt '
                 f'(TG {upset}), és ebben a chatben az utolsó {WINDOW_S // 60} percben már {recent} válaszod ment ki '
                 f'(legfeljebb {WINDOW_MAX}). Kész eredmény '
