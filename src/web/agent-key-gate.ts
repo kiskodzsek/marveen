@@ -62,6 +62,9 @@ const RULES: readonly Rule[] = [
   // Reads the fleet tools need: the roster (agent-msg.sh sends only to a running agent) and the schedule list.
   { method: 'GET', path: /^\/api\/agents$/, body: false, check: (_a, _m, url) => (onlyKeys(url, []) ? OK : deny('agent key: no query on this endpoint')) },
   { method: 'GET', path: /^\/api\/schedules$/, body: false, check: (_a, _m, url) => (onlyKeys(url, []) ? OK : deny('agent key: no query on this endpoint')) },
+  // The time of the main agent's latest line to the owner, one number (card 6aa0a853, decision 58681): the owner-silence
+  // guards read it here, because the kc-v5 profile refuses them the database file.
+  { method: 'GET', path: /^\/api\/owner-outbound\/last$/, body: false, check: (_a, _m, url) => (onlyKeys(url, []) ? OK : deny('agent key: no query on this endpoint')) },
 
   // Messages: its own mailbox, its own rows, sent as itself.
   {

@@ -137,6 +137,7 @@ describe('allowed: its own messages, cards, memories and log, as itself', () => 
   it('reads', () => {
     ok(judge('GET', '/api/agents'))
     ok(judge('GET', '/api/schedules'))
+    ok(judge('GET', '/api/owner-outbound/last'))
     ok(judge('GET', '/api/messages?agent=kernel&limit=5'))
     ok(judge('GET', '/api/messages?agent=kernel&status=pending'))
     ok(judge('GET', '/api/messages/1'))
@@ -162,6 +163,15 @@ describe('allowed: its own messages, cards, memories and log, as itself', () => 
     ok(judge('PATCH', '/api/memories/10', { category: 'cold', updated_by: 'kernel' }))
     ok(judge('PUT', '/api/memories/10', { content: 'x', agent_id: 'kernel' }))
     ok(judge('POST', '/api/daily-log', { agent_id: 'kernel', content: 'x' }))
+  })
+})
+
+describe('6aa0a853 the owner-outbound time: one number, no query, read only (decision 58681)', () => {
+  it('a query, another method or a variant path is refused', () => {
+    no(judge('GET', '/api/owner-outbound/last?agent=dave'))
+    no(judge('GET', '/api/owner-outbound/last?x=1'))
+    for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) expect(agentKeyRule(m, '/api/owner-outbound/last')).toBeNull()
+    for (const p of ['/api/owner-outbound', '/api/owner-outbound/last/', '/api/owner-outbound/lastx']) expect(agentKeyRule('GET', p)).toBeNull()
   })
 })
 
