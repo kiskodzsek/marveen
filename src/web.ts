@@ -101,6 +101,7 @@ import { tryHandleSkillUsage } from './web/routes/skill-usage.js'
 import { tryHandleSettings } from './web/routes/settings.js'
 import { tryHandleAuditLog } from './web/routes/audit-log.js'
 import { tryHandleFleetQ } from './web/routes/fleet-q.js'
+import { tryHandleOwnerOutbound } from './web/routes/owner-outbound.js'
 import { tryHandleStatic } from './web/routes/static.js'
 import { tryHandleIroda } from './web/routes/iroda.js'
 import { tryHandleVoice } from './web/routes/voice.js'
@@ -275,6 +276,7 @@ export function startWebServer(port = 3420): http.Server {
       if (await tryHandleCustomProviders(routeCtx)) return
       if (await tryHandleAuditLog(routeCtx)) return
       if (await tryHandleFleetQ(routeCtx)) return
+      if (await tryHandleOwnerOutbound(routeCtx)) return
       if (await tryHandleFleet(routeCtx)) return
       if (await tryHandleIroda(routeCtx)) return
       if (await tryHandleStatic(routeCtx, WEB_DIR)) return

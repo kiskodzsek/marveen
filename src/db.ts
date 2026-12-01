@@ -4171,6 +4171,18 @@ export function lastInboundAt(agentId: string): number | null {
   return row && row.last != null ? Number(row.last) : null
 }
 
+/** Unix seconds of the agent's latest outbound channel line to the owner: his private chat (`ownerChatId`) or any
+ *  group chat (a negative Telegram chat id), or null when there is none. Only the time is read, never the text or
+ *  the chat (card 6aa0a853, decision 58681: the two owner-silence guards read this through the API, because the
+ *  kc-v5 sandbox profile refuses the database file to an agent). */
+export function lastOwnerOutboundAt(agentId: string, ownerChatId: string): number | null {
+  const row = db.prepare(
+    `SELECT MAX(created_at) AS last FROM conversation_log
+       WHERE agent_id = ? AND direction = 'out' AND (chat_id = ? OR chat_id LIKE '-%')`,
+  ).get(agentId, ownerChatId) as { last: number | null } | undefined
+  return row && row.last != null ? Number(row.last) : null
+}
+
 export function hasOpenInboundQuestion(agentId: string): boolean {
   const row = db.prepare(
     `SELECT id, created_at FROM conversation_log
