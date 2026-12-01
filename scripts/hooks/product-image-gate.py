@@ -260,6 +260,221 @@ def owner_latest_inbound_chat(payload, now=None):
         return None
 
 
+# Cards e0761b58 + 289d4f23 (Klodel 59069; CLAUDE.md "BubekAI MA KÉSZ": every finished step is one line in the group).
+# On 2026-12-01 from 10:21 PRIVÁT-VÁLASZ-KAPU held the bubek-merge-or round's KESZ-EREDMENY group line for 13 rounds,
+# because Patrik had last written privately (the Family OS window). That line answers no one: it is the scheduled
+# announcement of a merge. The exception is this one line and nothing else; every condition must hold, any read
+# error is no exception (the old behaviour). Viktor 59071 (direction OK with 5 refinements):
+#   - the group chat, no reply_to, the reply tool, the main agent;
+#   - the transcript is the call's own, under <CLAUDE_CONFIG_DIR or ~/.claude>/projects/ (realpath, no link);
+#   - its latest real prompt (a top-level user record with text: no tool_result, no meta, no attachment) is the
+#     scheduler's bubek-merge-or block (starts with the scheduler's notice, the first scheduled-task tag names
+#     bubek-merge-or), at most 15 minutes old;
+#   - after it, a non-error Bash result of ops/bubek_merge_announce_check.py (the path in the command, no --add)
+#     holds the script's own PR line shape "  #<n> HH:MM " (print(f'  #{n} {t} {title}')); "CSEND: #n",
+#     "kihirdetve:" or "NEM jegyeztem be" lines are none. This is the main agent's self-discipline evidence (a
+#     shell can print anything), not a gate against an attacker: the real limits are the next three points;
+#   - the line itself: one line, at most ANNOUNCE_MAX_LEN characters, no question mark (an answer is no announcement);
+#     its KESZ-EREDMENY mark (one mark = one message, reply_marks) names exactly the round's #n set (the visible line
+#     goes without a PR number: the bubek-merge-or task says "PR-szám nélkül", so the binding is in the mark);
+#   - no group reply went out since that prompt (one round = one line; a call that failed with is_error is none);
+#   - Patrik's latest PRIVATE inbound row (conversation_log, unix seconds; the transcript timestamp is UTC ISO, both
+#     as epoch) is older than the prompt: once he writes, the answer goes private again;
+#   - each use leaves one line in store/announce-exception.jsonl (round start, #n set, length; no text); a line
+#     that cannot be written means no exception.
+ANNOUNCE_TASK = 'bubek-merge-or'
+ANNOUNCE_NOTICE = 'SCHEDULED TASK NOTICE'
+ANNOUNCE_CHECK = 'ops/bubek_merge_announce_check.py'
+ANNOUNCE_MAX_AGE_S = 15 * 60
+ANNOUNCE_MAX_LEN = 280
+ANNOUNCE_TAIL_BYTES = 8 * 1024 * 1024
+ANNOUNCE_TASK_TAG = re.compile(r'<scheduled-task source="scheduled-task:([^"]*)"')
+# Anchored literal start (two spaces, #, digits, a time): linear; not \s* (with (?m) that ran over the newlines from
+# every line start, quadratic on a blank output, measured 0.68 s on 40 KB).
+ANNOUNCE_PR_LINE = re.compile(r'(?m)^  #([0-9]+) [0-9]{1,2}:[0-9]{2} ')
+ANNOUNCE_MARK_PR = re.compile(r'#([0-9]+)')
+REPLY_TOOL = re.compile(r'(^|__)reply$')
+ANNOUNCE_LOG = os.path.join(ROOT, 'store', 'announce-exception.jsonl')
+
+
+def _iso_epoch(v):
+    """'2026-12-01T12:10:07.534Z' -> unix seconds, else None."""
+    if not isinstance(v, str):
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(v.replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
+
+
+def _transcript_records(path):
+    """The parsed records of the last ANNOUNCE_TAIL_BYTES of a regular transcript file (no link) under this session's
+    <CLAUDE_CONFIG_DIR or ~/.claude>/projects/ (realpath), else None."""
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return None
+    cfg = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+    projects = os.path.join(os.path.realpath(cfg), 'projects') + os.sep
+    if not os.path.realpath(path).startswith(projects):
+        return None
+    try:
+        # O_NONBLOCK: a FIFO without a writer would block here forever (Viktor 59081); S_ISREG below rejects it.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        off = max(0, st.st_size - ANNOUNCE_TAIL_BYTES)
+        os.lseek(fd, off, os.SEEK_SET)
+        raw = b''
+        while len(raw) < st.st_size - off:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    lines = raw.decode('utf-8', errors='replace').split('\n')
+    if off:
+        lines = lines[1:]  # a cut first line is no record
+    out = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict):
+            out.append(r)
+    return out
+
+
+def _blocks(rec):
+    c = (rec.get('message') or {}).get('content') if isinstance(rec.get('message'), dict) else None
+    if isinstance(c, str):
+        return [{'type': 'text', 'text': c}]
+    return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+
+
+def _prompt_text(rec):
+    """The text of a real prompt (a user record with text and no tool_result, not a meta record), else None."""
+    if rec.get('type') != 'user' or rec.get('isMeta'):
+        return None
+    bl = _blocks(rec)
+    if not bl or any(b.get('type') == 'tool_result' for b in bl):
+        return None
+    return '\n'.join(b.get('text') for b in bl if b.get('type') == 'text' and isinstance(b.get('text'), str))
+
+
+def _result_text(b):
+    c = b.get('content')
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return '\n'.join(x.get('text') for x in c if isinstance(x, dict) and isinstance(x.get('text'), str))
+    return ''
+
+
+def _owner_private_latest_at(agent):
+    """created_at of the agent's latest inbound row in the owner's private chat; 0 when there is none; None on error."""
+    priv = owner_private_chat()
+    if not priv:
+        return None
+    try:
+        con = sqlite3.connect(f'file:{ledger_lib.db_path()}?mode=ro', uri=True, timeout=5)  # never create a ledger
+        try:
+            row = con.execute("SELECT max(created_at) FROM conversation_log WHERE agent_id=? AND direction='in'"
+                              " AND chat_id=?", (str(agent), priv)).fetchone()
+        finally:
+            con.close()
+        return float(row[0]) if row and row[0] is not None else 0.0
+    except Exception:
+        return None
+
+
+def _announce_log(row):
+    """Append one JSON line to store/announce-exception.jsonl (0600, no link); False when it cannot be written."""
+    try:
+        os.makedirs(os.path.dirname(ANNOUNCE_LOG), exist_ok=True)
+        # O_NONBLOCK: a FIFO without a reader would block the open (ENXIO instead); S_ISREG below rejects it.
+        fd = os.open(ANNOUNCE_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return False
+            os.write(fd, (json.dumps(row, ensure_ascii=False) + '\n').encode('utf-8'))
+        finally:
+            os.close(fd)
+        return True
+    except OSError:
+        return False
+
+
+def scheduled_announce_proof(payload, chat, ti, agent, now=None):
+    """True only for the bubek-merge-or round's one KESZ-EREDMENY group line (the conditions above)."""
+    try:
+        group = owner_group_chat()
+        if not chat or not group or chat != group:
+            return False
+        if ti.get('reply_to') not in (None, ''):
+            return False
+        if not REPLY_TOOL.search(str(payload.get('tool_name') or '')):
+            return False
+        text = ti.get('text')
+        if not isinstance(text, str) or '\n' in text or '\r' in text or len(text) > ANNOUNCE_MAX_LEN or '?' in text:
+            return False
+        main_id = ledger_lib.main_agent_id()
+        if not main_id or (agent or main_id) != main_id:
+            return False
+        recs = _transcript_records(payload.get('transcript_path'))
+        if not recs:
+            return False
+        i = next((n for n in range(len(recs) - 1, -1, -1) if _prompt_text(recs[n]) is not None), None)
+        if i is None:
+            return False
+        prompt = _prompt_text(recs[i])
+        m = ANNOUNCE_TASK_TAG.search(prompt)
+        if not prompt.lstrip().startswith(ANNOUNCE_NOTICE) or not m or m.group(1) != ANNOUNCE_TASK:
+            return False
+        start = _iso_epoch(recs[i].get('timestamp'))
+        now = time.time() if now is None else now
+        if start is None or not 0 <= now - start <= ANNOUNCE_MAX_AGE_S:
+            return False
+        uses, results = {}, {}
+        for r in recs[i + 1:]:
+            for b in _blocks(r):
+                if b.get('type') == 'tool_use' and isinstance(b.get('id'), str):
+                    uses[b['id']] = b
+                elif b.get('type') == 'tool_result' and isinstance(b.get('tool_use_id'), str):
+                    results[b['tool_use_id']] = b
+        own = payload.get('tool_use_id')
+        prs = set()
+        for uid, u in uses.items():
+            inp = u.get('input') if isinstance(u.get('input'), dict) else {}
+            if u.get('name') == 'Bash':
+                cmd = str(inp.get('command') or '')
+                res = results.get(uid)
+                if ANNOUNCE_CHECK in cmd and '--add' not in cmd and res is not None and res.get('is_error') is not True:
+                    prs.update(ANNOUNCE_PR_LINE.findall(_result_text(res)))
+            elif uid != own and REPLY_TOOL.search(str(u.get('name') or '')) and norm_chat(inp.get('chat_id')) == group:
+                res = results.get(uid)
+                if res is None or res.get('is_error') is not True:
+                    return False  # a group line of this round went out (or may have): one round = one line
+        if not prs:
+            return False
+        last_private = _owner_private_latest_at(agent or main_id)
+        if last_private is None or last_private >= start:
+            return False
+        value = reply_marks.take('KESZ-EREDMENY', chat, agent or main_id)
+        if value is None or set(ANNOUNCE_MARK_PR.findall(value)) != prs:
+            return False
+        return _announce_log({'ts': int(now), 'round_start': int(start), 'prs': sorted(prs, key=int), 'len': len(text)})
+    except Exception:
+        return False
+
+
 WINDOW_MAX_S = 86400
 
 
@@ -1714,7 +1929,7 @@ def main():
     is_edit = str(data.get('tool_name') or '').endswith('edit_message')
     if (chat and latest and not is_edit and latest == owner_private_chat() and chat == owner_group_chat()
             and not group_request_proof(chat, ti.get('reply_to'), balazs_mark(chat, ti.get('reply_to'), agent))
-            and not owner_asked_group(data)):
+            and not owner_asked_group(data) and not scheduled_announce_proof(data, chat, ti, agent)):
         sys.stderr.write(
             'PRIVÁT-VÁLASZ-KAPU (Patrik TG 5704: "ide reagálsz arra az üzenetemre amit a másik chatbe irtam"): '
             'Patrik utoljára PRIVÁTBAN írt, oda válaszolj (PRIVÁT-OK nélkül is mehet), ne a csoportba. '
