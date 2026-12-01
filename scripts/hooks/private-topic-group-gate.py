@@ -7,7 +7,7 @@ Meta ad project (store/projektek.json, chat "privat") leaked into the group twic
 card 6dbeadad); an edit_message would have carried it the same way, so both tools are gated.
 
 What blocks (exit 2): a message to the group chat whose text (or a file name) matches
-  - a built-in Family OS pattern (FAMILY_OS below; card 579a9b3f, Patrik TG 19885/19890), or
+  - a built-in Family OS pattern (FAMILY_OS below, on a case-kept and an accent-folded view; card 579a9b3f), or
   - a regex in store/privat-temak.json "minta" (an invalid regex is matched as plain text), or
   - a keyword (plain text) in store/projektek.json, "kulcsszavak" of every project with "chat": "privat"
     (the live list and the archive).
@@ -40,33 +40,54 @@ FALLBACK = [r'\bSSD', r'vidIQ', r'\bYT\b']
 # küldted a csoportba a family os-re kért updatet? az nem tartozik Balázsra", second case, card 579a9b3f). Its project
 # in store/projektek.json is "privat" but carries no keywords, so nothing matched. These patterns are built in: they
 # hold whatever the store files say, and the own-words exemption below does not lift them (it is Patrik's private
-# matter even when a word of it comes up in the group). Each is matched on the raw text AND on the normalised text
-# ("-" and "_" read as a space, casefolded), except the two case-sensitive ones (flag None below): "fos" in lowercase
-# is an everyday Hungarian word, so only the upper-case "FOS" and the lower-case "fos-<name>" identifiers count.
-# "bank" and "blokk" alone are NOT here: the Marabel group uses both (a bank transfer, a code block); only their
-# Family OS compounds are.
+# matter even when a word of it comes up in the group).
+# Two views of the text (review 58770):
+#   'cs'   case kept: NFKC (a full-width FOS reads as FOS), zero-width characters dropped, "-" and "_" kept. For the
+#          upper-case short names: "fos" in lower case is an everyday Hungarian word, "eb" a common one.
+#   'fold' casefolded, "-" and "_" read as a space (norm), and the accents folded away (NFD, combining marks dropped),
+#          so the patterns are written without accents and "gepnel-csomag" matches like "gépnél-csomag".
+# A short name is bounded by LETTERS, not word characters: FOS_DATA_DIR, FOS_PORT, FOS2 and fos_private_dir are the
+# project's own identifiers (the Family OS repository uses them in a technical update), "FOSZ" and "fosztó" are not.
+# "bank" and "blokk" alone are NOT here: the Marabel group uses both (a bank transfer, a code block); only their Family
+# OS compounds are. "blokk fotójából" with a space is not either: the 11-11 group line about a fuel receipt (14289,
+# measured 58770) was not Family OS; the compound blokkfotó / blokkfelismerés is.
 FAMILY_OS = [
-    (r'family\s*os', re.I),                               # Family OS, FamilyOS, family-os, _familyos
-    (r'\bFOS\b', None),                                   # the short name, upper case only
-    (r'(?<![A-Za-z])fos-[a-z]', None),                    # fos-diag2, fos-merge-check, fos-csomag-keszenlet
-    (r'gépnél\s*csomag', re.I),                           # gépnél-csomag
-    (r'enable\s*banking|enablebanking', re.I),            # the bank aggregator
-    (r'\bpsd2\b', re.I),
-    (r'bank\s*(?:összekötés|szinkron|kapcsolat|serve|callback|loop)', re.I),
-    (r'\bEB\s*alkalmaz', re.I),                           # the EB-alkalmazás (redirect URL step)
-    (r'blokk\s*(?:fotó|felismer|beolvas|kép)', re.I),     # the receipt photo feature
+    (r'family\s*os(?![a-z])', 'fold'),                       # Family OS, FamilyOS, family-os, _familyos; not "ostor"
+    (r'(?<![A-Za-z])FOS(?![A-Za-z])', 'cs'),                   # FOS, FOS_DATA_DIR, FOS2; not FOSZ
+    (r'(?<![A-Za-z])fos[-_][A-Za-z]', 'cs'),                   # fos-diag2, fos-Diag, fos_private_dir, fos_status.md
+    (r'gepnel\s*csomag', 'fold'),                             # gépnél-csomag
+    (r'enable\s*banking', 'fold'),                            # the bank aggregator (EnableBanking, Enable-Banking)
+    (r'\bpsd2\b', 'fold'),
+    (r'banki?\s*(?:osszekot|szinkron|kapcsolat|serve|callback|loop)', 'fold'),  # bank-összekötés, banki szinkron
+    (r'(?<![A-Za-z])EB[-\s]*alkalmaz', 'cs'),                 # the EB-alkalmazás (redirect URL step); not "eb alkalmazkodik"
+    (r'blokk(?:foto|felismer)', 'fold'),                       # the receipt photo feature, as one word
 ]
 
 
-def family_os_hits(text):
-    """Labels of the Family OS patterns found in <text> (raw, and normalised where the pattern is case-insensitive)."""
-    plain = norm(text)
+def views(text):
+    """The two views of <text> the Family OS patterns run on (the raw text is matched too)."""
+    cs = unicodedata.normalize('NFKC', str(text)).translate(ZERO_WIDTH)
+    fold = ''.join(c for c in unicodedata.normalize('NFD', norm(text)) if not unicodedata.combining(c))
+    return {'cs': cs, 'fold': fold}
+
+
+def family_os_matches(text):
+    """(pattern, view text, match) for each Family OS pattern found in <text>."""
+    v = views(text)
     out = []
-    for p, flag in FAMILY_OS:
-        rx = re.compile(p, flag) if flag else re.compile(p)
-        if rx.search(text) or (flag and rx.search(plain)):
-            out.append(f'family-os: {p}')
+    for p, view in FAMILY_OS:
+        rx = re.compile(p)
+        for src in ((str(text), v['cs']) if view == 'cs' else (v['fold'],)):
+            m = rx.search(src)
+            if m:
+                out.append((p, src, m))
+                break
     return out
+
+
+def family_os_hits(text):
+    """Labels of the Family OS patterns found in <text>."""
+    return [f'family-os: {p}' for p, _src, _m in family_os_matches(text)]
 
 
 def load(name):

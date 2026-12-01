@@ -384,6 +384,33 @@ def fos_own_word_does_not_exempt(root):
 
 
 @case
+def fos_review_58770_fail_open_rows_blocked(root):
+    # the reviewer's matrix (58770): the project's own identifiers, accentless writing, the "banki" adjective, a
+    # full-width FOS, an upper-case letter after "fos-"; and the two that already blocked stay blocked
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['FOS_DATA_DIR beallitva, mehet', 'FOS_PORT=4517 kesz', 'a fos_private_dir javitva', 'FOS2 kor kesz',
+             'csatolva: fos_status.md', 'hu.myshp.familyos.auth ujrainditva', 'a gepnel-csomag kesz',
+             'bank-osszekotes megy', 'a banki szinkron ma megy', 'Enable-Banking redirect kesz',
+             'blokkfotó beolvasás kész', 'ＦＯＳ frissites', 'Family​OS kesz', 'fos-Diag kesz',
+             'F​OS frissites', 'EB alkalmazás redirect', 'Family OS-sel kész', 'a familyOS-ről']
+    bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 2]
+    return not bad
+
+
+@case
+def fos_review_58770_allow_rows_pass(root):
+    # its A group, its two overblocks, and the one measured live hit (group line 14289, 11-11, a fuel receipt: not
+    # Family OS)
+    setup(root, projektek=FOS_PROJEKTEK)
+    texts = ['ez a render fos lett, ujra', 'a bank atutalas megjott', 'a kód blokk hibás', 'a kapu blokkolja a pusht',
+             'foszlanyos a kep', 'family csomag a Marabelen', 'a PSD fájl kész', 'Family ostorcsapás',
+             'eb alkalmazkodik a gazdihoz', 'a tankolási blokk fotójából kiolvassa', 'FOSZTÓ', 'a fosztogatás',
+             'banki átutalással', 'Fos lett']
+    bad = [t for t in texts if run(root, {'chat_id': GROUP, 'text': t})[0] != 0]
+    return not bad
+
+
+@case
 def fos_blocked_without_any_store_file(root):
     # built in: no privat-temak.json, no project keyword list, nothing known -> still blocked (and fail-closed anyway)
     setup(root, temak=None, projektek=FOS_PROJEKTEK)
