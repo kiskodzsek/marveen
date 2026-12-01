@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { STORE_DIR } from '../config.js'
 import { readRegularFileSync } from './safe-read.js'
 import { KC_V4_TEMPLATE } from './sandbox/kc-v4-template.js'
+import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -22,6 +23,8 @@ import { KC_V4_TEMPLATE } from './sandbox/kc-v4-template.js'
 
 export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha256: string }>> = Object.freeze({
   'kc-v4': { template: KC_V4_TEMPLATE, sha256: '057b2693f5eafc1ae3aa539d8850264ffea9a9d41f23f2ede72128b89c246817' },
+  // kc-v4 + block (10): the dashboard database refused (review 58674 HIGH, decision 58680).
+  'kc-v5': { template: KC_V5_TEMPLATE, sha256: 'eefe40c9738b0b1b9adbb1ef1b62d269c530124da974b4081aa4694cfdc5b6e8' },
 })
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'

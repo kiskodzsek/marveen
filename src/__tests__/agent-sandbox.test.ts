@@ -59,7 +59,7 @@ describe('the profile and its render (review 54110 V5-1)', () => {
     expect(() => renderSandboxProfile('kc-v4', { ...FIXED, self })).toThrow(SandboxRenderError)
   })
   it('an unknown profile is refused, and no error message carries profile text', () => {
-    expect(() => renderSandboxProfile('kc-v5', FIXED)).toThrow('unknown profile')
+    expect(() => renderSandboxProfile('kc-v99', FIXED)).toThrow('unknown profile')
     expect(() => renderSandboxProfile('__proto__', FIXED)).toThrow('unknown profile')
     try { renderSandboxProfile('kc-v4', { ...FIXED, root: '/a.b' }) } catch (e) { expect(String(e)).not.toMatch(/deny|allow|version/) }
   })
@@ -199,6 +199,62 @@ describe('the launch prefix', () => {
     const other = run(join(tmp, 'agents', 'juro', '.claude-config', 'agent-api-key'))
     expect(other.status).not.toBe(0)
     expect(other.stdout).toBe('')
+  })
+})
+
+// kc-v5 (security review 58674 HIGH, decision 58680): kc-v4 byte for byte, plus block (10), the dashboard database.
+describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
+  const V5_KERNEL_SHA = 'f8c7ecad4a1e7ea2a606a11928098617655b16539fece35b3cc2e97bf19199d9'
+  it('the template is pinned, and it is the approved v4 template byte for byte with one block appended', () => {
+    expect(sha(SANDBOX_PROFILES['kc-v5'].template)).toBe(SANDBOX_PROFILES['kc-v5'].sha256)
+    expect(SANDBOX_PROFILES['kc-v5'].sha256).toBe('eefe40c9738b0b1b9adbb1ef1b62d269c530124da974b4081aa4694cfdc5b6e8')
+    const v4 = SANDBOX_PROFILES['kc-v4'].template
+    const v5 = SANDBOX_PROFILES['kc-v5'].template
+    expect(v5.startsWith(v4)).toBe(true)
+    const added = v5.slice(v4.length)
+    // one rule in the added text, a deny, and nothing in it allows (the later rule wins in SBPL)
+    expect(added.match(/^\(/gm)).toEqual(['('])
+    expect(added).not.toMatch(/\(allow/)
+    expect(added).toContain('(deny file-read-data file-write*')
+    expect(added).toContain(String.raw`(regex #"^@ROOT@/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"))`)
+    // file-read-data, not file-read*: the metadata stays readable (scripts/worktree-add.sh tests -e store/claudeclaw.db)
+    expect(added).not.toMatch(/file-read\*/)
+  })
+  it('a fixed input renders the pinned kernel instance; kc-v4 is unchanged', () => {
+    expect(sha(renderSandboxProfile('kc-v5', FIXED))).toBe(V5_KERNEL_SHA)
+    expect(sha(renderSandboxProfile('kc-v4', FIXED))).toBe(APPROVED_KERNEL_SHA)
+    expect(renderSandboxProfile('kc-v5', FIXED)).toContain(String.raw`#"^/Users/klodel/marveen/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"`)
+  })
+  it('opted in as kc-v5: on, the rendered kc-v5 profile of this agent', () => {
+    writeOptIn({ kernel: 'kc-v5' })
+    const d = decideAgentSandbox('kernel', paths, env())
+    expect(d).toMatchObject({ kind: 'on', profile: 'kc-v5' })
+    expect((d as { text: string }).text).toBe(renderSandboxProfile('kc-v5', { root: tmp, home: tmp, self: 'kernel' }))
+  })
+  it.skipIf(process.platform !== 'darwin')('on: the database, its side files and a backup copy are refused (read, write, hard link); existence stays visible; other store files and the own key stay readable', () => {
+    mkdirSync(join(tmp, 'store'), { recursive: true })
+    mkdirSync(join(tmp, 'backups', 'store-x'), { recursive: true })
+    mkdirSync(join(tmp, 'agents', 'kernel', '.claude-config'), { recursive: true })
+    mkdirSync(join(tmp, 'agents', 'kernel', 'work'), { recursive: true })
+    const dbFiles = ['claudeclaw.db', 'claudeclaw.db-wal', 'claudeclaw.db-shm', 'claudeclaw.db-journal'].map(f => join(tmp, 'store', f))
+    dbFiles.push(join(tmp, 'backups', 'store-x', 'claudeclaw.db'))
+    for (const f of dbFiles) writeFileSync(f, 'db\n')
+    writeFileSync(join(tmp, 'store', 'other.json'), 'other\n')
+    writeFileSync(join(tmp, 'agents', 'kernel', '.claude-config', 'agent-api-key'), 'k-kernel\n')
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home: tmp, self: 'kernel' }) }
+    const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/sh -c ${shSingleQuote(cmd)}`], { encoding: 'utf8' })
+    for (const f of dbFiles) {
+      const q = shSingleQuote(f)
+      const read = sh(`/bin/cat ${q}`)
+      expect(read.status).not.toBe(0)
+      expect(read.stdout).toBe('')
+      expect(sh(`printf x >> ${q}`).status).not.toBe(0)
+      expect(sh(`/bin/ln ${q} ${shSingleQuote(join(tmp, 'agents', 'kernel', 'work', 'l'))}`).status).not.toBe(0)
+      expect(sh(`test -e ${q}`).status).toBe(0)
+    }
+    for (const f of dbFiles) expect(readFileSync(f, 'utf8')).toBe('db\n')
+    expect(sh(`/bin/cat ${shSingleQuote(join(tmp, 'store', 'other.json'))}`).stdout).toBe('other\n')
+    expect(sh(`/bin/cat ${shSingleQuote(join(tmp, 'agents', 'kernel', '.claude-config', 'agent-api-key'))}`).stdout).toBe('k-kernel\n')
   })
 })
 
