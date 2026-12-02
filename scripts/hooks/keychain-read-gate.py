@@ -35,6 +35,13 @@ subst-file and backtick-file (round 6b, Viktor r7, main too): a shell's script w
 substitution or backticks (`bash $(echo f)`, bash `echo f`) is read as printing nothing, like python's;
 heredoc-python-runpath (round 6b, main too): a python heredoc body that runs a file by a quoted path
 (runpy.run_path("f")) does not hand f the git rules.
+NODE-ARGV-SHELL-STATE (card ba187e21 round 4, Viktor 60161, Klodel 60168: NYITOTT, not an accepted limit): node's
+argv-data rule reads the command text only; shell state outside the command is not seen (a function or alias for
+/usr/local/bin/node in BASH_ENV or a zsh snapshot, NODE_OPTIONS living only in the shell's environment, a shell cwd
+other than the hook's). main passes the same setups when the file is not named. Viktor's probe tokens:
+g2-bash-fn-profile, g2-zsh-fn-snapshot, g2-zsh-alias-snapshot, g2-cwdsplit, g3-shell-env-require,
+g3-shell-env-import, g3-shell-env-abs, g3-shell-env-r-space, g3-bashenv-exports, g3-zsh-snapshot-exports; and the two
+main passes too: g3-shell-env-unnamed-maintoo, a-cp-and-run-nodata.
 Known limits (card deede5e4, Viktor r2 point 4 and 49151; the full list is "Not seen" under Script files below):
 a relative script word whose directory or name comes from a value the gate does not bind passes unread: a
 `while read` loop (piped or from a file), `select`, an arithmetic `for ((..))` loop, cdable_vars, find -execdir
