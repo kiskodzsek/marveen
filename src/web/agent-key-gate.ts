@@ -142,6 +142,17 @@ const RULES: readonly Rule[] = [
 
   // The daily log, as itself.
   { method: 'POST', path: /^\/api\/daily-log$/, body: true, check: (a, _m, _u, b) => (isSelf(b!.agent_id, a) ? OK : deny('agent key: agent_id must be the key\'s agent')) },
+
+  // ONE vault value, for ONE agent (card a0d61d8b; owner's deputy decision 59961, security review 60038). Under the
+  // kc-v5 profile the vault's master key (macOS Keychain) is out of reach, so Kernel's daily GSC index round
+  // (scripts/vault-resolve.mjs) stopped; the dashboard decrypts instead and logVaultRead writes the audit row. The pair
+  // is fixed in code on purpose: store/vault-acl.json is writable by every agent (its own header says so), this file
+  // is not. The exact path, so an encoded (%2D), upper-case, trailing-slash or doubled-slash variant matches nothing
+  // and is refused; GET only, no query. Every other /api/vault path stays refused to every agent key.
+  {
+    method: 'GET', path: /^\/api\/vault\/gsc-readonly-sa$/, body: false,
+    check: (a, _m, url) => (a === 'kernel' && onlyKeys(url, []) ? OK : deny('agent key: this vault value is not this agent\'s')),
+  },
 ]
 
 /** The rule a request falls under, or null (refused). Exported for web.ts: it pre-reads the body only for these. */
