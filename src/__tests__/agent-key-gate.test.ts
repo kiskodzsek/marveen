@@ -279,6 +279,47 @@ describe('bodies and identities', () => {
   })
 })
 
+describe('a0d61d8b ONE vault value for ONE agent: GET /api/vault/gsc-readonly-sa, kernel only (decision 59961, review 60038)', () => {
+  it('kernel reads exactly this path, with no query', () => {
+    ok(judge('GET', '/api/vault/gsc-readonly-sa'))
+    ok(judge('GET', '/api/vault/gsc-readonly-sa?'))
+  })
+  it('another agent\'s key is refused', () => {
+    for (const a of ['dave', 'viktor', 'klodel', 'szigma', 'radar', 'magnes', 'Kernel', 'KERNEL', 'kernel ', '']) {
+      no(judge('GET', '/api/vault/gsc-readonly-sa', undefined, a))
+    }
+  })
+  it('a query is refused', () => {
+    no(judge('GET', '/api/vault/gsc-readonly-sa?agent=kernel'))
+    no(judge('GET', '/api/vault/gsc-readonly-sa?x=1'))
+    no(judge('GET', '/api/vault/gsc-readonly-sa?=1'))
+  })
+  it('every other method, and every variant path, matches no rule', () => {
+    for (const m of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) expect(agentKeyRule(m, '/api/vault/gsc-readonly-sa')).toBeNull()
+    for (const p of [
+      '/api/vault/gsc-readonly-sa/', '/api/vault//gsc-readonly-sa', '//api/vault/gsc-readonly-sa', '/api/vault/gsc%2Dreadonly-sa',
+      '/api/vault/GSC-READONLY-SA', '/api/vault/gsc-readonly-sa%00', '/api/vault/gsc-readonly-sa.', '/API/vault/gsc-readonly-sa',
+      '/api/vault/gsc-readonly-sa/x', '/api/vault/./gsc-readonly-sa', '/api/vault/gsc-readonly-sa2', '/api/vault/xgsc-readonly-sa',
+    ]) expect(agentKeyRule('GET', p)).toBeNull()
+  })
+  it('no other vault value or vault route is an agent key\'s', () => {
+    for (const p of [
+      '/api/vault', '/api/vault/gsc-readonly', '/api/vault/telegram-approval-bot', '/api/vault/ssh-key-1', '/api/vault/bindings',
+      '/api/vault/scan', '/api/vault/ssh-keys', '/api/vault/ssh-servers', '/api/vault/STRIPE_KEY', '/api/vault/supabase-ops',
+    ]) {
+      expect(agentKeyRule('GET', p)).toBeNull()
+      no(judge('GET', p))
+    }
+    for (const [m, p] of [['POST', '/api/vault'], ['POST', '/api/vault/sync'], ['POST', '/api/vault/import'], ['DELETE', '/api/vault/gsc-readonly-sa']]) {
+      expect(agentKeyRule(m, p)).toBeNull()
+    }
+  })
+  it('the rule list holds exactly ONE /api/vault rule (a second one is a new review)', () => {
+    const src = readFileSync(new URL('../web/agent-key-gate.ts', import.meta.url), 'utf8')
+    expect(src.match(/path: \/\^\\\/api\\\/vault/g) ?? []).toHaveLength(1)
+  })
+})
+
 describe('refused: every endpoint group outside the list (deny by default)', () => {
   const refused: [string, string][] = [
     ['POST', '/api/background-tasks'], ['GET', '/api/background-tasks'],
