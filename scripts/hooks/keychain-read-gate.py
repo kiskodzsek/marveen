@@ -3800,6 +3800,20 @@ PY_NOARG = frozenset('bBdEhiIOPqsSuvVx')
 PY_WITHARG = frozenset('WX')
 PY_ATTACHED_RX = re.compile(r'-[^-cmWX][^cmWX]*[WX]|-[WX]')  # a cluster whose first c/m/W/X is a W or an X
 PLAIN_SCRIPT_RX = re.compile(r'''['"]?[\w./+@%,:=-]+['"]?''')  # no $, `, glob, brace, ~ or backslash: one fixed word
+# Card ba187e21 (Klodel 59907, Viktor 59828 / 59881): the same reading for node. `node probe.ts test-sandbox.ts`
+# judged the probe's ARGUMENT as a script: a module under review names the binary in a deny list or a wrapper, and
+# literal_hit stopped Viktor's independent probes. As for python (Viktor 43235 B/C), this gives no more than writing the
+# path into the probe's own text already does. Only plain node, and only when every word before the script is
+# one of the options below (measured 2026-12-02 over 7 days of fleet commands: 4954 node calls): a flag with no
+# argument, or a known option whose value is attached by `=` (that value is never run). Anything else keeps the old
+# walk: --test and its kin (the test runner RUNS every operand), -r / --require / --import / --loader (a preload runs),
+# -e / -p (code), --env-file, `--`, a separate option value and every option not listed; so does `node inspect F` (a
+# subcommand word is no script) and bun / deno / tsx. A file node itself runs is judged as before.
+NODE_ARGV_RX = re.compile(r'node', re.I)
+NODE_ARGV_NOARG = frozenset(('--no-warnings', '--experimental-strip-types', '--no-experimental-strip-types',
+                             '--experimental-transform-types', '--no-deprecation', '--trace-warnings',
+                             '--enable-source-maps'))
+NODE_ARGV_ATTACHED = frozenset(('--disable-warning', '--max-old-space-size'))
 
 
 def _argv_option(w, python):
@@ -3813,6 +3827,15 @@ def _argv_option(w, python):
         if ch not in PY_NOARG:
             return 0
     return 1
+
+
+def _node_argv_option(w):
+    """card ba187e21: 1 = a node option the walk passes before the script (NODE_ARGV_NOARG, or NODE_ARGV_ATTACHED with
+    its `=value`), 0 = any other word (keep the old walk)."""
+    opt, eq, val = w.partition('=')
+    if eq:
+        return 1 if opt in NODE_ARGV_ATTACHED and val else 0
+    return 1 if w in NODE_ARGV_NOARG else 0
 
 
 # card 8d8298c7 round 3 (Viktor 50674): which words of an interpreter call are RUN, for git's helper rules. The script
@@ -4618,7 +4641,8 @@ def interp_groups(text, expanded=False):
     for m in INTERP_RX.finditer(text):
         python = 'python' in m.group(0).lower()
         name = re.split(r'[\s;&|(){}`\'"/\\]', m.group(0).rstrip('\'"\\'))[-1]
-        argv_data = bool(DATA_ARGV_RX.fullmatch(name)) and not expanded  # still True after a known option; False = the old walk
+        node_argv = bool(NODE_ARGV_RX.fullmatch(name))  # card ba187e21: node's argv is data too (see NODE_ARGV_RX)
+        argv_data = bool(DATA_ARGV_RX.fullmatch(name) or node_argv) and not expanded  # still True after a known option; False = the old walk
         # (expanded: expand() read a VAR=value anywhere in the text as this shell's assignment; the real value may be empty
         # (X=a python3 $X m.py, unset X, a comment) and the script the second word: such a text keeps the old walk)
         rest = text[m.end():m.end() + ARGS_WINDOW]  # a window, not the rest: 6 000 calls x the rest was quadratic
@@ -4846,7 +4870,7 @@ def interp_groups(text, expanded=False):
                 i += 1 if out_redir.group(1) else 2
                 continue
             if argv_data and w.startswith('-'):
-                kind = _argv_option(w, python)
+                kind = _node_argv_option(w) if node_argv else _argv_option(w, python)
                 if kind == 0:
                     argv_data = False  # an option the gate does not know: every word is judged, as before
                 i += 1  # (a -W / -X cluster, kind 2, never gets here: PY_ATTACHED_RX above takes it and its argument)
@@ -4874,7 +4898,8 @@ def interp_groups(text, expanded=False):
                 # the script: the words after it are its arguments (see DATA_ARGV_RX). Only a plain word: an unset
                 # $X or a glob may vanish or become another file (`python3 $X m.py` runs m.py), and a word the
                 # window cut may be longer than what was read
-                if argv_data and PLAIN_SCRIPT_RX.fullmatch(all_words[i]) and not (
+                # (card ba187e21: a subcommand word is no script: `node inspect F` runs F)
+                if argv_data and PLAIN_SCRIPT_RX.fullmatch(all_words[i]) and w not in sub_words and not (
                         clipped and i == len(all_words) - 1):
                     if python:
                         group.append(os.path.join(w, '__main__.py'))  # a directory runs its __main__.py

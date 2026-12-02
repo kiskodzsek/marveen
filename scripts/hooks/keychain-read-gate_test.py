@@ -1427,6 +1427,14 @@ def script_cases():
         # register), and a script that only counts its lines
         w('regiszter.jsonl', '{"ts":"11-14","cmd":"' + S + ' find-generic-password -s x -w"}\n')
         w('stat.py', "import sys\nprint(sum(1 for _ in open(sys.argv[1])))\n")
+        # card ba187e21 (Viktor 59828 / 59881): a node probe and two modules under review it takes as its argument:
+        # a wrapper of the binary (the binary path in a constant, the subcommand in a list) and a sandbox profile
+        # builder that denies the binary and passes env's -i (both shapes literal_hit reads as a keychain call)
+        w('probe.mjs', "console.log(process.argv.slice(2).length);\n")
+        w('kt.ts', "export const BIN_PATH = '/usr/bin/" + S + "';\n"
+                   "export function look(run) { return run(['find-generic-password', '-a', 'x', '-s', 'y']); }\n")
+        w('sb.ts', "export const DENY = '(deny process-exec (literal \"/usr/bin/" + S + "\"))';\n"
+                   "export const argv = ['/usr/bin/env', '-i', 'PATH=/usr/bin'];\n")
         # card 3bf9a741 (fleet replay 2026-11-21): a script file read line by line for xargs. A harmless list of many
         # xargs rows (data commands, a quote that a Python string leaves open at the line's end, a one-line heredoc
         # written with \n escapes, an xargs no | stands right before below many pipelines) runs nothing; the same
@@ -1621,6 +1629,33 @@ def script_cases():
             # source, bash, ruby -r, perl -I, an unknown python flag and stdin keep the old walk (every file judged)
             ('python3 -I measure.py regiszter.jsonl', d),
             ('node -r ./measure.py stat.py', d),
+            # card ba187e21: a file node itself runs is judged as before, and so is every word after an option the
+            # node rule does not list (the test runner runs every operand; a preload runs; a separate value)
+            ('node kt.ts', d),
+            ('node --experimental-strip-types sb.ts', d),
+            ('/usr/local/bin/node --no-warnings --disable-warning=ExperimentalWarning kt.ts', d),
+            ('node --test kt.ts', d),
+            ('node --test probe.mjs kt.ts', d),
+            ('node --no-warnings --test probe.mjs sb.ts', d),
+            ('node -r ./kt.ts probe.mjs', d),
+            ('node --require ./kt.ts probe.mjs', d),
+            ('node --import=./kt.ts probe.mjs', d),
+            ('node --no-warnings --import ./kt.ts probe.mjs', d),
+            ('node --env-file x probe.mjs kt.ts', d),
+            ('node --env-file=x probe.mjs kt.ts', d),  # an attached value of an option the rule does not list
+            ('node --disable-warning X probe.mjs kt.ts', d),  # the value apart: the gate cannot tell it is no script
+            ('node --disable-warning= probe.mjs kt.ts', d),  # an empty `=` value is not the listed form
+            ('node --frob probe.mjs kt.ts', d),
+            ('node -- probe.mjs kt.ts', d),
+            ('node inspect kt.ts', d),  # a subcommand word is no script: node inspect runs kt.ts
+            ('node $X probe.mjs kt.ts', d),
+            ('node *.nope probe.mjs kt.ts', d),
+            ('bun probe.mjs kt.ts', d),
+            ('tsx probe.mjs kt.ts', d),
+            ('deno run probe.mjs kt.ts', d),
+            # still a block, as for python (card 10624d73 r1, Viktor): $K used in more than one command of a chain is
+            # no trusted expansion, so the old walk judges every word (write the paths literally)
+            ('K=' + d + '; cd $K && node $K/probe.mjs $K/kt.ts', d),
             ('source runner.sh measure.py', d),
             ('bash runner.sh measure.py', d),
             ('python3 --foo stat.py measure.py', d),
@@ -3291,6 +3326,18 @@ def script_cases():
             ('python3 -Xdev stat.py measure.py', d),
             ('python3 -W measure.py stat.py', d),  # a warning filter, never run
             ('python3 stat.py measure.py', d),  # Viktor 43235 B/C: the same boundary as a path in the script
+            # card ba187e21 (Klodel 59907; Viktor 59828, 59881): node's words after its plain script are its argv too
+            ('node probe.mjs kt.ts', d),
+            ('node probe.mjs sb.ts', d),
+            ('/usr/local/bin/node --experimental-strip-types probe.mjs run1 sb.ts', d),
+            ('node --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
+            ('node --max-old-space-size=2048 --enable-source-maps probe.mjs kt.ts', d),
+            ('node probe.mjs -r kt.ts --test sb.ts', d),  # after the script: its argv, node reads no option there
+            ('K=' + d + '; node ' + d + '/probe.mjs $K/kt.ts', d),
+            ('node probe.mjs kt.ts > out.txt 2>&1', d),
+            # Viktor 59828's run with literal paths: a chain, a cd, both redirections
+            ('mkdir -p ' + d + '/run1 && cd ' + d + '/run1 && /usr/local/bin/node --experimental-strip-types ' + d
+             + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d + '/out.txt 2>' + d + '/err.txt; echo rc=$?', d),
             # card 10624d73 (the price of Viktor 43324 LELET 1 won back): a plain top-level assignment before the use
             # is what bash does, so the words after the script are its argv again (the fleet's measuring forms)
             ('X=stat.py; python3 $X ./measure.py', d),
@@ -4431,7 +4478,7 @@ def script_cases():
         timed = [
             ('python3 x ; echo ' + '=/' * 50000, 0),
             ('python3 x ; echo ' + '=' * 100000, 0),
-            ('node x ' + '=/' * 50000, 2),  # python3: x is the script, the rest data (31045f4d)
+            ('tsx x ' + '=/' * 50000, 2),  # python3 (31045f4d), node (ba187e21): x is the script, the rest data
             ('python3 x ' + '=/' * 60000 + ' ; ' + S + ' dump-keychain', 2),
             ('python3 eq.py', 0), ('python3 eqs.py', 0), ('node min.js', 0), ('python3 big.py', 2),
             # card af12091a: every call of a long line looks for its own command end; Viktor's Q1 read up to the line
@@ -4482,7 +4529,7 @@ def script_cases():
             ('python3 ' + '-B ' * 64 + 'measure.py', d),
             ('node ' + '-B ' * 12 + 'measure.py ' + 'a ' * 60, d),
             ('python3 ' + 'A' * 5000 + ' measure.py', d),
-            ('node list.py ' + ' '.join(f'a{i}' for i in range(64)), d),  # python3: argv data (31045f4d)
+            ('tsx list.py ' + ' '.join(f'a{i}' for i in range(64)), d),  # python3, node: argv data (31045f4d, ba187e21)
             ('cat ' + 'x ' * 70 + 'measure.py | python3', d),
             ('cat ' + 'x ' * 64 + 'list.py | python3', d),  # 65 words
             ('python3 ' + 'A' * 4096, d),  # one char past the window
@@ -4493,7 +4540,7 @@ def script_cases():
             if code != 2 or 'script-too-many-args' not in err:
                 fails.append(f'script: past MAX_ARGS/ARGS_WINDOW should block (got {code}): {cmd[:60]!r}')
         # Viktor 41790 INFO 3: the message says why (the word count and the limit, or the window)
-        _, err = bash_in('node list.py ' + ' '.join(f'a{i}' for i in range(69)), d)
+        _, err = bash_in('tsx list.py ' + ' '.join(f'a{i}' for i in range(69)), d)
         if '70 szó' not in err or 'MAX_ARGS 64' not in err:
             fails.append(f'script: too-many-args message should name 70 words and MAX_ARGS 64: {err[:200]!r}')
         _, err = bash_in('python3 ' + 'A' * 5000, d)
@@ -4518,7 +4565,7 @@ def script_cases():
                 fails.append(f'script: source too-many-args message should say why: {err[:200]!r}')
         # past MAX_TRIES on the sourced file itself: blocks, not "no file, skip the rest" (32 directories x 124
         # missing words + 1 = 4000 lookups, so runner.sh's first lookup crosses 4000)
-        code, err = bash_in('cd a && ' * 31 + ' ; '.join('node ' + ' '.join(f'm{j}' for j in range(62))
+        code, err = bash_in('cd a && ' * 31 + ' ; '.join('tsx ' + ' '.join(f'm{j}' for j in range(62))
                                                           for _ in range(2)) + ' ; python3 mx ; source runner.sh measure.py', d)
         if code != 2 or 'script-too-many' not in err:
             fails.append(f'script: past MAX_TRIES on a sourced file should block (got {code})')
@@ -4534,7 +4581,7 @@ def script_cases():
             # bash as an interpreter whose words run past the window: script-too-many-args, as on 980fb40a
             ('bash ' * 30000, 2), ('bash' + ' -o x' * 20000 + " -c 'a'", 2), ("watch" + " -x" * 30000 + " 'a'", 0), ('tmux new ' * 20000 + "'", 0),
             ('sh -c "' * 20000, 0), ('bash' + " -c 'a'" * 30000, 0), ('watch -x -x -x -x -x ' * 20000 + "'", 0), ('bash -c -o pipefail ' + "'a' " * 20000, 0), ('do shell script \\' * 20000, 0),
-            ('do shell script ' * 10000, 0), ('os.system(' * 20000, 0), ('"node" ' * 20000, 2),  # past MAX_ARGS: blocks, fast
+            ('do shell script ' * 10000, 0), ('os.system(' * 20000, 0), ('"tsx" ' * 20000, 2),  # past MAX_ARGS: blocks, fast
             # card fae0712e: the lexer's bounds (LEX_MAX_SUBSTS, LEX_MAX_WORK). Just inside them the lexer path runs
             # (and masks the data command's quotes), past them the old path; both fast. 64 nested unclosed `f(` before
             # 10 000 chars took 2.5 s in segments_of() unbounded, 1 000 x `f(` 255 s.
@@ -4567,7 +4614,7 @@ def script_cases():
                 fails.append(f'script: payload padding {cmd[:24]!r}: want rc {want} under 2 s, got {code} in {took:.1f} s')
         # Viktor 41756 INFO 4 (s1): past MAX_TRIES (4000) path lookups the gate blocks. 31 directories x 3 calls x
         # 60 missing words = 5580 lookups, no file found anywhere.
-        code, err = bash_in('cd a && ' * 30 + ' ; '.join('node ' + ' '.join(f'm{j}' for j in range(60))
+        code, err = bash_in('cd a && ' * 30 + ' ; '.join('tsx ' + ' '.join(f'm{j}' for j in range(60))
                                                           for _ in range(3)), d)
         if code != 2 or 'script-too-many' not in err:
             fails.append(f'script: past MAX_TRIES lookups should block (got {code})')
