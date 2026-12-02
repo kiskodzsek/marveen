@@ -1137,8 +1137,8 @@ ALLOW += ['s3curity list-k*', "s3curity 'dump-k*'", 's3curity find-certificate -
 BLOCK += ['setopt extendedglob; s3curity dump-keychainn###', 'setopt extendedglob; s3curity dump-keychai(n)###']
 
 
-def run(payload):
-    env = {'PATH': '/usr/bin:/bin'}
+def run(payload, extra_env=None):
+    env = {'PATH': '/usr/bin:/bin', **(extra_env or {})}
     p = subprocess.run([sys.executable, '-I', HOOK], input=payload, capture_output=True, text=True, env=env,
                        timeout=20)
     return p.returncode, p.stderr
@@ -1435,6 +1435,23 @@ def script_cases():
                    "export function look(run) { return run(['find-generic-password', '-a', 'x', '-s', 'y']); }\n")
         w('sb.ts', "export const DENY = '(deny process-exec (literal \"/usr/bin/" + S + "\"))';\n"
                    "export const argv = ['/usr/bin/env', '-i', 'PATH=/usr/bin'];\n")
+        # card ba187e21 round 2 (Viktor 60001 R1/R2): files node RESOLVES a script word to (no file rx: rx.js; a
+        # directory's index.js; a package.json main; a symlinked directory), a preload, an exact file next to its .js
+        kc = open(os.path.join(d, 'kt.ts'), encoding='utf-8').read()
+        for rel in ('rx.js', 'nd/index.js', 'npk/m.js', 'nreal/index.js', 'r.cjs', 'nex.js'):
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            w(rel, kc)
+        w(os.path.join('npk', 'package.json'), '{"main": "m.js"}\n')
+        os.symlink(os.path.join(d, 'nreal'), os.path.join(d, 'nld'))
+        w('nex', 'console.log(1);\n')
+        w('nenv.sh', 'export NODE_OPTIONS=--require=./r.cjs\n')
+        os.symlink(os.path.join(d, 'probe.mjs'), os.path.join(d, 'nlf'))  # a symlink to a regular file
+        # NODE_OPTIONS in the hook's own environment (an agent shell inherits it): the old walk; without it argv data
+        for env, want in (({'NODE_OPTIONS': '--require ./r.cjs'}, 2), ({}, 0)):
+            code, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'node probe.mjs r.cjs'},
+                                      'cwd': d}), env)
+            if code != want:
+                fails.append(f'script: node probe.mjs r.cjs with env {env}: want rc {want}, got {code}')
         # card 3bf9a741 (fleet replay 2026-11-21): a script file read line by line for xargs. A harmless list of many
         # xargs rows (data commands, a quote that a Python string leaves open at the line's end, a one-line heredoc
         # written with \n escapes, an xargs no | stands right before below many pipelines) runs nothing; the same
@@ -1653,6 +1670,31 @@ def script_cases():
             ('bun probe.mjs kt.ts', d),
             ('tsx probe.mjs kt.ts', d),
             ('deno run probe.mjs kt.ts', d),
+            # card ba187e21 round 2 (Viktor 60001 R1): node resolves the script word itself; the argv-data reading
+            # holds only for an existing regular file at the literal path, so these keep the old walk
+            ('node rx rx.js', d),  # no file rx: node runs rx.js
+            ('node nd nd/index.js', d),  # a directory: its index.js
+            ('node npk npk/m.js', d),  # package.json main
+            ('node nld nld/index.js', d),  # a symlink to a directory
+            ('node nld nreal/index.js', d),
+            ('env node rx rx.js', d),
+            ("bash -c 'node rx rx.js'", d),
+            ('NODE rx rx.js', d),
+            ('node --no-warnings rx ./rx.js > out.txt 2>&1', d),
+            ('rm nex; node nex nex.js', d),  # an exact file next to its .js: the command may remove it first
+            ('node nex nex.js', d),  # (so this stays a block, as on main: a word node could resolve the script to)
+            ('cd nowhere && node probe.mjs kt.ts', d),  # the script word is no file in every directory
+            ('node nlf kt.ts', d),  # a symlink, even to a regular file: lstat, no literal file
+            ('pushd nd && node ' + d + '/nex ../nex.js', d),  # an unknown directory: ../nex.js may be what node runs
+            # R2: a NODE_OPTIONS preload anywhere in the command, or a file that may set it
+            ("NODE_OPTIONS='-r ./r.cjs' node probe.mjs ./r.cjs", d),
+            ('export NODE_OPTIONS=--require=./r.cjs; node probe.mjs ./r.cjs', d),
+            ('export NODE_OPTIONS=--require=./r.cjs\nnode probe.mjs ./r.cjs', d),
+            ('NODE_OPTIONS="--import ./r.cjs" node probe.mjs r.cjs', d),
+            ('env NODE_OPTIONS=--require=./r.cjs node probe.mjs r.cjs', d),
+            ('source nenv.sh; node probe.mjs r.cjs', d),
+            ('. ./nenv.sh && node probe.mjs r.cjs', d),
+            ('BASH_ENV=nenv.sh bash -c "node probe.mjs r.cjs"', d),
             # still a block, as for python (card 10624d73 r1, Viktor): $K used in more than one command of a chain is
             # no trusted expansion, so the old walk judges every word (write the paths literally)
             ('K=' + d + '; cd $K && node $K/probe.mjs $K/kt.ts', d),
@@ -3335,6 +3377,9 @@ def script_cases():
             ('node probe.mjs -r kt.ts --test sb.ts', d),  # after the script: its argv, node reads no option there
             ('K=' + d + '; node ' + d + '/probe.mjs $K/kt.ts', d),
             ('node probe.mjs kt.ts > out.txt 2>&1', d),
+            ('node probe.mjs kt.ts >> out.txt 2>&- >&2', d),
+            ('node probe.mjs rx.js', d),  # card ba187e21 round 2: the script is a regular file, rx.js its argv
+            ('cd ' + d + '/nd && node ' + d + '/probe.mjs ../kt.ts', d),
             # Viktor 59828's run with literal paths: a chain, a cd, both redirections
             ('mkdir -p ' + d + '/run1 && cd ' + d + '/run1 && /usr/local/bin/node --experimental-strip-types ' + d
              + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d + '/out.txt 2>' + d + '/err.txt; echo rc=$?', d),

@@ -3838,6 +3838,58 @@ def _node_argv_option(w):
     return 1 if w in NODE_ARGV_NOARG else 0
 
 
+# card ba187e21 round 2 (Viktor 60001): node, unlike python, RESOLVES its script word: `node rx rx.js` runs rx.js when
+# no file rx exists, `node d d/index.js` a directory's index.js, `node pk pk/m.js` the package.json main, a symlinked
+# directory alike (R1, 37 cases); a NODE_OPTIONS preload runs a file named after the script (R2, 11 cases). The
+# argv-data reading therefore holds only when the script word is, from every directory the command may run node in
+# (cd_bases), exactly one existing regular file at its literal path (lstat: no symlink, no directory, nothing missing),
+# no later word names that path or a path node could resolve it to (`<word>.<ext>`, `<word>/...`: a file the command
+# removes before node starts), and NODE_OPTIONS stands nowhere in the command, in no sourced file or BASH_ENV, and not
+# in the hook's own environment. Otherwise the old walk. script_hits sets the context (command, cwd) for each decision;
+# None = no context = the old walk (fail-closed).
+_NODE_CTX = [None]
+NODE_ENV_RISK_RX = re.compile(r'NODE_OPTIONS|BASH_ENV|(?<![\w./-])(?:source|ENV=)|(?:^|[\s;&|(`{!])\.[ \t]', re.I)
+
+
+def _node_script_is_data(word, later):
+    """card ba187e21 round 2: True = `node <word> <later...>` runs <word> itself, so the later words are argv data."""
+    ctx = _NODE_CTX[0]
+    if ctx is None or os.environ.get('NODE_OPTIONS'):
+        return False
+    cmd, cwd = ctx
+    if NODE_ENV_RISK_RX.search(cmd):
+        return False
+    w = strip_quotes(word)
+    if not w or '\\' in w or '$' in w:
+        return False
+    bases = cd_bases(normalise(cmd), cwd)
+    if bases.unknown or len(bases) > MAX_BASES or (not bases and not os.path.isabs(w)):
+        return False
+    paths = [os.path.normpath(w)] if os.path.isabs(w) else [os.path.normpath(os.path.join(b, w)) for b in bases]
+    for p in paths:
+        try:
+            if not stat.S_ISREG(os.lstat(p).st_mode):
+                return False
+        except (OSError, ValueError):
+            return False
+    for lw in later:
+        if re.fullmatch(r'&(?:\d+|-)', lw):  # the fd half of `2>&1`, which the redirection split cuts off
+            continue
+        r = OUT_REDIR_RX.match(lw)
+        if r:  # an output redirection (`>`, `2>&1`, `>o.txt`): its target is written, never run; a glued one judged
+            lw = r.group(1) or ''
+            if not lw or lw.isdigit() or lw == '-':
+                continue
+        x = strip_quotes(lw)
+        if not PLAIN_SCRIPT_RX.fullmatch(lw) or '$' in x:
+            return False  # a word whose path is not known here may be one node resolves the script to
+        for b in (bases or ['/']):
+            q = os.path.normpath(os.path.join(b, x))
+            if any(q == p or q.startswith(p + '.') or q.startswith(p + '/') for p in paths):
+                return False
+    return True
+
+
 # card 8d8298c7 round 3 (Viktor 50674): which words of an interpreter call are RUN, for git's helper rules. The script
 # is the first operand after the interpreter's options; an option's own argument is no operand (`python3 -W error
 # m.py`), except a preload or rc file, which runs too (node -r / --require / --import / --loader /
@@ -4899,8 +4951,10 @@ def interp_groups(text, expanded=False):
                 # $X or a glob may vanish or become another file (`python3 $X m.py` runs m.py), and a word the
                 # window cut may be longer than what was read
                 # (card ba187e21: a subcommand word is no script: `node inspect F` runs F)
+                # (card ba187e21 round 2: node only when it runs the word itself, see _node_script_is_data)
                 if argv_data and PLAIN_SCRIPT_RX.fullmatch(all_words[i]) and w not in sub_words and not (
-                        clipped and i == len(all_words) - 1):
+                        clipped and i == len(all_words) - 1) and (
+                        not node_argv or _node_script_is_data(all_words[i], all_words[i + 1:])):
                     if python:
                         group.append(os.path.join(w, '__main__.py'))  # a directory runs its __main__.py
                         run.add(os.path.join(w, '__main__.py'))
@@ -6286,6 +6340,7 @@ def script_hits(cmd, cwd):
     span = data_heredoc_span(cmd, cwd)
     lx = lex_or_none(cmd)
     _CMD_READ[0] = lx is not None
+    _NODE_CTX[0] = (cmd, cwd)  # card ba187e21 round 2: the node argv-data check reads the whole command and its cwd
     _OWN_LEXED[0] = 0
     if lx is None:  # the old path (card fae0712e: fail-closed, today's decision)
         text = normalise(blank_span(cmd, span))
