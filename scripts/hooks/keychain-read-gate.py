@@ -3843,7 +3843,7 @@ def _node_argv_option(w):
 # (`cp bad.cjs p.cjs; node p.cjs bad.cjs`), NODE_OPTIONS / BASH_ENV written with a split name or a substitution, a cd
 # cd_bases does not follow (CDPATH), node resolving a case variant (`node r R.JS` on a case-insensitive volume) or a
 # hard link. So node's words after the script are argv data ONLY when the WHOLE command is one simple node call:
-#   (i) the command is `node` (or an absolute path ending in /node) and its words, nothing else: none of ; & | ( ) { }
+#   (i) the command is the node binary (round 4: an absolute path to the reference, see below) and its words, nothing else: none of ; & | ( ) { }
 #       ` $ \ quotes, glob, ~, <, #, !, tab or newline; `&` and `>` only inside an output redirection (`>f`, `> f`, `2>&1`,
 #       `>&2`, `2>&-`); so no second command, no assignment, no export / env / source / eval / cd, no substitution;
 #   (ii) the options before the script are the listed ones (_node_argv_option); the script word, from the hook's cwd, is
@@ -3853,10 +3853,48 @@ def _node_argv_option(w):
 #   (iii) NODE_OPTIONS is not in the hook's own environment.
 # Everything else keeps the old walk. The command is read ONCE per decision (script_hits sets _NODE_CTX, the verdict is
 # cached there): round 2 ran cd_bases + a regex over the whole text for every node call (T3: 6.22 s, main 0.38 s).
+# Round 4 (Viktor 60075 R1-R5, Klodel's decision A, 60083/60087): the command word must BE the node binary. A file named
+# node may be a bash script, or a symlink to /usr/bin/env or /bin/bash, and a bare `node` is resolved on the SHELL's PATH,
+# which the hook cannot see (a fake node first on it, or "." on it). So only an ABSOLUTE command word whose realpath is a
+# regular file with the same (st_dev, st_ino) as the realpath of NODE_REFERENCE, measured once per process, counts; a
+# bare `node` and every other word keep the old walk, and so does every command when the reference is not measurable.
+# The price, measured 2026-12-02: the shell's bare `node` is /opt/homebrew/bin/node (Homebrew node@22, owned by the
+# fleet's user), not the reference, so a bare `node` probe keeps the old walk; write /usr/local/bin/node.
+# Accepted by design (Viktor 60075 R6-R8, INFO): a script that itself runs the file it gets in argv
+# (`node runner.mjs bad.mjs`) is allowed; a script with a literal import('./bad.mjs') is allowed on main too, so argv
+# data gives no new ability. Not seen (as on main): CDPATH with `cd >/dev/null`, `node lnk/../p.mjs` (node resolves
+# lexically, the gate physically), zsh EQUALS (`node =p.mjs`).
 _NODE_CTX = [None]  # None (no context: the old walk) or [cmd, cwd, verdict or _NODE_UNSET]
 _NODE_UNSET = object()
 NODE_SIMPLE_BAD_RX = re.compile(r'''[;|(){}`$\\'"*?\[\]~<#!\t\n\r\x00-\x08\x0b-\x1f]''')
-NODE_CMD_WORD_RX = re.compile(r'node|(?:/[\w.+-]+)+/node')
+NODE_CMD_WORD_RX = re.compile(r'(?:/[\w.+-]+)+/node')  # absolute only (round 4); identity: _node_is_reference_binary
+NODE_REFERENCE = '/usr/local/bin/node'  # root-owned on the fleet's machine (measured 2026-12-02)
+_NODE_REF = [_NODE_UNSET]  # (st_dev, st_ino) of the reference's realpath, None when not measurable
+
+
+def _node_reference_id():
+    if _NODE_REF[0] is _NODE_UNSET:
+        ref = None
+        try:
+            st = os.stat(os.path.realpath(NODE_REFERENCE))
+            if stat.S_ISREG(st.st_mode):
+                ref = (st.st_dev, st.st_ino)
+        except (OSError, ValueError):
+            ref = None
+        _NODE_REF[0] = ref
+    return _NODE_REF[0]
+
+
+def _node_is_reference_binary(word):
+    """card ba187e21 round 4: True = `word` is an absolute path whose realpath is the reference node binary itself."""
+    ref = _node_reference_id()
+    if ref is None or not os.path.isabs(word):
+        return False
+    try:
+        st = os.stat(os.path.realpath(word))
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) == ref
 NODE_REDIR_BARE_RX = re.compile(r'\d*>>?')  # `>`, `>>`, `2>`: the next word is the target
 NODE_REDIR_DUP_RX = re.compile(r'\d*>&(?:\d+|-)')  # `2>&1`, `>&2`, `2>&-`: no file
 NODE_REDIR_GLUED_RX = re.compile(r'\d*>>?([^>&]+)')  # `>o.txt`, `2>err.txt`
@@ -3868,7 +3906,7 @@ def _node_simple_call(cmd):
         return None
     toks = cmd.split(' ')
     toks = [t for t in toks if t]
-    if not toks or not NODE_CMD_WORD_RX.fullmatch(toks[0]) or len(toks) > MAX_ARGS:
+    if not toks or not NODE_CMD_WORD_RX.fullmatch(toks[0]) or len(toks) > MAX_ARGS or not _node_is_reference_binary(toks[0]):
         return None
     words, targets, i = [], [], 1
     while i < len(toks):

@@ -1446,12 +1446,46 @@ def script_cases():
         w('nex', 'console.log(1);\n')
         w('nenv.sh', 'export NODE_OPTIONS=--require=./r.cjs\n')
         os.symlink(os.path.join(d, 'probe.mjs'), os.path.join(d, 'nlf'))  # a symlink to a regular file
+        # card ba187e21 round 4 (Viktor 60075 R1-R5, Klodel's decision A): the command word must BE the node binary:
+        # the absolute reference (or a path whose realpath is it). A file named node that is a bash script or a symlink
+        # to env / bash, and a bare `node` (resolved on the shell's PATH, which the hook cannot see) keep the old walk.
+        # Without a measurable reference (a runner without /usr/local/bin/node) every node row keeps the old walk.
+        NODE_ABS = '/usr/local/bin/node'
+        REF_OK = os.path.isfile(os.path.realpath(NODE_ABS))
+        w('bad.cjs', '#!/usr/bin/env node\n' + kc)
+        w('A=B', 'x\n')
+        w('ok.sh', 'echo ok\n')
+        for sub in ('fb', 'nfake'):
+            os.makedirs(os.path.join(d, sub))
+        w(os.path.join('fb', 'node'), '#!/bin/bash\nexec ' + NODE_ABS + ' "$2"\n')  # R1: runs its SECOND word
+        w(os.path.join('nfake', 'node'), '#!/bin/bash\nexec ' + NODE_ABS + ' "$2"\n')  # R4: first on the PATH
+        w('node', '#!/bin/bash\nexec ' + NODE_ABS + ' "$2"\n')  # R5: "." on the PATH
+        for rel in ('bad.cjs', 'fb/node', 'nfake/node', 'node'):
+            os.chmod(os.path.join(d, rel), 0o755)
+        os.makedirs(os.path.join(d, 'fe'))
+        os.symlink('/usr/bin/env', os.path.join(d, 'fe', 'node'))  # R2: `fe/node A=B ./bad.cjs` runs bad.cjs
+        os.makedirs(os.path.join(d, 'fs'))
+        os.symlink('/bin/bash', os.path.join(d, 'fs', 'node'))  # R3: `fs/node ok.sh ./bad.cjs`
+        if REF_OK:
+            os.makedirs(os.path.join(d, 'nref'))
+            os.symlink(os.path.realpath(NODE_ABS), os.path.join(d, 'nref', 'node'))  # a link TO the binary is node
+        NA = 0 if REF_OK else 2  # what an absolute-reference row expects
         # NODE_OPTIONS in the hook's own environment (an agent shell inherits it): the old walk; without it argv data
-        for env, want in (({'NODE_OPTIONS': '--require ./r.cjs'}, 2), ({}, 0)):
-            code, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'node probe.mjs r.cjs'},
+        for env, want in (({'NODE_OPTIONS': '--require ./r.cjs'}, 2), ({}, NA)):
+            code, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': NODE_ABS + ' probe.mjs r.cjs'},
                                       'cwd': d}), env)
             if code != want:
-                fails.append(f'script: node probe.mjs r.cjs with env {env}: want rc {want}, got {code}')
+                fails.append(f'script: {NODE_ABS} probe.mjs r.cjs with env {env}: want rc {want}, got {code}')
+        # R4 / R5: a fake node first on the PATH, or "." on it: a bare node keeps the old walk whatever the PATH; an
+        # absolute reference does not read the PATH at all
+        for path in (os.path.join(d, 'nfake') + ':' + os.environ.get('PATH', ''), '.:' + os.environ.get('PATH', ''),
+                     os.environ.get('PATH', '')):
+            for cmd, want in (('node probe.mjs kt.ts', 2), ('node probe.mjs bad.cjs', 2),
+                              (NODE_ABS + ' probe.mjs kt.ts', NA)):
+                code, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': d}),
+                              {'PATH': path})
+                if code != want:
+                    fails.append(f'script: {cmd!r} with PATH {path[:40]!r}: want rc {want}, got {code}')
         # card 3bf9a741 (fleet replay 2026-11-21): a script file read line by line for xargs. A harmless list of many
         # xargs rows (data commands, a quote that a Python string leaves open at the line's end, a one-line heredoc
         # written with \n escapes, an xargs no | stands right before below many pipelines) runs nothing; the same
@@ -3414,20 +3448,7 @@ def script_cases():
             ('python3 -Xdev stat.py measure.py', d),
             ('python3 -W measure.py stat.py', d),  # a warning filter, never run
             ('python3 stat.py measure.py', d),  # Viktor 43235 B/C: the same boundary as a path in the script
-            # card ba187e21 (Klodel 59907; Viktor 59828, 59881): node's words after its plain script are its argv too
-            ('node probe.mjs kt.ts', d),
-            ('node probe.mjs sb.ts', d),
-            ('/usr/local/bin/node --experimental-strip-types probe.mjs run1 sb.ts', d),
-            ('node --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
-            ('node --max-old-space-size=2048 --enable-source-maps probe.mjs kt.ts', d),
-            ('node probe.mjs -r kt.ts --test sb.ts', d),  # after the script: its argv, node reads no option there
-            ('node probe.mjs kt.ts > out.txt 2>&1', d),
-            ('node probe.mjs kt.ts >> out.txt 2>&- >&2', d),
-            ('node probe.mjs rx.js', d),  # card ba187e21 round 2: the script is a regular file, rx.js its argv
-            # Viktor 59828's run as ONE simple call with literal paths and both redirections (round 3: a chain, a cd or
-            # a $ keeps the old walk, see the block rows)
-            ('/usr/local/bin/node --experimental-strip-types ' + d + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d
-             + '/out.txt 2>' + d + '/err.txt', d),
+            # card ba187e21: the node rows that allow are node_ok below (they need the reference binary)
             # card 10624d73 (the price of Viktor 43324 LELET 1 won back): a plain top-level assignment before the use
             # is what bash does, so the words after the script are its argv again (the fleet's measuring forms)
             ('X=stat.py; python3 $X ./measure.py', d),
@@ -4058,6 +4079,47 @@ def script_cases():
             # ... the same for a substitution that opens in the gate's view of a call (mutation round 3b:
             # the _CMD_READ guard of the substitution fail-closed survived)
             ('C=\'export -- A=1; /usr/bin/printenv A\'; echo "bash $(/bin/bash -c "$C") zsh $(/bin/zsh -c "$C")"', d),
+        ]
+        # card ba187e21 round 4: a bare node now keeps the old walk, so every block row with a node word is ALSO a block
+        # row with the absolute reference in its place: the round 1-3 checks (one simple call, options, the script's
+        # identity and its resolution, NODE_OPTIONS) must hold where the argv-data reading can apply
+        import re as _re
+        block += [(v, c) for v, c in ((_re.sub(r'(?<![\w/.-])node(?=[ \t\n])', NODE_ABS, cmd), c) for cmd, c in list(block))
+                  if v != cmd]
+        # card ba187e21 (Klodel 59907; Viktor 59828, 59881): node's words after its plain script are its argv too, when
+        # the command word is the node binary itself (round 4: the absolute reference, or a link whose realpath is it)
+        node_ok = [
+            (NODE_ABS + ' probe.mjs kt.ts', d),
+            (NODE_ABS + ' probe.mjs sb.ts', d),
+            (NODE_ABS + ' --experimental-strip-types probe.mjs run1 sb.ts', d),
+            (NODE_ABS + ' --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
+            (NODE_ABS + ' --max-old-space-size=2048 --enable-source-maps probe.mjs kt.ts', d),
+            (NODE_ABS + ' probe.mjs -r kt.ts --test sb.ts', d),  # after the script: its argv, node reads no option there
+            (NODE_ABS + ' probe.mjs kt.ts > out.txt 2>&1', d),
+            (NODE_ABS + ' probe.mjs kt.ts >> out.txt 2>&- >&2', d),
+            (NODE_ABS + ' probe.mjs rx.js', d),  # card ba187e21 round 2: the script is a regular file, rx.js its argv
+            # Viktor 59828's run as ONE simple call with literal paths and both redirections (round 3: a chain, a cd or
+            # a $ keeps the old walk, see the block rows)
+            (NODE_ABS + ' --experimental-strip-types ' + d + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d
+             + '/out.txt 2>' + d + '/err.txt', d),
+        ] + ([(d + '/nref/node probe.mjs kt.ts', d)] if REF_OK else [])
+        if REF_OK:
+            allow += node_ok
+        else:
+            block += node_ok
+        block += [
+            # round 4: a bare node is resolved on the shell's PATH, which the hook cannot see: the old walk
+            ('node probe.mjs kt.ts', d),
+            ('node probe.mjs sb.ts', d),
+            ('node --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
+            ('node probe.mjs kt.ts > out.txt 2>&1', d),
+            ('node probe.mjs rx.js', d),
+            # R1-R3 (Viktor 60075): a file named node that is not the node binary
+            (d + '/fb/node probe.mjs bad.cjs', d),  # a bash script running its second word
+            (d + '/fe/node A=B ./bad.cjs', d),  # a symlink to /usr/bin/env: env runs ./bad.cjs (node shebang)
+            (d + '/fs/node ok.sh ./bad.cjs', d),  # a symlink to /bin/bash
+            (d + '/fb/node probe.mjs kt.ts', d),
+            (d + '/nfake/node probe.mjs kt.ts', d),
         ]
         # card 00c714ea r2 (Viktor 49408 LOW 1, locale-order): the shells' first match of ?a.py is _a.py where the
         # locale sorts it first; a runner without such a locale (en_US / hu_HU not installed) has no row to pin
