@@ -3838,56 +3838,123 @@ def _node_argv_option(w):
     return 1 if w in NODE_ARGV_NOARG else 0
 
 
-# card ba187e21 round 2 (Viktor 60001): node, unlike python, RESOLVES its script word: `node rx rx.js` runs rx.js when
-# no file rx exists, `node d d/index.js` a directory's index.js, `node pk pk/m.js` the package.json main, a symlinked
-# directory alike (R1, 37 cases); a NODE_OPTIONS preload runs a file named after the script (R2, 11 cases). The
-# argv-data reading therefore holds only when the script word is, from every directory the command may run node in
-# (cd_bases), exactly one existing regular file at its literal path (lstat: no symlink, no directory, nothing missing),
-# no later word names that path or a path node could resolve it to (`<word>.<ext>`, `<word>/...`: a file the command
-# removes before node starts), and NODE_OPTIONS stands nowhere in the command, in no sourced file or BASH_ENV, and not
-# in the hook's own environment. Otherwise the old walk. script_hits sets the context (command, cwd) for each decision;
-# None = no context = the old walk (fail-closed).
-_NODE_CTX = [None]
-NODE_ENV_RISK_RX = re.compile(r'NODE_OPTIONS|BASH_ENV|(?<![\w./-])(?:source|ENV=)|(?:^|[\s;&|(`{!])\.[ \t]', re.I)
+# card ba187e21 round 3 (Viktor 60032): an ALLOWLIST, not a deny list. Round 2 closed a deny list of shapes (NODE_OPTIONS,
+# source, cd) and the independent probe found 81 more: the script file replaced after the decision in the same command
+# (`cp bad.cjs p.cjs; node p.cjs bad.cjs`), NODE_OPTIONS / BASH_ENV written with a split name or a substitution, a cd
+# cd_bases does not follow (CDPATH), node resolving a case variant (`node r R.JS` on a case-insensitive volume) or a
+# hard link. So node's words after the script are argv data ONLY when the WHOLE command is one simple node call:
+#   (i) the command is `node` (or an absolute path ending in /node) and its words, nothing else: none of ; & | ( ) { }
+#       ` $ \ quotes, glob, ~, <, #, !, tab or newline; `&` and `>` only inside an output redirection (`>f`, `> f`, `2>&1`,
+#       `>&2`, `2>&-`); so no second command, no assignment, no export / env / source / eval / cd, no substitution;
+#   (ii) the options before the script are the listed ones (_node_argv_option); the script word, from the hook's cwd, is
+#       exactly one existing regular file at its literal path (lstat); no later word or redirection target names, case
+#       folded, that path or a path node could resolve it to (`<word>`, `<word>.*`, `<word>/*`), and none is the same
+#       inode;
+#   (iii) NODE_OPTIONS is not in the hook's own environment.
+# Everything else keeps the old walk. The command is read ONCE per decision (script_hits sets _NODE_CTX, the verdict is
+# cached there): round 2 ran cd_bases + a regex over the whole text for every node call (T3: 6.22 s, main 0.38 s).
+_NODE_CTX = [None]  # None (no context: the old walk) or [cmd, cwd, verdict or _NODE_UNSET]
+_NODE_UNSET = object()
+NODE_SIMPLE_BAD_RX = re.compile(r'''[;|(){}`$\\'"*?\[\]~<#!\t\n\r\x00-\x08\x0b-\x1f]''')
+NODE_CMD_WORD_RX = re.compile(r'node|(?:/[\w.+-]+)+/node')
+NODE_REDIR_BARE_RX = re.compile(r'\d*>>?')  # `>`, `>>`, `2>`: the next word is the target
+NODE_REDIR_DUP_RX = re.compile(r'\d*>&(?:\d+|-)')  # `2>&1`, `>&2`, `2>&-`: no file
+NODE_REDIR_GLUED_RX = re.compile(r'\d*>>?([^>&]+)')  # `>o.txt`, `2>err.txt`
+
+
+def _node_simple_call(cmd):
+    """(script word, later words, redirection targets) when cmd is one simple node call (see above), else None."""
+    if len(cmd) > ARGS_WINDOW or NODE_SIMPLE_BAD_RX.search(cmd):
+        return None
+    toks = cmd.split(' ')
+    toks = [t for t in toks if t]
+    if not toks or not NODE_CMD_WORD_RX.fullmatch(toks[0]) or len(toks) > MAX_ARGS:
+        return None
+    words, targets, i = [], [], 1
+    while i < len(toks):
+        t = toks[i]
+        if '>' in t or '&' in t:
+            if NODE_REDIR_DUP_RX.fullmatch(t):
+                i += 1
+                continue
+            if NODE_REDIR_BARE_RX.fullmatch(t):
+                if i + 1 >= len(toks) or '>' in toks[i + 1] or '&' in toks[i + 1]:
+                    return None
+                targets.append(toks[i + 1])
+                i += 2
+                continue
+            g = NODE_REDIR_GLUED_RX.fullmatch(t)
+            if g is None:
+                return None
+            targets.append(g.group(1))
+            i += 1
+            continue
+        words.append(t)
+        i += 1
+    j = 0
+    while j < len(words) and words[j].startswith('-'):
+        if _node_argv_option(words[j]) != 1:
+            return None
+        j += 1
+    if j >= len(words):
+        return None
+    return words[j], words[j + 1:], targets
+
+
+def _node_simple_verdict(cmd, cwd):
+    """True = cmd is one simple node call that runs its literal script file, so its later words are argv data."""
+    if os.environ.get('NODE_OPTIONS'):
+        return False
+    parsed = _node_simple_call(cmd)
+    if parsed is None:
+        return False
+    script, later, targets = parsed
+    if os.path.isabs(script):
+        p = os.path.normpath(script)
+    elif isinstance(cwd, str) and os.path.isabs(cwd):
+        p = os.path.normpath(os.path.join(cwd, script))
+    else:
+        return False
+    try:
+        st = os.lstat(p)
+    except (OSError, ValueError):
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    pc = p.casefold()
+    base = cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None
+    for x in later + targets:
+        if not PLAIN_SCRIPT_RX.fullmatch(x):
+            return False
+        if not os.path.isabs(x) and base is None:
+            return False  # a relative word with no known directory: its path is not known
+        q = os.path.normpath(x if os.path.isabs(x) else os.path.join(base, x))
+        qc = q.casefold()
+        if qc == pc or qc.startswith(pc + '.') or qc.startswith(pc + '/'):
+            return False
+        try:
+            o = os.stat(q)
+        except (OSError, ValueError):
+            continue
+        if (o.st_dev, o.st_ino) == (st.st_dev, st.st_ino):
+            return False
+    return True
 
 
 def _node_script_is_data(word, later):
-    """card ba187e21 round 2: True = `node <word> <later...>` runs <word> itself, so the later words are argv data."""
+    """card ba187e21 round 3: True = this node call is the command's one simple node call and `word` its script, which
+    node runs itself, so the later words are argv data (see _node_simple_verdict). `later` is not read: the verdict
+    comes from the command itself, read once."""
     ctx = _NODE_CTX[0]
-    if ctx is None or os.environ.get('NODE_OPTIONS'):
+    if ctx is None:
         return False
-    cmd, cwd = ctx
-    if NODE_ENV_RISK_RX.search(cmd):
+    cmd, cwd, verdict = ctx
+    if verdict is _NODE_UNSET:
+        verdict = ctx[2] = _node_simple_verdict(cmd, cwd)
+    if not verdict:
         return False
-    w = strip_quotes(word)
-    if not w or '\\' in w or '$' in w:
-        return False
-    bases = cd_bases(normalise(cmd), cwd)
-    if bases.unknown or len(bases) > MAX_BASES or (not bases and not os.path.isabs(w)):
-        return False
-    paths = [os.path.normpath(w)] if os.path.isabs(w) else [os.path.normpath(os.path.join(b, w)) for b in bases]
-    for p in paths:
-        try:
-            if not stat.S_ISREG(os.lstat(p).st_mode):
-                return False
-        except (OSError, ValueError):
-            return False
-    for lw in later:
-        if re.fullmatch(r'&(?:\d+|-)', lw):  # the fd half of `2>&1`, which the redirection split cuts off
-            continue
-        r = OUT_REDIR_RX.match(lw)
-        if r:  # an output redirection (`>`, `2>&1`, `>o.txt`): its target is written, never run; a glued one judged
-            lw = r.group(1) or ''
-            if not lw or lw.isdigit() or lw == '-':
-                continue
-        x = strip_quotes(lw)
-        if not PLAIN_SCRIPT_RX.fullmatch(lw) or '$' in x:
-            return False  # a word whose path is not known here may be one node resolves the script to
-        for b in (bases or ['/']):
-            q = os.path.normpath(os.path.join(b, x))
-            if any(q == p or q.startswith(p + '.') or q.startswith(p + '/') for p in paths):
-                return False
-    return True
+    parsed = _node_simple_call(cmd)
+    return parsed is not None and word == parsed[0]
 
 
 # card 8d8298c7 round 3 (Viktor 50674): which words of an interpreter call are RUN, for git's helper rules. The script
@@ -6340,7 +6407,7 @@ def script_hits(cmd, cwd):
     span = data_heredoc_span(cmd, cwd)
     lx = lex_or_none(cmd)
     _CMD_READ[0] = lx is not None
-    _NODE_CTX[0] = (cmd, cwd)  # card ba187e21 round 2: the node argv-data check reads the whole command and its cwd
+    _NODE_CTX[0] = [cmd, cwd, _NODE_UNSET]  # card ba187e21 round 3: the node argv-data verdict, read once per decision
     _OWN_LEXED[0] = 0
     if lx is None:  # the old path (card fae0712e: fail-closed, today's decision)
         text = normalise(blank_span(cmd, span))

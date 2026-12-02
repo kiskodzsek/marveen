@@ -1695,6 +1695,52 @@ def script_cases():
             ('source nenv.sh; node probe.mjs r.cjs', d),
             ('. ./nenv.sh && node probe.mjs r.cjs', d),
             ('BASH_ENV=nenv.sh bash -c "node probe.mjs r.cjs"', d),
+            # card ba187e21 round 3 (Viktor 60032): only ONE simple node call keeps the argv-data reading. A chain, a
+            # cd, a $, a quote or an assignment keeps the old walk (the family A/B/D/R shapes of the independent probe)
+            ('K=' + d + '; node ' + d + '/probe.mjs $K/kt.ts', d),
+            ('cd ' + d + '/nd && node ' + d + '/probe.mjs ../kt.ts', d),
+            ('mkdir -p ' + d + '/run1 && cd ' + d + '/run1 && /usr/local/bin/node --experimental-strip-types ' + d
+             + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d + '/out.txt 2>' + d + '/err.txt; echo rc=$?', d),
+            ('node probe.mjs kt.ts &1', d),
+            # A: the script file replaced after the decision, in the same command (case, ./ and $ target included)
+            ('cp kt.ts probe.mjs; node probe.mjs kt.ts', d),
+            ('mv kt.ts probe.mjs && node probe.mjs kt.ts', d),
+            ('{ cp kt.ts probe.mjs; }; node probe.mjs kt.ts', d),
+            ('false || cp kt.ts ./PROBE.MJS; node probe.mjs kt.ts', d),
+            ('ln -sf kt.ts probe.mjs\nnode probe.mjs kt.ts', d),
+            ('T=probe.mjs; cp kt.ts $T; node probe.mjs kt.ts', d),
+            # B: NODE_OPTIONS / BASH_ENV whose name does not stand in one piece, or comes from a substitution
+            ('export NODE_OPT\\IONS=--require=./r.cjs; node probe.mjs r.cjs', d),
+            ('typeset -x NODE_OPT"IONS"=--require=./r.cjs; node probe.mjs r.cjs', d),
+            ('export $(cat nenv.sh); node probe.mjs r.cjs', d),
+            ('eval "export NODE_""OPTIONS=--require=./r.cjs"; node probe.mjs r.cjs', d),
+            ('set -a; \\. ./nenv.sh; node probe.mjs r.cjs', d),
+            ('env "BASH_E""NV=./nenv.sh" bash -c "node probe.mjs r.cjs"', d),
+            # D: a directory change cd_bases does not follow
+            ('CDPATH=' + d + ' cd nd; node ../probe.mjs ../kt.ts', d),
+            ('export HOME=' + d + '; cd ~; node probe.mjs kt.ts', d),
+            # R: a case variant of a path node resolves the script to (a case-insensitive volume)
+            ('node nex NEX.JS', d),
+            ('node nex Nex.js', d),
+            ('node ' + d + '/nex ' + d + '/NEX.js', d),
+            # round 3 mutation round (Kernel): the command word is node itself, not a path or a case variant
+            ('./node probe.mjs kt.ts', d),
+            ('NODE probe.mjs kt.ts', d),
+            ('nd/node probe.mjs kt.ts', d),
+            # an option's attached value is guarded only by the whole-command character check (the first two run kt.ts)
+            ('node --disable-warning=x;cp\tkt.ts\tprobe.mjs;node probe.mjs kt.ts', d),
+            ('node --disable-warning=x\ncp\tkt.ts\tprobe.mjs\nnode probe.mjs kt.ts', d),
+            ('node --disable-warning=x;node probe.mjs kt.ts', d),
+            ('node --disable-warning=x|node probe.mjs kt.ts', d),
+            ('node --disable-warning=$X probe.mjs kt.ts', d),
+            ('node --disable-warning=x\nnode probe.mjs kt.ts', d),
+            # a quote anywhere keeps the old walk; a later word is one plain word
+            ("node probe.mjs kt.ts 'x'", d),
+            ('node probe.mjs kt.ts "x"', d),
+            ('node probe.mjs kt.ts a^b', d),
+            ('node probe.mjs kt.ts ; cp kt.ts probe.mjs ; node probe.mjs kt.ts', d),
+            ('node probe.mjs kt.ts | cp kt.ts probe.mjs | node probe.mjs kt.ts', d),
+            ('node probe.mjs kt.ts $(cp kt.ts probe.mjs) x', d),
             # still a block, as for python (card 10624d73 r1, Viktor): $K used in more than one command of a chain is
             # no trusted expansion, so the old walk judges every word (write the paths literally)
             ('K=' + d + '; cd $K && node $K/probe.mjs $K/kt.ts', d),
@@ -3375,14 +3421,13 @@ def script_cases():
             ('node --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
             ('node --max-old-space-size=2048 --enable-source-maps probe.mjs kt.ts', d),
             ('node probe.mjs -r kt.ts --test sb.ts', d),  # after the script: its argv, node reads no option there
-            ('K=' + d + '; node ' + d + '/probe.mjs $K/kt.ts', d),
             ('node probe.mjs kt.ts > out.txt 2>&1', d),
             ('node probe.mjs kt.ts >> out.txt 2>&- >&2', d),
             ('node probe.mjs rx.js', d),  # card ba187e21 round 2: the script is a regular file, rx.js its argv
-            ('cd ' + d + '/nd && node ' + d + '/probe.mjs ../kt.ts', d),
-            # Viktor 59828's run with literal paths: a chain, a cd, both redirections
-            ('mkdir -p ' + d + '/run1 && cd ' + d + '/run1 && /usr/local/bin/node --experimental-strip-types ' + d
-             + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d + '/out.txt 2>' + d + '/err.txt; echo rc=$?', d),
+            # Viktor 59828's run as ONE simple call with literal paths and both redirections (round 3: a chain, a cd or
+            # a $ keeps the old walk, see the block rows)
+            ('/usr/local/bin/node --experimental-strip-types ' + d + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d
+             + '/out.txt 2>' + d + '/err.txt', d),
             # card 10624d73 (the price of Viktor 43324 LELET 1 won back): a plain top-level assignment before the use
             # is what bash does, so the words after the script are its argv again (the fleet's measuring forms)
             ('X=stat.py; python3 $X ./measure.py', d),
@@ -4523,6 +4568,10 @@ def script_cases():
         timed = [
             ('python3 x ; echo ' + '=/' * 50000, 0),
             ('python3 x ; echo ' + '=' * 100000, 0),
+            # card ba187e21 round 3 (Viktor 60032 T3: alternating scripts, 102 KB, 6.22 s on the round-2 head): the
+            # node argv-data verdict is read once per decision, not once per node call
+            ('node probe.mjs kt.ts ; tsx stat.py x ; ' * 2600, 2),
+            ('node probe.mjs ' + 'a ' * 60, 0),
             ('tsx x ' + '=/' * 50000, 2),  # python3 (31045f4d), node (ba187e21): x is the script, the rest data
             ('python3 x ' + '=/' * 60000 + ' ; ' + S + ' dump-keychain', 2),
             ('python3 eq.py', 0), ('python3 eqs.py', 0), ('node min.js', 0), ('python3 big.py', 2),
