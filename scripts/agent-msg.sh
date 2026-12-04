@@ -57,8 +57,12 @@
 # VM, so the base is env-overridable and the two endpoints stay ONE script.
 set -uo pipefail
 
-# base dir = the parent of this script's dir (scripts/..), so it works from any CWD / any install
-BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# base dir = the parent of this script's dir (scripts/..), so it works from any CWD / any install. The script's own
+# path is resolved first (review Viktor 60558): called through a link from outside the tree, the base is still the
+# install the script lives in, not the link's folder.
+SELF="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}" 2>/dev/null)" || SELF=""
+[ -n "$SELF" ] || SELF="${BASH_SOURCE[0]}"
+BASE="$(cd "$(dirname "$SELF")/.." && pwd)"
 PORT="${MARVEEN_WEB_PORT:-3420}"
 API_BASE="${MARVEEN_API_BASE:-http://localhost:${PORT}}"
 API_BASE="${API_BASE%/}"
@@ -80,11 +84,14 @@ FROM="${1:?from required}"; TO="${2:?to required}"; C="${3:?content required (or
 #     agent's start (src/web/agent-key-provision.ts). No environment variable or extra argument can name another file;
 #   - the script checks the source itself (review Viktor 60506), the profile is the second layer: <from> is matched
 #     as a WHOLE string (a newline cannot hide a second line), the key file is a regular file with ONE name (a hard
-#     link to another agent's key has two), at most 4096 bytes (a longer file's head is never sent), opened without
-#     following a final link, and its resolved path must equal the expected path under the resolved repo root, so a
-#     link anywhere on the way (the key, the .claude-config or the agent folder) is a FAIL. Calling this script
-#     through a link to it still works: the root is resolved first. The server also accepts a key's message only
-#     with from = the key's agent;
+#     link to another agent's key has two), opened without following a final link and without blocking (a FIFO
+#     in its place is a FAIL, not a hang), the open file must BE the expected path's file (same device and inode,
+#     against a swap between the open and the check) and its resolved path must equal the expected path under the
+#     resolved repo root, so a link anywhere on the way (the key, the .claude-config or the agent folder) is a FAIL;
+#     at most 4096 bytes are read (a longer file is a FAIL, its head is never sent), and the content must be exactly
+#     one agent key (mvag_ + 43 characters, trailing whitespace dropped). Calling this script through a link to it,
+#     from inside or outside the tree, still works: its own path is resolved first. The server also accepts a key's
+#     message only with from = the key's agent;
 #   - never back to the shared token, and no silent success: a missing own key is a FAIL.
 # On every path (shared, explicit, own) an empty token is a FAIL: nothing is sent with an empty Bearer.
 # Without a profile the shared token is readable, so the own-key part does not run and the old path is unchanged.
@@ -112,7 +119,7 @@ if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", frm, re.ASCII):
 path = os.path.join(base, "agents", frm, ".claude-config", "agent-api-key")
 want = os.path.join(os.path.realpath(base), "agents", frm, ".claude-config", "agent-api-key")
 try:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 except OSError as e:
     sys.stderr.write("the own agent key is not readable (%s)\n" % type(e).__name__); sys.exit(1)
 with os.fdopen(fd, "rb") as fh:
@@ -123,10 +130,19 @@ with os.fdopen(fd, "rb") as fh:
         sys.stderr.write("the own agent key file has another name too (a hard link)\n"); sys.exit(1)
     if os.path.realpath(path) != want:
         sys.stderr.write("the own agent key path goes through a link\n"); sys.exit(1)
+    try:
+        wst = os.stat(want, follow_symlinks=False)
+    except OSError:
+        sys.stderr.write("the own agent key path is not readable\n"); sys.exit(1)
+    if (st.st_dev, st.st_ino) != (wst.st_dev, wst.st_ino):
+        sys.stderr.write("the opened file is not the file at the own agent key path\n"); sys.exit(1)
     data = fh.read(4097)
 if len(data) > 4096:
     sys.stderr.write("the own agent key file is too long\n"); sys.exit(1)
-sys.stdout.write(data.decode("ascii", "replace"))' "$1" "$2"
+key = data.rstrip(b" \t\r\n")
+if not re.fullmatch(rb"mvag_[A-Za-z0-9_-]{43}", key):
+    sys.stderr.write("the own agent key file holds no agent key\n"); sys.exit(1)
+sys.stdout.write(key.decode("ascii"))' "$1" "$2"
 }
 if [ -z "${MARVEEN_TOKEN_FILE:-}" ] && [ "$(token_read_error "$TOKEN_FILE")" = "PERMISSION" ]; then
   OWN_KEY="$BASE/agents/$FROM/.claude-config/agent-api-key"
