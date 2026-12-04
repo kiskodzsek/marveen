@@ -15,6 +15,8 @@ export interface AgentGateDeps {
   message(id: number): { from_agent: string; to_agent: string } | undefined
   memory(id: number): { agent_id: string; category: string } | undefined
   card(id: string): { assignee: string | null } | undefined
+  /** The approval row the handler of the same request reads (GET /api/approvals/<id>), by the raw path segment. */
+  approval(id: string): { agent_id: string } | undefined
   /** The owner's names, any case (an owner's card is not an agent's to move; an agent opens one only as a JELZÉS card). */
   ownerNames: readonly string[]
 }
@@ -56,6 +58,26 @@ function decodeId(raw: string): string | null {
   } catch {
     return null
   }
+}
+
+// The vault values each agent's key may read (P4). kernel: its daily GSC index round (a0d61d8b). radar, magnes: the
+// SEO MCP servers' keys (agents/kernel/tools gsc-reader and ads-mcp read them through scripts/vault-resolve.mjs)
+// and, for radar, the YouTube Data API key (yt-kilogo-kutatas, through vault-env-wrapper). mira: the Metricool login
+// (the CLAUDE.md gives Metricool to Mira only). juro: the three Bearer tokens of the mcpsvc connectors
+// (vault-headers-helper.mjs).
+// dataforseo-login/-password (dfs-mcp) are NOT listed: measured 12-04, the vault holds no entry with those ids (the
+// DataForSEO MCP has no credentials, with or without a profile); a value added later is a new pair and a new review.
+const SEO_MCP_VAULT_IDS = ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'] as const
+const VAULT_IDS_BY_AGENT: Readonly<Record<string, readonly string[]>> = Object.freeze(Object.assign(Object.create(null) as Record<string, readonly string[]>, {
+  kernel: Object.freeze(['gsc-readonly-sa']),
+  radar: Object.freeze([...SEO_MCP_VAULT_IDS, 'YOUTUBE_DATA_API_KEY']),
+  magnes: Object.freeze([...SEO_MCP_VAULT_IDS]),
+  mira: Object.freeze(['metricool-user', 'metricool-password']),
+  juro: Object.freeze(['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav']),
+}))
+/** The vault ids an agent's key may read; none for an agent not listed (a dictionary without a prototype). */
+export function vaultIdsFor(agent: string): readonly string[] {
+  return Object.hasOwn(VAULT_IDS_BY_AGENT, agent) ? VAULT_IDS_BY_AGENT[agent]! : []
 }
 
 const RULES: readonly Rule[] = [
@@ -143,15 +165,31 @@ const RULES: readonly Rule[] = [
   // The daily log, as itself.
   { method: 'POST', path: /^\/api\/daily-log$/, body: true, check: (a, _m, _u, b) => (isSelf(b!.agent_id, a) ? OK : deny('agent key: agent_id must be the key\'s agent')) },
 
-  // ONE vault value, for ONE agent (card a0d61d8b; owner's deputy decision 59961, security review 60038). Under the
-  // kc-v5 profile the vault's master key (macOS Keychain) is out of reach, so Kernel's daily GSC index round
-  // (scripts/vault-resolve.mjs) stopped; the dashboard decrypts instead and logVaultRead writes the audit row. The pair
-  // is fixed in code on purpose: store/vault-acl.json is writable by every agent (its own header says so), this file
-  // is not. The exact path, so an encoded (%2D), upper-case, trailing-slash or doubled-slash variant matches nothing
-  // and is refused; GET only, no query. Every other /api/vault path stays refused to every agent key.
+  // Approvals (card d2c4f99c P3, security review 60474 F1 HIGH): a level-2 request as itself, and its own rows read
+  // back. Nothing else: PATCH /api/approvals/<id> is the DECISION (an agent would approve its own request), and
+  // POST .../consume and GET .../signature stay refused with every other path. The id is the raw path segment, the
+  // one the handler reads (routes/approvals.ts), so the row checked is the row served.
+  { method: 'POST', path: /^\/api\/approvals$/, body: true, check: (a, _m, _u, b) => (isSelf(b!.agent_id, a) ? OK : deny('agent key: agent_id must be the key\'s agent')) },
   {
-    method: 'GET', path: /^\/api\/vault\/gsc-readonly-sa$/, body: false,
-    check: (a, _m, url) => (a === 'kernel' && onlyKeys(url, []) ? OK : deny('agent key: this vault value is not this agent\'s')),
+    method: 'GET', path: /^\/api\/approvals$/, body: false,
+    check: (a, _m, url) =>
+      onlyKeys(url, ['agent', 'category', 'status', 'limit']) && filterIsSelf(url, a, ['agent'])
+        ? OK : deny('agent key: the approvals filter must be agent=<self>, once'),
+  },
+  {
+    method: 'GET', path: /^\/api\/approvals\/([^/]+)$/, body: false,
+    check: (a, m, _u, _b, d) => (d.approval(m[1]!)?.agent_id === a ? OK : notFound('Not found')),
+  },
+
+  // Vault values, each for named agents only (cards a0d61d8b, d2c4f99c P4; security reviews 60038, 60474 F5). Under the
+  // kc-v4/kc-v5 profile the vault's master key (macOS Keychain) is out of reach, so the dashboard decrypts instead and
+  // logVaultRead writes the audit row. The pairs are fixed in code on purpose: store/vault-acl.json is writable by
+  // every agent (its own header says so), this file is not. GET only, no query, and the path segment must be exactly
+  // encodeURIComponent(<id>) of a listed id: one spelling per id, so an upper-case, doubled-slash, trailing-slash or
+  // other encoding of it matches nothing. Every other /api/vault path stays refused to every agent key.
+  {
+    method: 'GET', path: /^\/api\/vault\/([^/]+)$/, body: false,
+    check: (a, m, url) => (onlyKeys(url, []) && vaultIdsFor(a).some((id) => encodeURIComponent(id) === m[1]) ? OK : deny('agent key: this vault value is not this agent\'s')),
   },
 ]
 
