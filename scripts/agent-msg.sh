@@ -70,6 +70,42 @@ PRIORITY=normal
 if [ "${1:-}" = "--urgent" ]; then PRIORITY=urgent; shift; fi
 FROM="${1:?from required}"; TO="${2:?to required}"; C="${3:?content required (or - for STDIN)}"
 [ "$C" = "-" ] && C="$(cat)"
+# SANDBOXED SENDER (card d2c4f99c P1, decision Klodel 60478, review Viktor 60474 F4): an agent started under the
+# kc-v4/kc-v5 profile cannot read the shared token -- the profile refuses every copy by name (block (3)) -- and may
+# read its own agent key only (block (7)). Then, and only then, the sender's own key is used:
+#   - only when MARVEEN_TOKEN_FILE is NOT set (an explicit file is used as given, success or FAIL);
+#   - only when reading the shared token fails with a PERMISSION error (EPERM/EACCES). A missing token (ENOENT) or any
+#     other error stays the old FAIL: no silent switch;
+#   - the path is fixed: <repo>/agents/<from>/.claude-config/agent-api-key, the file the dashboard writes at the
+#     agent's start (src/web/agent-key-provision.ts); <from> must be a canonical agent id. No environment variable or
+#     extra argument can name another file. A wrong <from> cannot borrow another agent's key: the profile refuses
+#     every other agent's key file, and the server accepts a key's message only with from = the key's agent;
+#   - never back to the shared token, and no silent success: a missing own key is a FAIL.
+# Without a profile the shared token is readable, so nothing here runs and the old path is unchanged.
+token_read_error() {
+  python3 -I -c '
+import sys
+try:
+    open(sys.argv[1], "rb").close()
+except PermissionError:
+    print("PERMISSION")
+except FileNotFoundError:
+    print("MISSING")
+except OSError:
+    print("OTHER")
+else:
+    print("OK")' "$1" 2>/dev/null || echo "OTHER"
+}
+if [ -z "${MARVEEN_TOKEN_FILE:-}" ] && [ "$(token_read_error "$TOKEN_FILE")" = "PERMISSION" ]; then
+  if ! printf '%s' "$FROM" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,63}$'; then
+    echo "FAIL: the shared token is refused (sandbox) and from '$FROM' is not a canonical agent id"; exit 1
+  fi
+  OWN_KEY="$BASE/agents/$FROM/.claude-config/agent-api-key"
+  if [ "$(token_read_error "$OWN_KEY")" != "OK" ]; then
+    echo "FAIL: the shared token is refused (sandbox) and the own agent key is not readable at $OWN_KEY"; exit 1
+  fi
+  TOKEN_FILE="$OWN_KEY"
+fi
 [ -r "$TOKEN_FILE" ] || { echo "FAIL: no token file at $TOKEN_FILE"; exit 1; }
 TOKEN="$(cat "$TOKEN_FILE")"
 
