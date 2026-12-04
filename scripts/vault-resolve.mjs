@@ -24,8 +24,8 @@
 // Resolved lines are still printed even when another line fails, so a
 // multi-secret caller sees every problem in one run.
 import { createRequire } from 'node:module'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { join, dirname, sep } from 'node:path'
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
+import { join, dirname, isAbsolute, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -48,6 +48,34 @@ const AGENT_KEY_RX = /^mvag_[A-Za-z0-9_-]{43}$/
 const AGENT_ID_RX = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const MAX_ANSWER_BYTES = 256 * 1024
 
+const MAX_KEY_FILE_BYTES = 4096
+
+// The physical working folder names the agent. When the logical one ($PWD, if it resolves to the same folder) shows how
+// the shell got there, no component from the agent folder down may be a link: a link inside the own folder (or from
+// outside) into another agent's folder is a FAIL, a link above the install (a linked install root) is not. Without a
+// usable $PWD only the physical folder is known; the boundary for that case is the profile (block (7)): a process that
+// changes into another agent's folder directly looks the same to any check here (review Viktor 60550).
+function linkOnTheWay(root, cwd) {
+  const pwd = process.env.PWD
+  if (typeof pwd !== 'string' || !isAbsolute(pwd)) return false
+  let real
+  try { real = realpathSync(pwd) } catch { return false }
+  if (real !== cwd) return false
+  const agentsDir = root + sep + 'agents'
+  const parts = resolve(pwd).split(sep).filter(Boolean)
+  let inside = false
+  for (let i = 1; i <= parts.length; i++) {
+    const p = sep + parts.slice(0, i).join(sep)
+    let r
+    try { r = realpathSync(p) } catch { return true }
+    if (!inside && dirname(r) === agentsDir) inside = true
+    if (inside) {
+      try { if (lstatSync(p).isSymbolicLink()) return true } catch { return true }
+    }
+  }
+  return false
+}
+
 function ownAgentKey() {
   let root
   let cwd
@@ -60,18 +88,40 @@ function ownAgentKey() {
   const base = root + sep + 'agents' + sep
   const name = cwd.startsWith(base) ? cwd.slice(base.length).split(sep)[0] : ''
   if (!AGENT_ID_RX.test(name)) return { why: 'it did not start inside an agent folder' }
+  if (linkOnTheWay(root, cwd)) return { why: 'the working folder is reached through a link into an agent folder' }
   const file = join(root, 'agents', name, '.claude-config', 'agent-api-key')
-  let st
-  try { st = lstatSync(file) } catch { return { why: 'there is no own agent key' } }
-  if (!st.isFile()) return { why: 'the own agent key is not a regular file' }
-  let raw
-  try { raw = readFileSync(file, 'utf8') } catch { return { why: 'the own agent key is not readable' } }
-  const key = raw.trim()
-  if (!AGENT_KEY_RX.test(key)) return { why: 'the own agent key file holds no agent key' }
-  return { key }
+  // The source is checked here, the profile is the second layer: opened without following a final link, a regular
+  // file with ONE name (a hard link to another agent's key has two), within the size cap, and its resolved path is
+  // the expected one (a linked .claude-config or agent folder resolves elsewhere).
+  let fd
+  try { fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW) } catch { return { why: 'there is no readable own agent key' } }
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile()) return { why: 'the own agent key is not a regular file' }
+    if (st.nlink !== 1) return { why: 'the own agent key file has another name too (a hard link)' }
+    if (st.size > MAX_KEY_FILE_BYTES) return { why: 'the own agent key file is too long' }
+    let real
+    try { real = realpathSync(file) } catch { return { why: 'the own agent key path is not readable' } }
+    if (real !== file) return { why: 'the own agent key path goes through a link' }
+    const buf = Buffer.alloc(MAX_KEY_FILE_BYTES + 1)
+    const n = readSync(fd, buf, 0, buf.length, 0)
+    if (n > MAX_KEY_FILE_BYTES) return { why: 'the own agent key file is too long' }
+    const key = buf.subarray(0, n).toString('utf8').trim()
+    if (!AGENT_KEY_RX.test(key)) return { why: 'the own agent key file holds no agent key' }
+    return { key }
+  } catch {
+    return { why: 'the own agent key is not readable' }
+  } finally {
+    try { closeSync(fd) } catch { /* nothing to do */ }
+  }
 }
 
+// One id is one path segment of the fixed URL: an empty id, "." or ".." (the URL parser folds them into
+// /api/vault/ or /api/) or a "/" never leaves this process.
+const isOneSegment = (id) => typeof id === 'string' && id !== '' && id !== '.' && id !== '..' && !id.includes('/')
+
 async function viaDashboard(key, id) {
+  if (!isOneSegment(id)) return { why: 'the id is not one path segment' }
   let res
   try {
     res = await fetch(DASHBOARD_VAULT_URL + encodeURIComponent(id), { method: 'GET', headers: { authorization: `Bearer ${key}` }, redirect: 'error' })

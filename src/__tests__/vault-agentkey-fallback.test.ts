@@ -9,7 +9,7 @@
 // that need one are skipped here, and in CI (no profile) a skip fails the run.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync, realpathSync, linkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -126,6 +126,73 @@ describe('vault-resolve.mjs: master key out of reach -> the dashboard with the o
     symlinkSync(join(AGENT, '.claude-config', 'agent-api-key'), join(ROOT, 'agents', 'mira', '.claude-config', 'agent-api-key'))
     expect((await resolveRun('A=LOCKED-1\n', {}, join(ROOT, 'agents', 'mira'))).code).toBe(5)
     expect(requests()).toEqual([])
+  })
+  // review Viktor 60550 class (1): the key file behind a link. Each shape gets its own agent folder with another
+  // agent's key behind it; the dashboard is never asked.
+  it2('a hard link to another agent\'s key, a linked .claude-config, a linked agent folder: exit 5, nothing asked', async () => {
+    const other = join(ROOT, 'agents', 'kern1', '.claude-config')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'agent-api-key'), 'mvag_' + 'K'.repeat(43) + '\n')
+    // hard link
+    mkdirSync(join(ROOT, 'agents', 'hl', '.claude-config'), { recursive: true })
+    linkSync(join(other, 'agent-api-key'), join(ROOT, 'agents', 'hl', '.claude-config', 'agent-api-key'))
+    // .claude-config is a link
+    mkdirSync(join(ROOT, 'agents', 'cfg'), { recursive: true })
+    symlinkSync(other, join(ROOT, 'agents', 'cfg', '.claude-config'))
+    // the agent folder is a link (its realpath is kern1: the logical folder shows the link)
+    symlinkSync(join(ROOT, 'agents', 'kern1'), join(ROOT, 'agents', 'adl'))
+    for (const [cwd, env] of [
+      [join(ROOT, 'agents', 'hl'), {}],
+      [join(ROOT, 'agents', 'cfg'), {}],
+      [join(ROOT, 'agents', 'adl'), { PWD: join(ROOT, 'agents', 'adl') }],
+    ] as const) {
+      clearLog()
+      const r = await resolveRun('A=LOCKED-1\n', env, cwd)
+      expect(r.code).toBe(5)
+      expect(requests()).toEqual([])
+      expect(r.stderr).not.toContain('K'.repeat(43))
+    }
+    // the hard link goes, so kern1's own key has one name again (used by the next case)
+    rmSync(join(ROOT, 'agents', 'hl', '.claude-config', 'agent-api-key'))
+    // the own key file itself too long (a longer file's head is never sent)
+    mkdirSync(join(ROOT, 'agents', 'big', '.claude-config'), { recursive: true })
+    writeFileSync(join(ROOT, 'agents', 'big', '.claude-config', 'agent-api-key'), KEY + '\n' + 'x'.repeat(5000))
+    clearLog()
+    expect((await resolveRun('A=LOCKED-1\n', {}, join(ROOT, 'agents', 'big'))).code).toBe(5)
+    expect(requests()).toEqual([])
+  })
+  it2('the working folder reached through a link inside the own folder into another agent\'s folder: exit 5 (with $PWD)', async () => {
+    symlinkSync(join(ROOT, 'agents', 'kern1'), join(AGENT, 'to-kern1'))
+    const r = await resolveRun('A=LOCKED-1\n', { PWD: join(AGENT, 'to-kern1') }, join(AGENT, 'to-kern1'))
+    expect(r.code).toBe(5)
+    expect(requests()).toEqual([])
+    // the same folder entered directly (no link in $PWD) is the kern1 agent's folder: its own key, asked once
+    clearLog()
+    const r2 = await resolveRun('A=LOCKED-1\n', { PWD: join(ROOT, 'agents', 'kern1') }, join(ROOT, 'agents', 'kern1'))
+    expect(r2.code).toBe(0)
+    expect(requests()).toEqual([{ url: 'http://127.0.0.1:3420/api/vault/LOCKED-1', auth: 'Bearer mvag_' + 'K'.repeat(43) }])
+  })
+  it2('a linked install root above the agents folder is fine: $PWD through the alias, the own key used', async () => {
+    const alias = ROOT + '-alias'
+    symlinkSync(ROOT, alias)
+    try {
+      const r = await resolveRun('A=LOCKED-1\n', { PWD: join(alias, 'agents', 'radar') }, join(alias, 'agents', 'radar'))
+      expect(r.code).toBe(0)
+      expect(requests()).toEqual([{ url: 'http://127.0.0.1:3420/api/vault/LOCKED-1', auth: `Bearer ${KEY}` }])
+    } finally { rmSync(alias, { force: true }) }
+  })
+  // review Viktor 60550 class (2): one id = one path segment of the fixed URL
+  it2('an empty id, "." or "..": never sent (the URL parser would fold them into /api/vault/ or /api/)', async () => {
+    for (const id of ['', '.', '..']) {
+      clearLog()
+      const r = await resolveRun(`A=LOCKED-1\nB=${id}\n`)
+      expect(r.code).toBe(5)
+      expect(requests().map((q) => q.url)).toEqual(['http://127.0.0.1:3420/api/vault/LOCKED-1'])
+    }
+    clearLog()
+    const r = await run('vault-headers-helper.mjs', ['Authorization=Bearer:::LOCKED-tok', 'X-Two=Bearer:::..'], '', AGENT, {})
+    expect(requests().map((q) => q.url)).toEqual(['http://127.0.0.1:3420/api/vault/LOCKED-tok'])
+    expect(JSON.parse(r.stdout)).toEqual({ Authorization: `Bearer ${VALUE}` })
   })
   it2('a subfolder of the agent folder is still the agent', async () => {
     mkdirSync(join(AGENT, 'tools', 'x'), { recursive: true })
