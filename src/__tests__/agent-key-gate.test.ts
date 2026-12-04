@@ -599,3 +599,30 @@ describe('d2c4f99c P3 approvals: create as itself, read its own rows; the decisi
     no(judge('GET', `/api/approvals/${MINE}/signature`, undefined, 'juro'))
   })
 })
+
+describe('d2c4f99c P3-content: the content calendar READ only, magnes only (F2; the calls measured by magnes 60488)', () => {
+  it('magnes: the list with the handler\'s own filters, and one post by its code', () => {
+    ok(judge('GET', '/api/content', undefined, 'magnes'))
+    ok(judge('GET', '/api/content?status=brief,piszkozat&brand=marabel&from=2026-12-01&to=2026-12-31', undefined, 'magnes'))
+    ok(judge('GET', '/api/content/MRB-2026-001', undefined, 'magnes'))
+    ok(judge('GET', '/api/content/MRB%20x', undefined, 'magnes'))
+  })
+  it('an unknown query, a repeated filter of an unknown name, or a query on one post: refused', () => {
+    for (const q of ['?x=1', '?status=brief&agent=magnes', '?limit=5']) no(judge('GET', `/api/content${q}`, undefined, 'magnes'))
+    no(judge('GET', '/api/content/MRB-2026-001?events=1', undefined, 'magnes'))
+  })
+  it('every other agent key: refused, the list and one post', () => {
+    for (const a of ['kernel', 'radar', 'mira', 'juro', 'szigma', 'dave', 'viktor', 'pulzus', 'klodel', 'Magnes', 'magnes ', 'constructor', '__proto__']) {
+      no(judge('GET', '/api/content', undefined, a))
+      no(judge('GET', '/api/content/MRB-2026-001', undefined, a))
+    }
+  })
+  it('the writes match no rule, for magnes too: POST (new post), PATCH (fields, status, approval), PUT, DELETE', () => {
+    expect(agentKeyRule('POST', '/api/content')).toBeNull()
+    for (const m of ['PATCH', 'PUT', 'DELETE', 'POST']) expect(agentKeyRule(m, '/api/content/MRB-2026-001')).toBeNull()
+    no(judge('POST', '/api/content', { title: 'x', status: 'brief' }, 'magnes'))
+    no(judge('PATCH', '/api/content/MRB-2026-001', { status: 'jovahagyva' }, 'magnes'))
+    // a deeper path is no content route of the handler and no rule here
+    expect(agentKeyRule('GET', '/api/content/MRB-2026-001/events')).toBeNull()
+  })
+})

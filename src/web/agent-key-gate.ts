@@ -80,6 +80,9 @@ export function vaultIdsFor(agent: string): readonly string[] {
   return Object.hasOwn(VAULT_IDS_BY_AGENT, agent) ? VAULT_IDS_BY_AGENT[agent]! : []
 }
 
+/** The agents whose key may READ the content calendar (P3-content). */
+const CONTENT_READERS: ReadonlySet<string> = new Set(['magnes'])
+
 const RULES: readonly Rule[] = [
   // Reads the fleet tools need: the roster (agent-msg.sh sends only to a running agent) and the schedule list.
   { method: 'GET', path: /^\/api\/agents$/, body: false, check: (_a, _m, url) => (onlyKeys(url, []) ? OK : deny('agent key: no query on this endpoint')) },
@@ -190,6 +193,19 @@ const RULES: readonly Rule[] = [
   {
     method: 'GET', path: /^\/api\/vault\/([^/]+)$/, body: false,
     check: (a, m, url) => (onlyKeys(url, []) && vaultIdsFor(a).some((id) => encodeURIComponent(id) === m[1]) ? OK : deny('agent key: this vault value is not this agent\'s')),
+  },
+
+  // The content calendar, READ only, for magnes only (card d2c4f99c P3-content; security review 60474 F2: only the
+  // methods the agent uses). Measured by its owner (magnes 60488): post_qa.py calls GET /api/content (--all) and
+  // GET /api/content/<code> (--row), nothing else. POST (new post) and PATCH (fields, status, approval binding) stay
+  // refused to every agent key; there is no DELETE route. The list takes only the handler's own filters.
+  {
+    method: 'GET', path: /^\/api\/content$/, body: false,
+    check: (a, _m, url) => (CONTENT_READERS.has(a) && onlyKeys(url, ['status', 'brand', 'from', 'to']) ? OK : deny('agent key: the content calendar is not this agent\'s, or an unknown query')),
+  },
+  {
+    method: 'GET', path: /^\/api\/content\/([^/]+)$/, body: false,
+    check: (a, _m, url) => (CONTENT_READERS.has(a) && onlyKeys(url, []) ? OK : deny('agent key: the content calendar is not this agent\'s')),
   },
 ]
 
