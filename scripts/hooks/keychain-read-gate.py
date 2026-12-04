@@ -35,6 +35,13 @@ subst-file and backtick-file (round 6b, Viktor r7, main too): a shell's script w
 substitution or backticks (`bash $(echo f)`, bash `echo f`) is read as printing nothing, like python's;
 heredoc-python-runpath (round 6b, main too): a python heredoc body that runs a file by a quoted path
 (runpy.run_path("f")) does not hand f the git rules.
+NODE-ARGV-SHELL-STATE (card ba187e21 round 4, Viktor 60161, Klodel 60168: NYITOTT, not an accepted limit): node's
+argv-data rule reads the command text only; shell state outside the command is not seen (a function or alias for
+/usr/local/bin/node in BASH_ENV or a zsh snapshot, NODE_OPTIONS living only in the shell's environment, a shell cwd
+other than the hook's). main passes the same setups when the file is not named. Viktor's probe tokens:
+g2-bash-fn-profile, g2-zsh-fn-snapshot, g2-zsh-alias-snapshot, g2-cwdsplit, g3-shell-env-require,
+g3-shell-env-import, g3-shell-env-abs, g3-shell-env-r-space, g3-bashenv-exports, g3-zsh-snapshot-exports; and the two
+main passes too: g3-shell-env-unnamed-maintoo, a-cp-and-run-nodata.
 Known limits (card deede5e4, Viktor r2 point 4 and 49151; the full list is "Not seen" under Script files below):
 a relative script word whose directory or name comes from a value the gate does not bind passes unread: a
 `while read` loop (piped or from a file), `select`, an arithmetic `for ((..))` loop, cdable_vars, find -execdir
@@ -3800,6 +3807,20 @@ PY_NOARG = frozenset('bBdEhiIOPqsSuvVx')
 PY_WITHARG = frozenset('WX')
 PY_ATTACHED_RX = re.compile(r'-[^-cmWX][^cmWX]*[WX]|-[WX]')  # a cluster whose first c/m/W/X is a W or an X
 PLAIN_SCRIPT_RX = re.compile(r'''['"]?[\w./+@%,:=-]+['"]?''')  # no $, `, glob, brace, ~ or backslash: one fixed word
+# Card ba187e21 (Klodel 59907, Viktor 59828 / 59881): the same reading for node. `node probe.ts test-sandbox.ts`
+# judged the probe's ARGUMENT as a script: a module under review names the binary in a deny list or a wrapper, and
+# literal_hit stopped Viktor's independent probes. As for python (Viktor 43235 B/C), this gives no more than writing the
+# path into the probe's own text already does. Only plain node, and only when every word before the script is
+# one of the options below (measured 2026-12-02 over 7 days of fleet commands: 4954 node calls): a flag with no
+# argument, or a known option whose value is attached by `=` (that value is never run). Anything else keeps the old
+# walk: --test and its kin (the test runner RUNS every operand), -r / --require / --import / --loader (a preload runs),
+# -e / -p (code), --env-file, `--`, a separate option value and every option not listed; so does `node inspect F` (a
+# subcommand word is no script) and bun / deno / tsx. A file node itself runs is judged as before.
+NODE_ARGV_RX = re.compile(r'node', re.I)
+NODE_ARGV_NOARG = frozenset(('--no-warnings', '--experimental-strip-types', '--no-experimental-strip-types',
+                             '--experimental-transform-types', '--no-deprecation', '--trace-warnings',
+                             '--enable-source-maps'))
+NODE_ARGV_ATTACHED = frozenset(('--disable-warning', '--max-old-space-size'))
 
 
 def _argv_option(w, python):
@@ -3813,6 +3834,172 @@ def _argv_option(w, python):
         if ch not in PY_NOARG:
             return 0
     return 1
+
+
+def _node_argv_option(w):
+    """card ba187e21: 1 = a node option the walk passes before the script (NODE_ARGV_NOARG, or NODE_ARGV_ATTACHED with
+    its `=value`), 0 = any other word (keep the old walk)."""
+    opt, eq, val = w.partition('=')
+    if eq:
+        return 1 if opt in NODE_ARGV_ATTACHED and val else 0
+    return 1 if w in NODE_ARGV_NOARG else 0
+
+
+# card ba187e21 round 3 (Viktor 60032): an ALLOWLIST, not a deny list. Round 2 closed a deny list of shapes (NODE_OPTIONS,
+# source, cd) and the independent probe found 81 more: the script file replaced after the decision in the same command
+# (`cp bad.cjs p.cjs; node p.cjs bad.cjs`), NODE_OPTIONS / BASH_ENV written with a split name or a substitution, a cd
+# cd_bases does not follow (CDPATH), node resolving a case variant (`node r R.JS` on a case-insensitive volume) or a
+# hard link. So node's words after the script are argv data ONLY when the WHOLE command is one simple node call:
+#   (i) the command is the node binary (round 4: an absolute path to the reference, see below) and its words, nothing else: none of ; & | ( ) { }
+#       ` $ \ quotes, glob, ~, <, #, !, tab or newline; `&` and `>` only inside an output redirection (`>f`, `> f`, `2>&1`,
+#       `>&2`, `2>&-`); so no second command, no assignment, no export / env / source / eval / cd, no substitution;
+#   (ii) the options before the script are the listed ones (_node_argv_option); the script word, from the hook's cwd, is
+#       exactly one existing regular file at its literal path (lstat); no later word or redirection target names, case
+#       folded, that path or a path node could resolve it to (`<word>`, `<word>.*`, `<word>/*`), and none is the same
+#       inode;
+#   (iii) NODE_OPTIONS is not in the hook's own environment.
+# Everything else keeps the old walk. The command is read ONCE per decision (script_hits sets _NODE_CTX, the verdict is
+# cached there): round 2 ran cd_bases + a regex over the whole text for every node call (T3: 6.22 s, main 0.38 s).
+# Round 4 (Viktor 60075 R1-R5, Klodel's decision A, 60083/60087): the command word must BE the node binary. A file named
+# node may be a bash script, or a symlink to /usr/bin/env or /bin/bash, and a bare `node` is resolved on the SHELL's PATH,
+# which the hook cannot see (a fake node first on it, or "." on it). So only an ABSOLUTE command word whose realpath is a
+# regular file with the same (st_dev, st_ino) as the realpath of NODE_REFERENCE, measured once per process, counts; a
+# bare `node` and every other word keep the old walk, and so does every command when the reference is not measurable.
+# The price, measured 2026-12-02: the shell's bare `node` is /opt/homebrew/bin/node (Homebrew node@22, owned by the
+# fleet's user), not the reference, so a bare `node` probe keeps the old walk; write /usr/local/bin/node.
+# Accepted by design (Viktor 60075 R6-R8, INFO): a script that itself runs the file it gets in argv
+# (`node runner.mjs bad.mjs`) is allowed; a script with a literal import('./bad.mjs') is allowed on main too, so argv
+# data gives no new ability. Not seen (as on main): CDPATH with `cd >/dev/null`, `node lnk/../p.mjs` (node resolves
+# lexically, the gate physically), zsh EQUALS (`node =p.mjs`).
+_NODE_CTX = [None]  # None (no context: the old walk) or [cmd, cwd, verdict or _NODE_UNSET]
+_NODE_UNSET = object()
+NODE_SIMPLE_BAD_RX = re.compile(r'''[;|(){}`$\\'"*?\[\]~<#!\t\n\r\x00-\x08\x0b-\x1f]''')
+NODE_CMD_WORD_RX = re.compile(r'(?:/[\w.+-]+)+/node')  # absolute only (round 4); identity: _node_is_reference_binary
+NODE_REFERENCE = '/usr/local/bin/node'  # root-owned on the fleet's machine (measured 2026-12-02)
+_NODE_REF = [_NODE_UNSET]  # (st_dev, st_ino) of the reference's realpath, None when not measurable
+
+
+def _node_reference_id():
+    if _NODE_REF[0] is _NODE_UNSET:
+        ref = None
+        try:
+            st = os.stat(os.path.realpath(NODE_REFERENCE))
+            if stat.S_ISREG(st.st_mode):
+                ref = (st.st_dev, st.st_ino)
+        except (OSError, ValueError):
+            ref = None
+        _NODE_REF[0] = ref
+    return _NODE_REF[0]
+
+
+def _node_is_reference_binary(word):
+    """card ba187e21 round 4: True = `word` is an absolute path whose realpath is the reference node binary itself."""
+    ref = _node_reference_id()
+    if ref is None or not os.path.isabs(word):
+        return False
+    try:
+        st = os.stat(os.path.realpath(word))
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) == ref
+NODE_REDIR_BARE_RX = re.compile(r'\d*>>?')  # `>`, `>>`, `2>`: the next word is the target
+NODE_REDIR_DUP_RX = re.compile(r'\d*>&(?:\d+|-)')  # `2>&1`, `>&2`, `2>&-`: no file
+NODE_REDIR_GLUED_RX = re.compile(r'\d*>>?([^>&]+)')  # `>o.txt`, `2>err.txt`
+
+
+def _node_simple_call(cmd):
+    """(script word, later words, redirection targets) when cmd is one simple node call (see above), else None."""
+    if len(cmd) > ARGS_WINDOW or NODE_SIMPLE_BAD_RX.search(cmd):
+        return None
+    toks = cmd.split(' ')
+    toks = [t for t in toks if t]
+    if not toks or not NODE_CMD_WORD_RX.fullmatch(toks[0]) or len(toks) > MAX_ARGS or not _node_is_reference_binary(toks[0]):
+        return None
+    words, targets, i = [], [], 1
+    while i < len(toks):
+        t = toks[i]
+        if '>' in t or '&' in t:
+            if NODE_REDIR_DUP_RX.fullmatch(t):
+                i += 1
+                continue
+            if NODE_REDIR_BARE_RX.fullmatch(t):
+                if i + 1 >= len(toks) or '>' in toks[i + 1] or '&' in toks[i + 1]:
+                    return None
+                targets.append(toks[i + 1])
+                i += 2
+                continue
+            g = NODE_REDIR_GLUED_RX.fullmatch(t)
+            if g is None:
+                return None
+            targets.append(g.group(1))
+            i += 1
+            continue
+        words.append(t)
+        i += 1
+    j = 0
+    while j < len(words) and words[j].startswith('-'):
+        if _node_argv_option(words[j]) != 1:
+            return None
+        j += 1
+    if j >= len(words):
+        return None
+    return words[j], words[j + 1:], targets
+
+
+def _node_simple_verdict(cmd, cwd):
+    """True = cmd is one simple node call that runs its literal script file, so its later words are argv data."""
+    if os.environ.get('NODE_OPTIONS'):
+        return False
+    parsed = _node_simple_call(cmd)
+    if parsed is None:
+        return False
+    script, later, targets = parsed
+    if os.path.isabs(script):
+        p = os.path.normpath(script)
+    elif isinstance(cwd, str) and os.path.isabs(cwd):
+        p = os.path.normpath(os.path.join(cwd, script))
+    else:
+        return False
+    try:
+        st = os.lstat(p)
+    except (OSError, ValueError):
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    pc = p.casefold()
+    base = cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None
+    for x in later + targets:
+        if not PLAIN_SCRIPT_RX.fullmatch(x):
+            return False
+        if not os.path.isabs(x) and base is None:
+            return False  # a relative word with no known directory: its path is not known
+        q = os.path.normpath(x if os.path.isabs(x) else os.path.join(base, x))
+        qc = q.casefold()
+        if qc == pc or qc.startswith(pc + '.') or qc.startswith(pc + '/'):
+            return False
+        try:
+            o = os.stat(q)
+        except (OSError, ValueError):
+            continue
+        if (o.st_dev, o.st_ino) == (st.st_dev, st.st_ino):
+            return False
+    return True
+
+
+def _node_script_is_data(word, later):
+    """card ba187e21 round 3: True = this node call is the command's one simple node call and `word` its script, which
+    node runs itself, so the later words are argv data (see _node_simple_verdict). `later` is not read: the verdict
+    comes from the command itself, read once."""
+    ctx = _NODE_CTX[0]
+    if ctx is None:
+        return False
+    cmd, cwd, verdict = ctx
+    if verdict is _NODE_UNSET:
+        verdict = ctx[2] = _node_simple_verdict(cmd, cwd)
+    if not verdict:
+        return False
+    parsed = _node_simple_call(cmd)
+    return parsed is not None and word == parsed[0]
 
 
 # card 8d8298c7 round 3 (Viktor 50674): which words of an interpreter call are RUN, for git's helper rules. The script
@@ -4618,7 +4805,8 @@ def interp_groups(text, expanded=False):
     for m in INTERP_RX.finditer(text):
         python = 'python' in m.group(0).lower()
         name = re.split(r'[\s;&|(){}`\'"/\\]', m.group(0).rstrip('\'"\\'))[-1]
-        argv_data = bool(DATA_ARGV_RX.fullmatch(name)) and not expanded  # still True after a known option; False = the old walk
+        node_argv = bool(NODE_ARGV_RX.fullmatch(name))  # card ba187e21: node's argv is data too (see NODE_ARGV_RX)
+        argv_data = bool(DATA_ARGV_RX.fullmatch(name) or node_argv) and not expanded  # still True after a known option; False = the old walk
         # (expanded: expand() read a VAR=value anywhere in the text as this shell's assignment; the real value may be empty
         # (X=a python3 $X m.py, unset X, a comment) and the script the second word: such a text keeps the old walk)
         rest = text[m.end():m.end() + ARGS_WINDOW]  # a window, not the rest: 6 000 calls x the rest was quadratic
@@ -4846,7 +5034,7 @@ def interp_groups(text, expanded=False):
                 i += 1 if out_redir.group(1) else 2
                 continue
             if argv_data and w.startswith('-'):
-                kind = _argv_option(w, python)
+                kind = _node_argv_option(w) if node_argv else _argv_option(w, python)
                 if kind == 0:
                     argv_data = False  # an option the gate does not know: every word is judged, as before
                 i += 1  # (a -W / -X cluster, kind 2, never gets here: PY_ATTACHED_RX above takes it and its argument)
@@ -4874,8 +5062,11 @@ def interp_groups(text, expanded=False):
                 # the script: the words after it are its arguments (see DATA_ARGV_RX). Only a plain word: an unset
                 # $X or a glob may vanish or become another file (`python3 $X m.py` runs m.py), and a word the
                 # window cut may be longer than what was read
-                if argv_data and PLAIN_SCRIPT_RX.fullmatch(all_words[i]) and not (
-                        clipped and i == len(all_words) - 1):
+                # (card ba187e21: a subcommand word is no script: `node inspect F` runs F)
+                # (card ba187e21 round 2: node only when it runs the word itself, see _node_script_is_data)
+                if argv_data and PLAIN_SCRIPT_RX.fullmatch(all_words[i]) and w not in sub_words and not (
+                        clipped and i == len(all_words) - 1) and (
+                        not node_argv or _node_script_is_data(all_words[i], all_words[i + 1:])):
                     if python:
                         group.append(os.path.join(w, '__main__.py'))  # a directory runs its __main__.py
                         run.add(os.path.join(w, '__main__.py'))
@@ -6261,6 +6452,7 @@ def script_hits(cmd, cwd):
     span = data_heredoc_span(cmd, cwd)
     lx = lex_or_none(cmd)
     _CMD_READ[0] = lx is not None
+    _NODE_CTX[0] = [cmd, cwd, _NODE_UNSET]  # card ba187e21 round 3: the node argv-data verdict, read once per decision
     _OWN_LEXED[0] = 0
     if lx is None:  # the old path (card fae0712e: fail-closed, today's decision)
         text = normalise(blank_span(cmd, span))

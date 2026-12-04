@@ -1137,8 +1137,8 @@ ALLOW += ['s3curity list-k*', "s3curity 'dump-k*'", 's3curity find-certificate -
 BLOCK += ['setopt extendedglob; s3curity dump-keychainn###', 'setopt extendedglob; s3curity dump-keychai(n)###']
 
 
-def run(payload):
-    env = {'PATH': '/usr/bin:/bin'}
+def run(payload, extra_env=None):
+    env = {'PATH': '/usr/bin:/bin', **(extra_env or {})}
     p = subprocess.run([sys.executable, '-I', HOOK], input=payload, capture_output=True, text=True, env=env,
                        timeout=20)
     return p.returncode, p.stderr
@@ -1427,6 +1427,65 @@ def script_cases():
         # register), and a script that only counts its lines
         w('regiszter.jsonl', '{"ts":"11-14","cmd":"' + S + ' find-generic-password -s x -w"}\n')
         w('stat.py', "import sys\nprint(sum(1 for _ in open(sys.argv[1])))\n")
+        # card ba187e21 (Viktor 59828 / 59881): a node probe and two modules under review it takes as its argument:
+        # a wrapper of the binary (the binary path in a constant, the subcommand in a list) and a sandbox profile
+        # builder that denies the binary and passes env's -i (both shapes literal_hit reads as a keychain call)
+        w('probe.mjs', "console.log(process.argv.slice(2).length);\n")
+        w('kt.ts', "export const BIN_PATH = '/usr/bin/" + S + "';\n"
+                   "export function look(run) { return run(['find-generic-password', '-a', 'x', '-s', 'y']); }\n")
+        w('sb.ts', "export const DENY = '(deny process-exec (literal \"/usr/bin/" + S + "\"))';\n"
+                   "export const argv = ['/usr/bin/env', '-i', 'PATH=/usr/bin'];\n")
+        # card ba187e21 round 2 (Viktor 60001 R1/R2): files node RESOLVES a script word to (no file rx: rx.js; a
+        # directory's index.js; a package.json main; a symlinked directory), a preload, an exact file next to its .js
+        kc = open(os.path.join(d, 'kt.ts'), encoding='utf-8').read()
+        for rel in ('rx.js', 'nd/index.js', 'npk/m.js', 'nreal/index.js', 'r.cjs', 'nex.js'):
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            w(rel, kc)
+        w(os.path.join('npk', 'package.json'), '{"main": "m.js"}\n')
+        os.symlink(os.path.join(d, 'nreal'), os.path.join(d, 'nld'))
+        w('nex', 'console.log(1);\n')
+        w('nenv.sh', 'export NODE_OPTIONS=--require=./r.cjs\n')
+        os.symlink(os.path.join(d, 'probe.mjs'), os.path.join(d, 'nlf'))  # a symlink to a regular file
+        # card ba187e21 round 4 (Viktor 60075 R1-R5, Klodel's decision A): the command word must BE the node binary:
+        # the absolute reference (or a path whose realpath is it). A file named node that is a bash script or a symlink
+        # to env / bash, and a bare `node` (resolved on the shell's PATH, which the hook cannot see) keep the old walk.
+        # Without a measurable reference (a runner without /usr/local/bin/node) every node row keeps the old walk.
+        NODE_ABS = '/usr/local/bin/node'
+        REF_OK = os.path.isfile(os.path.realpath(NODE_ABS))
+        w('bad.cjs', '#!/usr/bin/env node\n' + kc)
+        w('A=B', 'x\n')
+        w('ok.sh', 'echo ok\n')
+        for sub in ('fb', 'nfake'):
+            os.makedirs(os.path.join(d, sub))
+        w(os.path.join('fb', 'node'), '#!/bin/bash\nexec ' + NODE_ABS + ' "$2"\n')  # R1: runs its SECOND word
+        w(os.path.join('nfake', 'node'), '#!/bin/bash\nexec ' + NODE_ABS + ' "$2"\n')  # R4: first on the PATH
+        w('node', '#!/bin/bash\nexec ' + NODE_ABS + ' "$2"\n')  # R5: "." on the PATH
+        for rel in ('bad.cjs', 'fb/node', 'nfake/node', 'node'):
+            os.chmod(os.path.join(d, rel), 0o755)
+        os.makedirs(os.path.join(d, 'fe'))
+        os.symlink('/usr/bin/env', os.path.join(d, 'fe', 'node'))  # R2: `fe/node A=B ./bad.cjs` runs bad.cjs
+        os.makedirs(os.path.join(d, 'fs'))
+        os.symlink('/bin/bash', os.path.join(d, 'fs', 'node'))  # R3: `fs/node ok.sh ./bad.cjs`
+        if REF_OK:
+            os.makedirs(os.path.join(d, 'nref'))
+            os.symlink(os.path.realpath(NODE_ABS), os.path.join(d, 'nref', 'node'))  # a link TO the binary is node
+        NA = 0 if REF_OK else 2  # what an absolute-reference row expects
+        # NODE_OPTIONS in the hook's own environment (an agent shell inherits it): the old walk; without it argv data
+        for env, want in (({'NODE_OPTIONS': '--require ./r.cjs'}, 2), ({}, NA)):
+            code, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': NODE_ABS + ' probe.mjs r.cjs'},
+                                      'cwd': d}), env)
+            if code != want:
+                fails.append(f'script: {NODE_ABS} probe.mjs r.cjs with env {env}: want rc {want}, got {code}')
+        # R4 / R5: a fake node first on the PATH, or "." on it: a bare node keeps the old walk whatever the PATH; an
+        # absolute reference does not read the PATH at all
+        for path in (os.path.join(d, 'nfake') + ':' + os.environ.get('PATH', ''), '.:' + os.environ.get('PATH', ''),
+                     os.environ.get('PATH', '')):
+            for cmd, want in (('node probe.mjs kt.ts', 2), ('node probe.mjs bad.cjs', 2),
+                              (NODE_ABS + ' probe.mjs kt.ts', NA)):
+                code, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': d}),
+                              {'PATH': path})
+                if code != want:
+                    fails.append(f'script: {cmd!r} with PATH {path[:40]!r}: want rc {want}, got {code}')
         # card 3bf9a741 (fleet replay 2026-11-21): a script file read line by line for xargs. A harmless list of many
         # xargs rows (data commands, a quote that a Python string leaves open at the line's end, a one-line heredoc
         # written with \n escapes, an xargs no | stands right before below many pipelines) runs nothing; the same
@@ -1621,6 +1680,104 @@ def script_cases():
             # source, bash, ruby -r, perl -I, an unknown python flag and stdin keep the old walk (every file judged)
             ('python3 -I measure.py regiszter.jsonl', d),
             ('node -r ./measure.py stat.py', d),
+            # card ba187e21: a file node itself runs is judged as before, and so is every word after an option the
+            # node rule does not list (the test runner runs every operand; a preload runs; a separate value)
+            ('node kt.ts', d),
+            ('node --experimental-strip-types sb.ts', d),
+            ('/usr/local/bin/node --no-warnings --disable-warning=ExperimentalWarning kt.ts', d),
+            ('node --test kt.ts', d),
+            ('node --test probe.mjs kt.ts', d),
+            ('node --no-warnings --test probe.mjs sb.ts', d),
+            ('node -r ./kt.ts probe.mjs', d),
+            ('node --require ./kt.ts probe.mjs', d),
+            ('node --import=./kt.ts probe.mjs', d),
+            ('node --no-warnings --import ./kt.ts probe.mjs', d),
+            ('node --env-file x probe.mjs kt.ts', d),
+            ('node --env-file=x probe.mjs kt.ts', d),  # an attached value of an option the rule does not list
+            ('node --disable-warning X probe.mjs kt.ts', d),  # the value apart: the gate cannot tell it is no script
+            ('node --disable-warning= probe.mjs kt.ts', d),  # an empty `=` value is not the listed form
+            ('node --frob probe.mjs kt.ts', d),
+            ('node -- probe.mjs kt.ts', d),
+            ('node inspect kt.ts', d),  # a subcommand word is no script: node inspect runs kt.ts
+            ('node $X probe.mjs kt.ts', d),
+            ('node *.nope probe.mjs kt.ts', d),
+            ('bun probe.mjs kt.ts', d),
+            ('tsx probe.mjs kt.ts', d),
+            ('deno run probe.mjs kt.ts', d),
+            # card ba187e21 round 2 (Viktor 60001 R1): node resolves the script word itself; the argv-data reading
+            # holds only for an existing regular file at the literal path, so these keep the old walk
+            ('node rx rx.js', d),  # no file rx: node runs rx.js
+            ('node nd nd/index.js', d),  # a directory: its index.js
+            ('node npk npk/m.js', d),  # package.json main
+            ('node nld nld/index.js', d),  # a symlink to a directory
+            ('node nld nreal/index.js', d),
+            ('env node rx rx.js', d),
+            ("bash -c 'node rx rx.js'", d),
+            ('NODE rx rx.js', d),
+            ('node --no-warnings rx ./rx.js > out.txt 2>&1', d),
+            ('rm nex; node nex nex.js', d),  # an exact file next to its .js: the command may remove it first
+            ('node nex nex.js', d),  # (so this stays a block, as on main: a word node could resolve the script to)
+            ('cd nowhere && node probe.mjs kt.ts', d),  # the script word is no file in every directory
+            ('node nlf kt.ts', d),  # a symlink, even to a regular file: lstat, no literal file
+            ('pushd nd && node ' + d + '/nex ../nex.js', d),  # an unknown directory: ../nex.js may be what node runs
+            # R2: a NODE_OPTIONS preload anywhere in the command, or a file that may set it
+            ("NODE_OPTIONS='-r ./r.cjs' node probe.mjs ./r.cjs", d),
+            ('export NODE_OPTIONS=--require=./r.cjs; node probe.mjs ./r.cjs', d),
+            ('export NODE_OPTIONS=--require=./r.cjs\nnode probe.mjs ./r.cjs', d),
+            ('NODE_OPTIONS="--import ./r.cjs" node probe.mjs r.cjs', d),
+            ('env NODE_OPTIONS=--require=./r.cjs node probe.mjs r.cjs', d),
+            ('source nenv.sh; node probe.mjs r.cjs', d),
+            ('. ./nenv.sh && node probe.mjs r.cjs', d),
+            ('BASH_ENV=nenv.sh bash -c "node probe.mjs r.cjs"', d),
+            # card ba187e21 round 3 (Viktor 60032): only ONE simple node call keeps the argv-data reading. A chain, a
+            # cd, a $, a quote or an assignment keeps the old walk (the family A/B/D/R shapes of the independent probe)
+            ('K=' + d + '; node ' + d + '/probe.mjs $K/kt.ts', d),
+            ('cd ' + d + '/nd && node ' + d + '/probe.mjs ../kt.ts', d),
+            ('mkdir -p ' + d + '/run1 && cd ' + d + '/run1 && /usr/local/bin/node --experimental-strip-types ' + d
+             + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d + '/out.txt 2>' + d + '/err.txt; echo rc=$?', d),
+            ('node probe.mjs kt.ts &1', d),
+            # A: the script file replaced after the decision, in the same command (case, ./ and $ target included)
+            ('cp kt.ts probe.mjs; node probe.mjs kt.ts', d),
+            ('mv kt.ts probe.mjs && node probe.mjs kt.ts', d),
+            ('{ cp kt.ts probe.mjs; }; node probe.mjs kt.ts', d),
+            ('false || cp kt.ts ./PROBE.MJS; node probe.mjs kt.ts', d),
+            ('ln -sf kt.ts probe.mjs\nnode probe.mjs kt.ts', d),
+            ('T=probe.mjs; cp kt.ts $T; node probe.mjs kt.ts', d),
+            # B: NODE_OPTIONS / BASH_ENV whose name does not stand in one piece, or comes from a substitution
+            ('export NODE_OPT\\IONS=--require=./r.cjs; node probe.mjs r.cjs', d),
+            ('typeset -x NODE_OPT"IONS"=--require=./r.cjs; node probe.mjs r.cjs', d),
+            ('export $(cat nenv.sh); node probe.mjs r.cjs', d),
+            ('eval "export NODE_""OPTIONS=--require=./r.cjs"; node probe.mjs r.cjs', d),
+            ('set -a; \\. ./nenv.sh; node probe.mjs r.cjs', d),
+            ('env "BASH_E""NV=./nenv.sh" bash -c "node probe.mjs r.cjs"', d),
+            # D: a directory change cd_bases does not follow
+            ('CDPATH=' + d + ' cd nd; node ../probe.mjs ../kt.ts', d),
+            ('export HOME=' + d + '; cd ~; node probe.mjs kt.ts', d),
+            # R: a case variant of a path node resolves the script to (a case-insensitive volume)
+            ('node nex NEX.JS', d),
+            ('node nex Nex.js', d),
+            ('node ' + d + '/nex ' + d + '/NEX.js', d),
+            # round 3 mutation round (Kernel): the command word is node itself, not a path or a case variant
+            ('./node probe.mjs kt.ts', d),
+            ('NODE probe.mjs kt.ts', d),
+            ('nd/node probe.mjs kt.ts', d),
+            # an option's attached value is guarded only by the whole-command character check (the first two run kt.ts)
+            ('node --disable-warning=x;cp\tkt.ts\tprobe.mjs;node probe.mjs kt.ts', d),
+            ('node --disable-warning=x\ncp\tkt.ts\tprobe.mjs\nnode probe.mjs kt.ts', d),
+            ('node --disable-warning=x;node probe.mjs kt.ts', d),
+            ('node --disable-warning=x|node probe.mjs kt.ts', d),
+            ('node --disable-warning=$X probe.mjs kt.ts', d),
+            ('node --disable-warning=x\nnode probe.mjs kt.ts', d),
+            # a quote anywhere keeps the old walk; a later word is one plain word
+            ("node probe.mjs kt.ts 'x'", d),
+            ('node probe.mjs kt.ts "x"', d),
+            ('node probe.mjs kt.ts a^b', d),
+            ('node probe.mjs kt.ts ; cp kt.ts probe.mjs ; node probe.mjs kt.ts', d),
+            ('node probe.mjs kt.ts | cp kt.ts probe.mjs | node probe.mjs kt.ts', d),
+            ('node probe.mjs kt.ts $(cp kt.ts probe.mjs) x', d),
+            # still a block, as for python (card 10624d73 r1, Viktor): $K used in more than one command of a chain is
+            # no trusted expansion, so the old walk judges every word (write the paths literally)
+            ('K=' + d + '; cd $K && node $K/probe.mjs $K/kt.ts', d),
             ('source runner.sh measure.py', d),
             ('bash runner.sh measure.py', d),
             ('python3 --foo stat.py measure.py', d),
@@ -3291,6 +3448,7 @@ def script_cases():
             ('python3 -Xdev stat.py measure.py', d),
             ('python3 -W measure.py stat.py', d),  # a warning filter, never run
             ('python3 stat.py measure.py', d),  # Viktor 43235 B/C: the same boundary as a path in the script
+            # card ba187e21: the node rows that allow are node_ok below (they need the reference binary)
             # card 10624d73 (the price of Viktor 43324 LELET 1 won back): a plain top-level assignment before the use
             # is what bash does, so the words after the script are its argv again (the fleet's measuring forms)
             ('X=stat.py; python3 $X ./measure.py', d),
@@ -3922,6 +4080,47 @@ def script_cases():
             # the _CMD_READ guard of the substitution fail-closed survived)
             ('C=\'export -- A=1; /usr/bin/printenv A\'; echo "bash $(/bin/bash -c "$C") zsh $(/bin/zsh -c "$C")"', d),
         ]
+        # card ba187e21 round 4: a bare node now keeps the old walk, so every block row with a node word is ALSO a block
+        # row with the absolute reference in its place: the round 1-3 checks (one simple call, options, the script's
+        # identity and its resolution, NODE_OPTIONS) must hold where the argv-data reading can apply
+        import re as _re
+        block += [(v, c) for v, c in ((_re.sub(r'(?<![\w/.-])node(?=[ \t\n])', NODE_ABS, cmd), c) for cmd, c in list(block))
+                  if v != cmd]
+        # card ba187e21 (Klodel 59907; Viktor 59828, 59881): node's words after its plain script are its argv too, when
+        # the command word is the node binary itself (round 4: the absolute reference, or a link whose realpath is it)
+        node_ok = [
+            (NODE_ABS + ' probe.mjs kt.ts', d),
+            (NODE_ABS + ' probe.mjs sb.ts', d),
+            (NODE_ABS + ' --experimental-strip-types probe.mjs run1 sb.ts', d),
+            (NODE_ABS + ' --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
+            (NODE_ABS + ' --max-old-space-size=2048 --enable-source-maps probe.mjs kt.ts', d),
+            (NODE_ABS + ' probe.mjs -r kt.ts --test sb.ts', d),  # after the script: its argv, node reads no option there
+            (NODE_ABS + ' probe.mjs kt.ts > out.txt 2>&1', d),
+            (NODE_ABS + ' probe.mjs kt.ts >> out.txt 2>&- >&2', d),
+            (NODE_ABS + ' probe.mjs rx.js', d),  # card ba187e21 round 2: the script is a regular file, rx.js its argv
+            # Viktor 59828's run as ONE simple call with literal paths and both redirections (round 3: a chain, a cd or
+            # a $ keeps the old walk, see the block rows)
+            (NODE_ABS + ' --experimental-strip-types ' + d + '/probe.mjs ' + d + '/run1 ' + d + '/sb.ts > ' + d
+             + '/out.txt 2>' + d + '/err.txt', d),
+        ] + ([(d + '/nref/node probe.mjs kt.ts', d)] if REF_OK else [])
+        if REF_OK:
+            allow += node_ok
+        else:
+            block += node_ok
+        block += [
+            # round 4: a bare node is resolved on the shell's PATH, which the hook cannot see: the old walk
+            ('node probe.mjs kt.ts', d),
+            ('node probe.mjs sb.ts', d),
+            ('node --no-warnings --disable-warning=ExperimentalWarning probe.mjs kt.ts', d),
+            ('node probe.mjs kt.ts > out.txt 2>&1', d),
+            ('node probe.mjs rx.js', d),
+            # R1-R3 (Viktor 60075): a file named node that is not the node binary
+            (d + '/fb/node probe.mjs bad.cjs', d),  # a bash script running its second word
+            (d + '/fe/node A=B ./bad.cjs', d),  # a symlink to /usr/bin/env: env runs ./bad.cjs (node shebang)
+            (d + '/fs/node ok.sh ./bad.cjs', d),  # a symlink to /bin/bash
+            (d + '/fb/node probe.mjs kt.ts', d),
+            (d + '/nfake/node probe.mjs kt.ts', d),
+        ]
         # card 00c714ea r2 (Viktor 49408 LOW 1, locale-order): the shells' first match of ?a.py is _a.py where the
         # locale sorts it first; a runner without such a locale (en_US / hu_HU not installed) has no row to pin
         import locale
@@ -4431,7 +4630,11 @@ def script_cases():
         timed = [
             ('python3 x ; echo ' + '=/' * 50000, 0),
             ('python3 x ; echo ' + '=' * 100000, 0),
-            ('node x ' + '=/' * 50000, 2),  # python3: x is the script, the rest data (31045f4d)
+            # card ba187e21 round 3 (Viktor 60032 T3: alternating scripts, 102 KB, 6.22 s on the round-2 head): the
+            # node argv-data verdict is read once per decision, not once per node call
+            ('node probe.mjs kt.ts ; tsx stat.py x ; ' * 2600, 2),
+            ('node probe.mjs ' + 'a ' * 60, 0),
+            ('tsx x ' + '=/' * 50000, 2),  # python3 (31045f4d), node (ba187e21): x is the script, the rest data
             ('python3 x ' + '=/' * 60000 + ' ; ' + S + ' dump-keychain', 2),
             ('python3 eq.py', 0), ('python3 eqs.py', 0), ('node min.js', 0), ('python3 big.py', 2),
             # card af12091a: every call of a long line looks for its own command end; Viktor's Q1 read up to the line
@@ -4482,7 +4685,7 @@ def script_cases():
             ('python3 ' + '-B ' * 64 + 'measure.py', d),
             ('node ' + '-B ' * 12 + 'measure.py ' + 'a ' * 60, d),
             ('python3 ' + 'A' * 5000 + ' measure.py', d),
-            ('node list.py ' + ' '.join(f'a{i}' for i in range(64)), d),  # python3: argv data (31045f4d)
+            ('tsx list.py ' + ' '.join(f'a{i}' for i in range(64)), d),  # python3, node: argv data (31045f4d, ba187e21)
             ('cat ' + 'x ' * 70 + 'measure.py | python3', d),
             ('cat ' + 'x ' * 64 + 'list.py | python3', d),  # 65 words
             ('python3 ' + 'A' * 4096, d),  # one char past the window
@@ -4493,7 +4696,7 @@ def script_cases():
             if code != 2 or 'script-too-many-args' not in err:
                 fails.append(f'script: past MAX_ARGS/ARGS_WINDOW should block (got {code}): {cmd[:60]!r}')
         # Viktor 41790 INFO 3: the message says why (the word count and the limit, or the window)
-        _, err = bash_in('node list.py ' + ' '.join(f'a{i}' for i in range(69)), d)
+        _, err = bash_in('tsx list.py ' + ' '.join(f'a{i}' for i in range(69)), d)
         if '70 szó' not in err or 'MAX_ARGS 64' not in err:
             fails.append(f'script: too-many-args message should name 70 words and MAX_ARGS 64: {err[:200]!r}')
         _, err = bash_in('python3 ' + 'A' * 5000, d)
@@ -4518,7 +4721,7 @@ def script_cases():
                 fails.append(f'script: source too-many-args message should say why: {err[:200]!r}')
         # past MAX_TRIES on the sourced file itself: blocks, not "no file, skip the rest" (32 directories x 124
         # missing words + 1 = 4000 lookups, so runner.sh's first lookup crosses 4000)
-        code, err = bash_in('cd a && ' * 31 + ' ; '.join('node ' + ' '.join(f'm{j}' for j in range(62))
+        code, err = bash_in('cd a && ' * 31 + ' ; '.join('tsx ' + ' '.join(f'm{j}' for j in range(62))
                                                           for _ in range(2)) + ' ; python3 mx ; source runner.sh measure.py', d)
         if code != 2 or 'script-too-many' not in err:
             fails.append(f'script: past MAX_TRIES on a sourced file should block (got {code})')
@@ -4534,7 +4737,7 @@ def script_cases():
             # bash as an interpreter whose words run past the window: script-too-many-args, as on 980fb40a
             ('bash ' * 30000, 2), ('bash' + ' -o x' * 20000 + " -c 'a'", 2), ("watch" + " -x" * 30000 + " 'a'", 0), ('tmux new ' * 20000 + "'", 0),
             ('sh -c "' * 20000, 0), ('bash' + " -c 'a'" * 30000, 0), ('watch -x -x -x -x -x ' * 20000 + "'", 0), ('bash -c -o pipefail ' + "'a' " * 20000, 0), ('do shell script \\' * 20000, 0),
-            ('do shell script ' * 10000, 0), ('os.system(' * 20000, 0), ('"node" ' * 20000, 2),  # past MAX_ARGS: blocks, fast
+            ('do shell script ' * 10000, 0), ('os.system(' * 20000, 0), ('"tsx" ' * 20000, 2),  # past MAX_ARGS: blocks, fast
             # card fae0712e: the lexer's bounds (LEX_MAX_SUBSTS, LEX_MAX_WORK). Just inside them the lexer path runs
             # (and masks the data command's quotes), past them the old path; both fast. 64 nested unclosed `f(` before
             # 10 000 chars took 2.5 s in segments_of() unbounded, 1 000 x `f(` 255 s.
@@ -4567,7 +4770,7 @@ def script_cases():
                 fails.append(f'script: payload padding {cmd[:24]!r}: want rc {want} under 2 s, got {code} in {took:.1f} s')
         # Viktor 41756 INFO 4 (s1): past MAX_TRIES (4000) path lookups the gate blocks. 31 directories x 3 calls x
         # 60 missing words = 5580 lookups, no file found anywhere.
-        code, err = bash_in('cd a && ' * 30 + ' ; '.join('node ' + ' '.join(f'm{j}' for j in range(60))
+        code, err = bash_in('cd a && ' * 30 + ' ; '.join('tsx ' + ' '.join(f'm{j}' for j in range(60))
                                                           for _ in range(3)), d)
         if code != 2 or 'script-too-many' not in err:
             fails.append(f'script: past MAX_TRIES lookups should block (got {code})')
