@@ -77,11 +77,16 @@ FROM="${1:?from required}"; TO="${2:?to required}"; C="${3:?content required (or
 #   - only when reading the shared token fails with a PERMISSION error (EPERM/EACCES). A missing token (ENOENT) or any
 #     other error stays the old FAIL: no silent switch;
 #   - the path is fixed: <repo>/agents/<from>/.claude-config/agent-api-key, the file the dashboard writes at the
-#     agent's start (src/web/agent-key-provision.ts); <from> must be a canonical agent id. No environment variable or
-#     extra argument can name another file. A wrong <from> cannot borrow another agent's key: the profile refuses
-#     every other agent's key file, and the server accepts a key's message only with from = the key's agent;
+#     agent's start (src/web/agent-key-provision.ts). No environment variable or extra argument can name another file;
+#   - the script checks the source itself (review Viktor 60506), the profile is the second layer: <from> is matched
+#     as a WHOLE string (a newline cannot hide a second line), the key file is a regular file opened without
+#     following a final link, and its resolved path must equal the expected path under the resolved repo root, so a
+#     link anywhere on the way (the key, the .claude-config or the agent folder) is a FAIL. Calling this script
+#     through a link to it still works: the root is resolved first. The server also accepts a key's message only
+#     with from = the key's agent;
 #   - never back to the shared token, and no silent success: a missing own key is a FAIL.
-# Without a profile the shared token is readable, so nothing here runs and the old path is unchanged.
+# On every path (shared, explicit, own) an empty token is a FAIL: nothing is sent with an empty Bearer.
+# Without a profile the shared token is readable, so the own-key part does not run and the old path is unchanged.
 token_read_error() {
   python3 -I -c '
 import sys
@@ -96,18 +101,41 @@ except OSError:
 else:
     print("OK")' "$1" 2>/dev/null || echo "OTHER"
 }
+# read_own_key <base> <from>: prints the own key file's content, or nothing with exit 1 (the reason on stderr).
+read_own_key() {
+  python3 -I -c '
+import os, re, stat, sys
+base, frm = sys.argv[1], sys.argv[2]
+if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", frm, re.ASCII):
+    sys.stderr.write("from is not a canonical agent id\n"); sys.exit(1)
+path = os.path.join(base, "agents", frm, ".claude-config", "agent-api-key")
+want = os.path.join(os.path.realpath(base), "agents", frm, ".claude-config", "agent-api-key")
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+except OSError as e:
+    sys.stderr.write("the own agent key is not readable (%s)\n" % type(e).__name__); sys.exit(1)
+with os.fdopen(fd, "rb") as fh:
+    if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+        sys.stderr.write("the own agent key is not a regular file\n"); sys.exit(1)
+    if os.path.realpath(path) != want:
+        sys.stderr.write("the own agent key path goes through a link\n"); sys.exit(1)
+    data = fh.read(4096)
+sys.stdout.write(data.decode("ascii", "replace"))' "$1" "$2"
+}
 if [ -z "${MARVEEN_TOKEN_FILE:-}" ] && [ "$(token_read_error "$TOKEN_FILE")" = "PERMISSION" ]; then
-  if ! printf '%s' "$FROM" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,63}$'; then
-    echo "FAIL: the shared token is refused (sandbox) and from '$FROM' is not a canonical agent id"; exit 1
-  fi
   OWN_KEY="$BASE/agents/$FROM/.claude-config/agent-api-key"
-  if [ "$(token_read_error "$OWN_KEY")" != "OK" ]; then
-    echo "FAIL: the shared token is refused (sandbox) and the own agent key is not readable at $OWN_KEY"; exit 1
+  if ! TOKEN="$(read_own_key "$BASE" "$FROM" 2>/dev/null)"; then
+    WHY="$(read_own_key "$BASE" "$FROM" 2>&1 >/dev/null | head -1)"
+    echo "FAIL: the shared token is refused (sandbox) and the own agent key cannot be used: ${WHY:-unknown} (from '$FROM')"; exit 1
   fi
   TOKEN_FILE="$OWN_KEY"
+else
+  [ -r "$TOKEN_FILE" ] || { echo "FAIL: no token file at $TOKEN_FILE"; exit 1; }
+  TOKEN="$(cat "$TOKEN_FILE" 2>/dev/null)"
 fi
-[ -r "$TOKEN_FILE" ] || { echo "FAIL: no token file at $TOKEN_FILE"; exit 1; }
-TOKEN="$(cat "$TOKEN_FILE")"
+if [ -z "${TOKEN//[[:space:]]/}" ]; then
+  echo "FAIL: the token at $TOKEN_FILE is empty or not a readable file; nothing is sent"; exit 1
+fi
 
 # --- Homoglyph gate, BEFORE the payload is built (MSGGATE924) --------------
 # On the RAW text, not on the JSON: json.dumps escapes a Cyrillic letter into

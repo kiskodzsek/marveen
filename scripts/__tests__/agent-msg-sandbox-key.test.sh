@@ -89,8 +89,43 @@ for bad in 'Radar' '../kernel' 'radar/../kernel' '-radar' 'radar x' ''; do
   ok "from '$bad': FAIL, nothing sent" "$([ "$RC" != 0 ] && [ -z "$AUTH" ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
 done
 
+# 5b. a newline in from (review Viktor 60506 class 1): the id is matched as a WHOLE string, so a folder whose name
+# holds a newline -- a real one with its own key file, or a link to another agent's folder -- is never used
+NL=$'\n'
+for bad in "radar${NL}x" "radar${NL}" "${NL}radar" "Radar${NL}radar" "dave${NL}kernel"; do
+  r="$(mkroot "n$N")"; shared_denied "$r"; ownkey "$r" kernel 'kernel-key'; ownkey "$r" radar 'radar-own-key'
+  if [ "$bad" = "dave${NL}kernel" ]; then ln -s "$r/agents/kernel" "$r/agents/$bad"; else ownkey "$r" "$bad" 'newline-folder-key'; fi
+  send "$r" "$bad"
+  ok "from with a newline ($(printf '%s' "$bad" | tr '\n' '|')): FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+done
+
+# 5c. a link on the own key's way (class 2): the key file, the .claude-config folder or the agent folder pointing at
+# another agent's key -> FAIL, nothing sent
+for shape in key-file config-dir agent-dir; do
+  r="$(mkroot "l$shape")"; shared_denied "$r"; ownkey "$r" kernel 'kernel-key'
+  case "$shape" in
+    key-file) mkdir -p "$r/agents/radar/.claude-config"; ln -s "$r/agents/kernel/.claude-config/agent-api-key" "$r/agents/radar/.claude-config/agent-api-key" ;;
+    config-dir) mkdir -p "$r/agents/radar"; ln -s "$r/agents/kernel/.claude-config" "$r/agents/radar/.claude-config" ;;
+    agent-dir) ln -s "$r/agents/kernel" "$r/agents/radar" ;;
+  esac
+  send "$r" radar
+  ok "a link on the own key's way ($shape): FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && printf '%s' "$OUT" | grep -q 'through a link\|not readable' && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+done
+
+# 5d. an empty or whitespace-only own key (class 3) -> FAIL, no empty Bearer
+for empty in '' '   '; do
+  r="$(mkroot "y$N")"; shared_denied "$r"; ownkey "$r" radar "$empty"
+  send "$r" radar
+  ok "own key empty ('$empty'): FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && printf '%s' "$OUT" | grep -q 'empty' && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+done
+
+# 5e. the helper called through a link to the install root still finds the own key (the root is resolved)
+r="$(mkroot s)"; shared_denied "$r"; ownkey "$r" radar 'radar-own-key'; ln -s "$r" "$T/alias-s"
+send "$T/alias-s" radar
+ok "called through a linked install root: own key used" "$([ "$RC" = 0 ] && [ "$AUTH" = 'Authorization: Bearer radar-own-key' ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+
 else
-  for c in "permission error + own key: sent with the own key" "permission error, no own key: FAIL" "only another agent's key: FAIL" "own key unreadable: FAIL" "non-canonical from: FAIL (6 shapes)"; do
+  for c in "permission error + own key: sent with the own key" "permission error, no own key: FAIL" "only another agent's key: FAIL" "own key unreadable: FAIL" "non-canonical from: FAIL (6 shapes)" "newline in from: FAIL (5 shapes)" "link on the own key's way: FAIL (3 shapes)" "empty own key: FAIL (2 shapes)" "linked install root: own key used"; do
     skip "$c" "a sandbox profile refuses creating the fake key and token files here"
   done
 fi
@@ -107,12 +142,26 @@ printf 'explicit-ok\n' > "$T/ok-tok"
 send "$r" radar MARVEEN_TOKEN_FILE="$T/ok-tok"
 ok "explicit readable token file: used as given" "$([ "$RC" = 0 ] && [ "$AUTH" = 'Authorization: Bearer explicit-ok' ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH'"
 
+# 7b. explicit token file empty, whitespace-only, or a directory -> FAIL, no empty Bearer (review Viktor 60506 class 3)
+printf '' > "$T/empty-tok"; printf '  \n\n' > "$T/blank-tok"; mkdir -p "$T/dir-tok"
+for f in "$T/empty-tok" "$T/blank-tok" "$T/dir-tok"; do
+  send "$r" radar MARVEEN_TOKEN_FILE="$f"
+  ok "explicit token $(basename "$f"): FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && printf '%s' "$OUT" | grep -q 'empty' && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+done
+
 # Cases that need a READABLE or a MISSING shared token: impossible under a profile that refuses the name.
 if [ "$CAN_FAKE" = 1 ]; then
   # 8. shared readable -> the shared token, the own key ignored (the old path, unchanged)
   r="$(mkroot g)"; printf 'shared-token\n' > "$r/store/.dashboard-token"; ownkey "$r" radar 'radar-own-key'
   send "$r" radar
   ok "shared token readable: used, own key ignored" "$([ "$RC" = 0 ] && [ "$AUTH" = 'Authorization: Bearer shared-token' ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH'"
+  # 8b. shared token an empty file or a directory -> FAIL, no empty Bearer (on the base these sent "Bearer ")
+  r="$(mkroot g2)"; : > "$r/store/.dashboard-token"; ownkey "$r" radar 'radar-own-key'
+  send "$r" radar
+  ok "shared token empty file: FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+  r="$(mkroot g3)"; mkdir "$r/store/.dashboard-token"; ownkey "$r" radar 'radar-own-key'
+  send "$r" radar
+  ok "shared token a directory: FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
   # 9. shared MISSING (ENOENT) -> the old FAIL, no switch to the own key
   r="$(mkroot h)"; ownkey "$r" radar 'radar-own-key'
   send "$r" radar
@@ -120,6 +169,7 @@ if [ "$CAN_FAKE" = 1 ]; then
 else
   skip "shared token readable: used, own key ignored" "a sandbox profile refuses the name .dashboard-token here"
   skip "shared token missing: old FAIL, own key unused" "a sandbox profile refuses the name .dashboard-token here"
+  skip "shared token empty file or directory: FAIL (2 shapes)" "a sandbox profile refuses the name .dashboard-token here"
 fi
 
 echo "---"; echo "$((N-FAILS))/$N passed, $SKIPS skipped"
