@@ -79,7 +79,8 @@ FROM="${1:?from required}"; TO="${2:?to required}"; C="${3:?content required (or
 #   - the path is fixed: <repo>/agents/<from>/.claude-config/agent-api-key, the file the dashboard writes at the
 #     agent's start (src/web/agent-key-provision.ts). No environment variable or extra argument can name another file;
 #   - the script checks the source itself (review Viktor 60506), the profile is the second layer: <from> is matched
-#     as a WHOLE string (a newline cannot hide a second line), the key file is a regular file opened without
+#     as a WHOLE string (a newline cannot hide a second line), the key file is a regular file with ONE name (a hard
+#     link to another agent's key has two), at most 4096 bytes (a longer file's head is never sent), opened without
 #     following a final link, and its resolved path must equal the expected path under the resolved repo root, so a
 #     link anywhere on the way (the key, the .claude-config or the agent folder) is a FAIL. Calling this script
 #     through a link to it still works: the root is resolved first. The server also accepts a key's message only
@@ -115,11 +116,16 @@ try:
 except OSError as e:
     sys.stderr.write("the own agent key is not readable (%s)\n" % type(e).__name__); sys.exit(1)
 with os.fdopen(fd, "rb") as fh:
-    if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+    st = os.fstat(fh.fileno())
+    if not stat.S_ISREG(st.st_mode):
         sys.stderr.write("the own agent key is not a regular file\n"); sys.exit(1)
+    if st.st_nlink != 1:
+        sys.stderr.write("the own agent key file has another name too (a hard link)\n"); sys.exit(1)
     if os.path.realpath(path) != want:
         sys.stderr.write("the own agent key path goes through a link\n"); sys.exit(1)
-    data = fh.read(4096)
+    data = fh.read(4097)
+if len(data) > 4096:
+    sys.stderr.write("the own agent key file is too long\n"); sys.exit(1)
 sys.stdout.write(data.decode("ascii", "replace"))' "$1" "$2"
 }
 if [ -z "${MARVEEN_TOKEN_FILE:-}" ] && [ "$(token_read_error "$TOKEN_FILE")" = "PERMISSION" ]; then

@@ -112,6 +112,15 @@ for shape in key-file config-dir agent-dir; do
   ok "a link on the own key's way ($shape): FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && printf '%s' "$OUT" | grep -q 'through a link\|not readable' && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
 done
 
+# 5c2. the own key a hard link to another agent's key, or longer than 4096 bytes (review Viktor 60550) -> FAIL
+r="$(mkroot hl)"; shared_denied "$r"; ownkey "$r" kernel 'kernel-key'; mkdir -p "$r/agents/radar/.claude-config"
+ln "$r/agents/kernel/.claude-config/agent-api-key" "$r/agents/radar/.claude-config/agent-api-key"
+send "$r" radar
+ok "own key a hard link to another agent's key: FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && printf '%s' "$OUT" | grep -q 'hard link' && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+r="$(mkroot big)"; shared_denied "$r"; ownkey "$r" radar "radar-own-key$(printf 'x%.0s' $(seq 1 5000))"
+send "$r" radar
+ok "own key file longer than 4096 bytes: FAIL, nothing sent" "$([ "$RC" = 1 ] && [ -z "$AUTH" ] && printf '%s' "$OUT" | grep -q 'too long' && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
+
 # 5d. an empty or whitespace-only own key (class 3) -> FAIL, no empty Bearer
 for empty in '' '   '; do
   r="$(mkroot "y$N")"; shared_denied "$r"; ownkey "$r" radar "$empty"
@@ -125,7 +134,7 @@ send "$T/alias-s" radar
 ok "called through a linked install root: own key used" "$([ "$RC" = 0 ] && [ "$AUTH" = 'Authorization: Bearer radar-own-key' ] && echo 0 || echo 1)" "rc=$RC auth='$AUTH' out=$OUT"
 
 else
-  for c in "permission error + own key: sent with the own key" "permission error, no own key: FAIL" "only another agent's key: FAIL" "own key unreadable: FAIL" "non-canonical from: FAIL (6 shapes)" "newline in from: FAIL (5 shapes)" "link on the own key's way: FAIL (3 shapes)" "empty own key: FAIL (2 shapes)" "linked install root: own key used"; do
+  for c in "permission error + own key: sent with the own key" "permission error, no own key: FAIL" "only another agent's key: FAIL" "own key unreadable: FAIL" "non-canonical from: FAIL (6 shapes)" "newline in from: FAIL (5 shapes)" "link on the own key's way: FAIL (3 shapes)" "empty own key: FAIL (2 shapes)" "own key a hard link or too long: FAIL (2 shapes)" "linked install root: own key used"; do
     skip "$c" "a sandbox profile refuses creating the fake key and token files here"
   done
 fi
