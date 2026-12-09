@@ -9,7 +9,9 @@ sent comes back. Parked items (<file>.hiba.jsonl, written when the block was not
   python3 -I scripts/este-blokk-drain.py
   -> {"tetelek": [...], "parkolt": [...], "hibas_fajl": false, "olvashatatlan_sor": 0}
 
-A copy of the last drain stays in <file>.utolso-drain.json. Exit 0; 1 on an error (the block is then unchanged).
+A copy of the last drain stays in <file>.utolso-drain.json. Exit 0; 1 on an error (the block is then unchanged);
+2 on ANY argument (usage on stderr, nothing drained): on 2026-12-09 a "--help" run emptied the live block of
+4 items, because the arguments were ignored (Klodel 62919; restored from .utolso-drain.json).
 """
 import json
 import os
@@ -19,7 +21,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib
 import este_blokk  # noqa: E402
 
 
-def main():
+USAGE = 'usage: python3 -I scripts/este-blokk-drain.py   (takes no arguments; it empties the evening block)'
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv:  # any argument, --help too: refuse BEFORE touching the block
+        print(USAGE, file=sys.stderr)
+        return 2
     try:
         out = este_blokk.drain()
     except Exception as e:
