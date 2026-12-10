@@ -260,7 +260,11 @@ export function launchdOpsDecision(seg, opts = {}) {
   // bootstrap: the plist must be <home>/Library/LaunchAgents/<label>.plist, an
   // approved label, a regular file (no symlink) with an approved sha256.
   const home = opts.home ?? homedir()
-  const given = m[2].startsWith('~/') ? join(home, m[2].slice(2)) : m[2]
+  // Plain concatenation, never join/normalize (Viktor 63119 MEDIUM): join drops "lnk/.." as text, but the kernel
+  // resolves the link BEFORE the "..", so "~/lnk/../Library/LaunchAgents/<label>.plist" passed the hash check on the
+  // approved file while launchctl opened another one. Unnormalized, the exact comparison below refuses every "..",
+  // "//", "./" and trailing-slash form, as the absolute branch already did.
+  const given = m[2].startsWith('~/') ? `${home}/${m[2].slice(2)}` : m[2]
   const label = basename(given).replace(/\.plist$/, '')
   if (!LAUNCHD_BOOT_LABELS.has(label) || given !== join(home, 'Library', 'LaunchAgents', `${label}.plist`)) return { allowed: false }
   const sha = sha256OfRegularFile(given)
