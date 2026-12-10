@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.bubek.health</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/klodel/Library/Application Support/bubek/runtime/node-22.23.5-darwin-arm64/bin/node</string>
+    <string>--disable-warning=ExperimentalWarning</string>
+    <string>/Users/klodel/Library/Application Support/bubek/app-6f5458116767/ops/health-watch/health-watch.ts</string>
+    <string>--port</string>
+    <string>8460</string>
+    <string>--label</string>
+    <string>local.bubek</string>
+    <string>--app-dir</string>
+    <string>/Users/klodel/Library/Application Support/bubek/app-6f5458116767</string>
+    <string>--tree</string>
+    <string>6f545811676764374bfc249b2c21b865dd4891d9</string>
+    <string>--plist</string>
+    <string>/Users/klodel/Library/LaunchAgents/local.bubek.plist</string>
+    <string>--plist-sha</string>
+    <string>f683e4bf23b2f8d867670067030b20b92a04a40ac796cfaa6824e86a32d77a3e</string>
+    <string>--state-dir</string>
+    <string>/Users/klodel/Library/Application Support/bubek/health</string>
+    <string>--verify-every-s</string>
+    <string>86400</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>/dev/null</string>
+  <key>Umask</key>
+  <integer>63</integer>
+</dict>
+</plist>
