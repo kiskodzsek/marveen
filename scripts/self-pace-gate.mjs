@@ -157,7 +157,7 @@ const SCHEDULER_READ_RX = new RegExp(String.raw`(^|${SCHED_BOUNDARY}\s*)${SCHED_
 // boundary is a separate uid (H1).
 export const LAUNCHD_OPS_AGENTS = new Set(['pulzus'])
 export const LAUNCHD_KICKSTART_LABELS = new Set(['com.klodel.dashboard', 'hu.myshp.szamla.worker', 'hu.myshp.marabel-watchdog', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato'])
-export const LAUNCHD_BOOT_LABELS = new Set(['hu.myshp.szamla.worker', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato', 'hu.myshp.vesz-kapcsolo', 'com.marveen.host-restart-watchdog', 'com.marveen.host-monitor', 'com.marveen.daily-cleanup', 'com.marveen.mem-relief', 'com.marveen.konyveles-hydrate', 'local.bubek'])
+export const LAUNCHD_BOOT_LABELS = new Set(['hu.myshp.szamla.worker', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato', 'hu.myshp.vesz-kapcsolo', 'com.marveen.host-restart-watchdog', 'com.marveen.host-monitor', 'com.marveen.daily-cleanup', 'com.marveen.mem-relief', 'com.marveen.konyveles-hydrate', 'local.bubek', 'local.bubek.health'])
 export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // K1 (Viktor 3423, card ad7d3eaa): the worker runs under sandbox-exec denying writes under
   // ~/Library/CloudStorage, plus the ~/Library and ~ directory nodes so a parent rename cannot
@@ -206,6 +206,13 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // the written plist's sha256 equals this one and the dry run's. A new release (another tree or Node.js) changes
   // the plist, so it needs a new hash here; the 67e40495 release's hash (a9db2508) is no longer approved.
   'local.bubek': new Set(['2480d72e8fe8502a449be5a6956d1680542775ebccadbbce2a619d7c24ac300b']),
+  // Card 46c66de0 (V1 M4/E5c; Klodel 63114 decision (b), Dave 63116): the core's health watcher, the LaunchAgent that
+  // ops/health-watch/health-watch.ts --print-plist writes (README "Install") for the installed app app-6f5458116767
+  // (tree 6f545811, Node.js 22.23.5 darwin-arm64, user klodel, port 8460, core plist sha256 f683e4bf). StartInterval
+  // 60, RunAtLoad, no KeepAlive; bootstrap and bootout only, nothing kickstarts it. Before the bootstrap Pulzus checks
+  // that the placed plist's sha256 is this one (README: set -C copy, hash, bootstrap). Another app tree, Node.js, port
+  // or core plist changes the text, so it needs a new hash here.
+  'local.bubek.health': new Set(['045941171c07e75c457df51b7c4082fe912536723152da4252e9cb9c683f68e2']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)

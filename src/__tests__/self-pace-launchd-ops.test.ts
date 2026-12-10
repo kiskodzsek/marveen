@@ -286,6 +286,54 @@ describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744, release fe5f4
   })
 })
 
+describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114 (b), V1 M4/E5c)', () => {
+  const HW = 'local.bubek.health'
+  const hwPlist = join(agentsDir, `${HW}.plist`)
+  const fixture = () => readFileSync(join(__dirname, 'fixtures', `${HW}.plist`))
+  it('bootstrap of the approved plist and bootout pass; kickstart is refused', () => {
+    writeFileSync(hwPlist, fixture())
+    const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus)
+    expect(ok.deny).toBe(false)
+    expect(ok.launchdOps[0].plist_sha256).toBe('045941171c07e75c457df51b7c4082fe912536723152da4252e9cb9c683f68e2')
+    expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${HW}` }, pulzus).deny).toBe(false)
+    expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${HW}` }, pulzus).deny).toBe(true)
+  })
+  it('another hash (port, app tree, core plist pin, an added key), a symlink, another path: refused', () => {
+    const text = fixture().toString('utf8')
+    for (const changed of [
+      text.replace('<string>8460</string>', '<string>8461</string>'),
+      text.replace(/app-6f5458116767/g, 'app-000000000000'),
+      text.replace('f683e4bf23b2f8d867670067030b20b92a04a40ac796cfaa6824e86a32d77a3e', '0'.repeat(64)),
+      text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
+    ]) {
+      expect(changed).not.toBe(text)
+      writeFileSync(hwPlist, changed)
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus).deny).toBe(true)
+    }
+    const real = join(home, 'bubek-health-real.plist')
+    writeFileSync(real, fixture())
+    rmSync(hwPlist, { force: true })
+    symlinkSync(real, hwPlist)
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus).deny).toBe(true)
+    unlinkSync(hwPlist)
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${real}` }, pulzus).deny).toBe(true)
+  })
+  it('the watcher plist under the core label, and the core plist under the watcher label, are refused', () => {
+    const corePath = join(agentsDir, 'local.bubek.plist')
+    writeFileSync(corePath, fixture())
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${corePath}` }, pulzus).deny).toBe(true)
+    writeFileSync(hwPlist, readFileSync(join(__dirname, 'fixtures', 'local.bubek.plist')))
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus).deny).toBe(true)
+  })
+  it('the same bootstrap from any other agent is refused', () => {
+    writeFileSync(hwPlist, fixture())
+    for (const agent of ['kernel', 'dave']) {
+      const other = { ...pulzus, agent, configDirAgent: agent }
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, other).deny).toBe(true)
+    }
+  })
+})
+
 describe('the invoice mover v3 and its B5 probe (Pulzus 2864, card daef6926)', () => {
   const MOV = 'hu.myshp.szamla.mozgato'
   const B5 = 'hu.myshp.szamla.b5probe'
