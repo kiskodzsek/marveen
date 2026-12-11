@@ -1,5 +1,5 @@
 """Reply marks: the gate markers (PRIVÁT-OK, KÉSZ-EREDMÉNY, BALÁZS-KÉRÉS, BELSŐ-ÚT-MÉRVE, PATRIK-LÉPÉS, KIADÁS-ELŐTTE,
-PATRIK-DÖNTÉS) kept OUT of the text the
+PATRIK-DÖNTÉS, CSOPORT-TÉMA) kept OUT of the text the
 owner reads (Klodel 40845: "ne Patriknak látszó szövegben legyen"; Viktor 40894 conditions).
 
 An agent writes a mark with scripts/reply-mark.py right before it sends; a gate takes it when the message passes.
@@ -18,7 +18,8 @@ An agent writes a mark with scripts/reply-mark.py right before it sends; a gate 
 - The ledger is store/reply-marks.jsonl of the install (REPLY_MARKS_PATH in tests): a regular file of our own uid,
   mode 0600; only its last 64 KB is read; a broken or oversized line is no mark. The agent writes it as itself:
   a mark is the agent's own statement, exactly as the text marker was; it is not proof of anything else
-  (BALÁZS-KÉRÉS carries the message id only, the proof stays inbound-senders.jsonl).
+  (BALÁZS-KÉRÉS and CSOPORT-TÉMA carry the message id only, the proof stays inbound-senders.jsonl and, for
+  CSOPORT-TÉMA, the main agent's conversation_log row).
 - Never an exception to PARANCS-KAPU (Viktor 40894 (6)).
 """
 import fcntl
@@ -30,7 +31,7 @@ import stat
 import time
 
 KINDS = ('PRIVAT-OK', 'KESZ-EREDMENY', 'KIESES', 'BALAZS-KERES', 'BELSO-UT-MERVE', 'PATRIK-LEPES', 'KIADAS-ELOTTE',
-         'PATRIK-DONTES')
+         'PATRIK-DONTES', 'CSOPORT-TEMA')
 TTL_S = 180
 TAIL_BYTES = 64 * 1024
 MAX_LINE = 1024
