@@ -1733,6 +1733,73 @@ def group_request_proof(chat, reply_to, text, now=None):
     return None
 
 
+# Klodel 63912 (Patrik TG 20545: "miért 2 különböző chatben kérsz egy témához"; the BubekAI session runs in the
+# group): PRIVÁT-VÁLASZ-KAPU sent a group-topic answer to the private chat because Patrik had last written there about
+# another topic. A group reply that answers the owner's OWN group message stays in the group. It points at that
+# message by its reply_to, or (without reply_to) by a CSOPORT-TEMA reply mark "TG <id>". Both records must name it:
+# the plugin's inbound-senders.jsonl (that chat, that message id, user_id == the owner, at most
+# OWNER_GROUP_REPLY_MAX_AGE_S old) AND the main agent's conversation_log (an inbound row of the group with that
+# message_id, as fresh). A missing record, another sender, another chat or an older message: the gate holds.
+OWNER_GROUP_TOPIC_RE = re.compile(r'TG\s*(\d{1,12})\b')
+OWNER_GROUP_REPLY_MAX_AGE_S = 6 * 3600
+
+
+def owner_group_mark(chat, reply_to, agent):
+    """With reply_to no mark is taken; else the CSOPORT-TEMA mark's value ("TG <id>") for this chat and agent."""
+    if reply_to not in (None, '') or not agent:
+        return ''
+    return reply_marks.take('CSOPORT-TEMA', chat, agent) or ''
+
+
+def owner_group_message_proof(payload, chat, reply_to, mark, now=None):
+    """The id of the owner's own fresh group message that this group reply answers, else None (fail closed)."""
+    owner, group = owner_private_chat(), owner_group_chat()
+    if not owner or not group or chat != group:
+        return None
+    if reply_to not in (None, ''):
+        ids = {str(reply_to).strip()}
+    else:
+        ids = set(OWNER_GROUP_TOPIC_RE.findall(ZERO_WIDTH_RE.sub('', unicodedata.normalize('NFKC', mark or ''))))
+    ids = {i for i in ids if i.isascii() and i.isdigit()}
+    if not ids:
+        return None
+    now = time.time() if now is None else now
+    by_owner = set()
+    for r in _jsonl_rows('inbound-senders.jsonl'):
+        mid = str(r.get('message_id'))
+        if norm_chat(r.get('chat_id')) != group or mid not in ids or norm_chat(r.get('user_id')) != owner:
+            continue
+        try:
+            fresh = 0 <= now * 1000 - float(r.get('at')) <= OWNER_GROUP_REPLY_MAX_AGE_S * 1000
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh:
+            by_owner.add(mid)
+    if not by_owner:
+        return None
+    try:
+        import ledger_lib
+        agent = ledger_lib.agent_id_from_payload(payload) or ledger_lib.main_agent_id()
+        if agent != ledger_lib.main_agent_id():
+            return None
+        con = sqlite3.connect(f'file:{ledger_lib.db_path()}?mode=ro', uri=True, timeout=5)  # never create a ledger
+        try:
+            for mid in sorted(by_owner):
+                row = con.execute(
+                    "SELECT created_at FROM conversation_log WHERE agent_id=? AND chat_id=? AND direction='in'"
+                    " AND message_id=? ORDER BY id DESC LIMIT 1", (str(agent), group, mid)).fetchone()
+                try:
+                    if row and 0 <= now - float(row[0]) <= OWNER_GROUP_REPLY_MAX_AGE_S:
+                        return mid
+                except (TypeError, ValueError):
+                    continue
+        finally:
+            con.close()
+    except Exception:
+        return None
+    return None
+
+
 def creatorz_check(chat, text, reply_to):
     if not creatorz_text(text):
         return None
@@ -1831,7 +1898,7 @@ INVISIBLE = re.compile('[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe
 
 
 MARKER_LINE = re.compile(r'(?mi)^[ \t]*(?:[-*>][ \t]*)?(?:PRIV[AÁ]T-OK|K[EÉ]SZ-EREDM[EÉ]NY|BAL[AÁ]ZS-K[EÉ]R[EÉ]S|'
-                         r'BELS[OŐ]-[UÚ]T-M[EÉ]RVE|PATRIK-L[EÉ]P[EÉ]S)[ \t]*:')
+                         r'BELS[OŐ]-[UÚ]T-M[EÉ]RVE|PATRIK-L[EÉ]P[EÉ]S|CSOPORT-T[EÉ]MA)[ \t]*:')
 
 
 def marker_line(text):
@@ -1904,8 +1971,8 @@ def main():
     if chat and chat in (owner_private_chat(), owner_group_chat()) and marker_line(str(ti.get('text') or '')):
         sys.stderr.write(
             'JELÖLŐ-KAPU (Klodel 40845: a jelölő ne Patriknak látszó szövegben legyen): a szövegben '
-            'PRIVÁT-OK / KÉSZ-EREDMÉNY / BALÁZS-KÉRÉS / BELSŐ-ÚT-MÉRVE / PATRIK-LÉPÉS sor van. Vedd ki, és jelöld előtte: '
-            'python3 -I scripts/reply-mark.py <PRIVAT-OK|KESZ-EREDMENY|BALAZS-KERES|BELSO-UT-MERVE|PATRIK-LEPES> '
+            'PRIVÁT-OK / KÉSZ-EREDMÉNY / BALÁZS-KÉRÉS / BELSŐ-ÚT-MÉRVE / PATRIK-LÉPÉS / CSOPORT-TÉMA sor van. Vedd ki, és jelöld előtte: '
+            'python3 -I scripts/reply-mark.py <PRIVAT-OK|KESZ-EREDMENY|BALAZS-KERES|BELSO-UT-MERVE|PATRIK-LEPES|CSOPORT-TEMA> '
             '--chat <privat|csoport> "<érték>" (egy jel = egy üzenet, 3 perc).\n')
         return 2
     if chat and not owner_private_chat():
@@ -1929,12 +1996,17 @@ def main():
     is_edit = str(data.get('tool_name') or '').endswith('edit_message')
     if (chat and latest and not is_edit and latest == owner_private_chat() and chat == owner_group_chat()
             and not group_request_proof(chat, ti.get('reply_to'), balazs_mark(chat, ti.get('reply_to'), agent))
+            and not owner_group_message_proof(data, chat, ti.get('reply_to'),
+                                              owner_group_mark(chat, ti.get('reply_to'), agent))
             and not owner_asked_group(data) and not scheduled_announce_proof(data, chat, ti, agent)):
         sys.stderr.write(
             'PRIVÁT-VÁLASZ-KAPU (Patrik TG 5704: "ide reagálsz arra az üzenetemre amit a másik chatbe irtam"): '
             'Patrik utoljára PRIVÁTBAN írt, oda válaszolj (PRIVÁT-OK nélkül is mehet), ne a csoportba. '
             'Ha ez Balázs (vagy más csapattag) csoport-kérésére megy: reply_to az ő üzenetére, vagy előtte (a szövegbe '
-            'nem kerül): python3 -I scripts/reply-mark.py BALAZS-KERES --chat csoport "TG <az üzenete száma>".\n')
+            'nem kerül): python3 -I scripts/reply-mark.py BALAZS-KERES --chat csoport "TG <az üzenete száma>". '
+            'Ha Patrik SAJÁT csoport-üzenetére válaszolsz (a téma a csoportban fut, TG 20545): reply_to arra az '
+            'üzenetére (legfeljebb 6 órás), vagy előtte: python3 -I scripts/reply-mark.py CSOPORT-TEMA --chat csoport '
+            '"TG <Patrik csoport-üzenetének száma>".\n')
         return 2
     if chat and chat == owner_private_chat() and not private_window_open() and latest != chat:
         why = reply_marks.take('PRIVAT-OK', chat, agent) if agent else None

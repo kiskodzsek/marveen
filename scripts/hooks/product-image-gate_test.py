@@ -3604,6 +3604,199 @@ def NEG_announce_transcript_outside_the_projects_dir_held(root):
     return _held(*ann_run(root, outside))
 
 
+# Klodel 63912 (Patrik TG 20545: "miért 2 különböző chatben kérsz egy témához"): a group reply that answers the owner's
+# OWN group message stays in the group while his latest message is private. Proof: reply_to (or a CSOPORT-TEMA mark
+# "TG <id>") names a message that BOTH the plugin's inbound-senders.jsonl (that group, user_id == owner, fresh) and
+# the main agent's conversation_log (inbound group row with that message_id, fresh) record. Synthetic ids throughout.
+OG_MID = '7402'
+
+
+def og_state(root, log_rows, senders, latest_private=True):
+    """log_rows: (chat, message_id, age_s) inbound rows of the main agent, oldest first; a final private row (the
+    owner's latest message) when latest_private. senders: (chat, message_id, user_id, age_s) for inbound-senders."""
+    import sqlite3
+    db = os.path.join(root, 'ledger-og.db')
+    con = sqlite3.connect(db)
+    con.execute('CREATE TABLE conversation_log (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, '
+                "chat_id TEXT NOT NULL, direction TEXT NOT NULL, message_id TEXT, text TEXT, ts TEXT, "
+                'created_at INTEGER NOT NULL, attachment_kind TEXT, attachment_file_id TEXT, reply_to_message_id TEXT)')
+    now = int(time.time())
+    rows = list(log_rows) + ([(PRIV, '18400', 30)] if latest_private else [])
+    for chat, mid, age in rows:
+        con.execute("INSERT INTO conversation_log (agent_id, chat_id, direction, message_id, text, created_at) "
+                    "VALUES ('main', ?, 'in', ?, 'x', ?)", (chat, mid, now - age))
+    con.commit()
+    con.close()
+    d = os.path.join(root, '.claude', 'channels', 'telegram')
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, 'access.json'), 'w', encoding='utf-8') as f:
+        json.dump({'groups': {GROUP: {'requireMention': False, 'allowFrom': [PRIV, BALAZS]}}}, f)
+    with open(os.path.join(d, 'inbound-senders.jsonl'), 'w', encoding='utf-8') as f:
+        for chat, mid, user, age in senders:
+            f.write(json.dumps({'chat_id': chat, 'message_id': mid, 'user_id': user,
+                                'at': int((time.time() - age) * 1000)}) + '\n')
+    return db
+
+
+def og_mark(root, chat, value, agent='main'):
+    os.environ['REPLY_MARKS_PATH'] = os.path.join(root, 'store', 'reply-marks.jsonl')
+    reply_marks.add('CSOPORT-TEMA', chat, agent, value)
+
+
+def og_fresh(root):
+    return og_state(root, [(GROUP, OG_MID, 600)], [(GROUP, OG_MID, PRIV, 600)])
+
+
+def _og_held(rc, err):
+    return rc == 2 and 'PRIVÁT-VÁLASZ-KAPU' in err and 'Traceback' not in err
+
+
+def _og_passed(rc, err):
+    return rc == 0 and 'PRIVÁT-VÁLASZ-KAPU' not in err and 'Traceback' not in err
+
+
+@case
+def owner_group_reply_to_own_group_message_passes_while_latest_is_private(root):
+    rc, err = run_ledger(root, og_fresh(root), {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_passed(rc, err)
+
+
+@case
+def owner_group_csoport_tema_mark_passes_while_latest_is_private(root):
+    db = og_fresh(root)
+    og_mark(root, GROUP, 'TG ' + OG_MID)
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    return _og_passed(rc, err)
+
+
+@case
+def NEG_owner_group_no_reply_to_no_mark_still_blocked(root):
+    rc, err = run_ledger(root, og_fresh(root), {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err) and 'CSOPORT-TEMA' in err
+
+
+@case
+def NEG_owner_group_message_older_than_6h_still_blocked(root):
+    old = 6 * 3600 + 120
+    db = og_state(root, [(GROUP, OG_MID, old)], [(GROUP, OG_MID, PRIV, old)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_senders_fresh_but_log_row_old_still_blocked(root):
+    db = og_state(root, [(GROUP, OG_MID, 6 * 3600 + 120)], [(GROUP, OG_MID, PRIV, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_log_fresh_but_sender_row_old_still_blocked(root):
+    db = og_state(root, [(GROUP, OG_MID, 600)], [(GROUP, OG_MID, PRIV, 6 * 3600 + 120)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_message_of_another_sender_still_blocked(root):
+    # an unknown third person's group message (no allowlist, not the owner) is no owner group message
+    db = og_state(root, [(GROUP, OG_MID, 600)], [(GROUP, OG_MID, OTHER, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_sender_record_without_log_row_still_blocked(root):
+    db = og_state(root, [(GROUP, '7401', 600)], [(GROUP, OG_MID, PRIV, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_log_row_without_sender_record_still_blocked(root):
+    db = og_state(root, [(GROUP, OG_MID, 600)], [(GROUP, '7401', PRIV, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_message_in_the_private_chat_is_no_group_proof(root):
+    # the same id as an owner PRIVATE message (the other chat) in both records: no group message, the gate holds
+    db = og_state(root, [(PRIV, OG_MID, 600)], [(PRIV, OG_MID, PRIV, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_sender_record_in_the_private_chat_with_a_group_log_row_still_blocked(root):
+    # each record must name the GROUP: the sender row in the private chat does not count
+    db = og_state(root, [(GROUP, OG_MID, 600)], [(PRIV, OG_MID, PRIV, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_sender_record_with_a_private_log_row_still_blocked(root):
+    db = og_state(root, [(PRIV, OG_MID, 600)], [(GROUP, OG_MID, PRIV, 600)])
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'reply_to': OG_MID, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_reply_to_another_id_still_blocked(root):
+    rc, err = run_ledger(root, og_fresh(root), {'chat_id': GROUP, 'reply_to': '7403', 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_mark_with_unknown_id_still_blocked(root):
+    db = og_fresh(root)
+    og_mark(root, GROUP, 'TG 9999')
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_mark_for_the_private_chat_does_not_open_the_group(root):
+    db = og_fresh(root)
+    og_mark(root, PRIV, 'TG ' + OG_MID)
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_mark_of_another_agent_still_blocked(root):
+    db = og_fresh(root)
+    og_mark(root, GROUP, 'TG ' + OG_MID, agent='dave')
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    return _og_held(rc, err)
+
+
+@case
+def NEG_owner_group_mark_is_one_message(root):
+    db = og_fresh(root)
+    og_mark(root, GROUP, 'TG ' + OG_MID)
+    rc1, err1 = run_ledger(root, db, {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    rc2, err2 = run_ledger(root, db, {'chat_id': GROUP, 'text': 'És még egy sor.'})
+    return _og_passed(rc1, err1) and _og_held(rc2, err2)
+
+
+@case
+def NEG_csoport_tema_line_in_the_text_blocked(root):
+    # the mark never stands in the text Patrik reads (Klodel 40845): JELÖLŐ-KAPU
+    rc, err = run_ledger(root, og_fresh(root), {'chat_id': GROUP, 'text': 'CSOPORT-TÉMA: TG 7402\nKész a 2. kör.'},
+                         raw=True)
+    return rc == 2 and 'JELÖLŐ-KAPU' in err
+
+
+@case
+def owner_group_reply_while_latest_is_group_unchanged(root):
+    # the owner wrote last in the group: no PRIVÁT-VÁLASZ-KAPU at all, with or without the proof
+    db = og_state(root, [(GROUP, OG_MID, 600)], [(GROUP, OG_MID, PRIV, 600)], latest_private=False)
+    rc, err = run_ledger(root, db, {'chat_id': GROUP, 'text': 'Kész a 2. kör.'})
+    return _og_passed(rc, err)
+
+
 def main():
     bad = 0
     for fn in CASES:

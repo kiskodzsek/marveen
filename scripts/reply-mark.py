@@ -9,7 +9,9 @@ BELSO-UT-MERVE (who measured the existing quotas, and that msg_id: patrik-capaci
 PATRIK-LEPES (who measured that there is no internal route, and that msg_id: patrik-step-reply-gate.py) |
 KIADAS-ELOTTE (Pulzus's release message msg_id: the "before" line of a release, patrik-reply-volume-gate.py) |
 PATRIK-DONTES (why only Patrik can decide - penz | titok | jog | termek-ar | eles-env-kulcs | kulso-level | adat-torles |
-uj-epites - and the TG <n> or msg_id carrying it: patrik-decision-reply-gate.py). One mark = one message, 3 minutes, this agent and chat only
+uj-epites - and the TG <n> or msg_id carrying it: patrik-decision-reply-gate.py) |
+CSOPORT-TEMA (TG <id of the owner's own group message this group reply answers>: product-image-gate.py
+PRIVÁT-VÁLASZ-KAPU, Klodel 63912). One mark = one message, 3 minutes, this agent and chat only
 (scripts/lib/reply_marks.py). Klodel 40845: the owner never sees these markers; Viktor 40894.
 """
 import os
@@ -23,7 +25,7 @@ import owner_chat  # noqa: E402
 
 ALIASES = {'PRIVÁT-OK': 'PRIVAT-OK', 'KÉSZ-EREDMÉNY': 'KESZ-EREDMENY', 'KIESÉS': 'KIESES', 'BALÁZS-KÉRÉS': 'BALAZS-KERES',
            'BELSŐ-ÚT-MÉRVE': 'BELSO-UT-MERVE', 'PATRIK-LÉPÉS': 'PATRIK-LEPES', 'KIADÁS-ELŐTTE': 'KIADAS-ELOTTE',
-           'PATRIK-DÖNTÉS': 'PATRIK-DONTES'}
+           'PATRIK-DÖNTÉS': 'PATRIK-DONTES', 'CSOPORT-TÉMA': 'CSOPORT-TEMA'}
 
 
 def agent_id():
