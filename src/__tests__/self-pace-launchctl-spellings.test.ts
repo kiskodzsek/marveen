@@ -328,7 +328,11 @@ describe('Viktor 64859: witnesses for the surviving mutants (L07 L10 L11 L15 L17
     expect(deny(`cat <(${B}) # it's`)).toBe(true)
   })
   it('L18: the strict triggers read the bodies blanked, so a data body of an unknown reader is not a shell', () => {
-    expect(deny(`myprog <<EOF\nsh\nEOF\ncat <<EOF2 > /tmp/n.txt\n${B}\nEOF2`)).toBe(false)
+    expect(deny(`myprog <<EOF\nsh\nEOF\ncat <<EOF2\n${B}\nEOF2`)).toBe(false)
+    expect(deny(`cat <<EOF\nsh\nEOF\ncat <<EOF2 > /tmp/n.txt\n${B}\nEOF2`)).toBe(false)
+  })
+  it('IMPLICITREAD1212: the old L18 form writes the body to a file next to an unknown command, which may read it', () => {
+    expect(deny(`myprog <<EOF\nsh\nEOF\ncat <<EOF2 > /tmp/n.txt\n${B}\nEOF2`)).toBe(true)
   })
   it('L17 (Viktor 64881): spelled forms only the spelling scan sees, in a segment the naive split did not cut', () => {
     expect(launchctlSpellingDenied(`cat <(la'unch'ctl bootout gui/501/x) <<< "x"`)).toBe(true)
