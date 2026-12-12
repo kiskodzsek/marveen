@@ -470,11 +470,10 @@ describe('refused (Viktor 2338)', () => {
   })
 })
 
-// KNOWN, NOT COVERED (Viktor 2414, measured on this branch and on develop): the
-// gate matches text, so these forms reach launchd unseen. Pinned here so a
-// change in either direction is visible; the real boundary is a separate uid.
-// If one of these starts to deny, move it into the refused block above.
-describe('known, not covered: text forms the gate does not see', () => {
+// Formerly KNOWN, NOT COVERED (Viktor 2414): LAUNCHCTLSPELL1212 (card 239e017f, Viktor 64834) scans every
+// launchctl word in the shell-normalized, quote-aware segments, so these now deny, and none is ever taken for the
+// launchd exception.
+describe('refused since LAUNCHCTLSPELL1212: text forms the anchored check did not see', () => {
   const T = 'kickstart -k gui/0/hu.myshp.evil'
   const forms: Record<string, string> = {
     'bash -c $\'...\'': `bash -c $'${L} ${T}'`,
@@ -484,18 +483,25 @@ describe('known, not covered: text forms the gate does not see', () => {
     'through a variable': `X=${L}; $X ${T}`,
     'bash <<EOF body': `bash <<EOF\n${L} ${T}\nEOF`,
     '| sh': `echo '${L} ${T}' | sh`,
-    'a script file': 'bash /tmp/x.sh',
     'python -c os.system': `python3 -c 'import os; os.system("${L} ${T}")'`,
     'osascript do shell script': `osascript -e 'do shell script "${L} ${T}"'`,
     'xargs': `echo ${T} | xargs ${L}`,
   }
   for (const [name, command] of Object.entries(forms)) {
     it(name, () => {
-      expect(gateDecision('Bash', { command }, {}).deny).toBe(false)
-      // and none of them is ever taken for the launchd exception
+      expect(gateDecision('Bash', { command }, {}).deny).toBe(true)
       expect(gateDecision('Bash', { command }, pulzus).launchdOps).toBeUndefined()
     })
   }
+})
+
+// KNOWN, NOT COVERED (Viktor 2414): the gate screens the command text, it does not run it; a command name that is
+// not in the text at all reaches launchd unseen. The real boundary is a separate uid. If it starts to deny, move it.
+describe('known, not covered: text forms the gate does not see', () => {
+  it('a script file', () => {
+    expect(gateDecision('Bash', { command: 'bash /tmp/x.sh' }, {}).deny).toBe(false)
+    expect(gateDecision('Bash', { command: 'bash /tmp/x.sh' }, pulzus).launchdOps).toBeUndefined()
+  })
 })
 
 describe('the wrapper scan does not over-block', () => {

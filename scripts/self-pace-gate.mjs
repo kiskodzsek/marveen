@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // PreToolUse hard-gate: blocks SELF-PACE for sub-agents.
-// NYITOTT fail-open, card 239e017f: the generic launchctl filter lets eval/nohup prefixes, quoting, brace groups, /bin/\launchctl, IFS and zero-width spellings through (also on main 3ce41511); NOT a Known limit, blocking before V1 use (Klodel 64836).
 //
 // Governance control (2026-06-26, after the autonom-kor incident: a sub-agent
 // scheduled its own wakeups via ScheduleWakeup, fed itself prompts, and acted
@@ -1435,6 +1434,309 @@ export function normalizeShellEvasion(seg) {
     .replace(/\\(.)/g, '$1') // \X -> X (bash unescape of a backslash-escaped char)
 }
 
+// LAUNCHCTLSPELL1212 (card 239e017f, Viktor 64834, Klodel 19:15 B): the anchored SCHEDULER_RX runs on masked
+// segments with a fixed prefix list, so every launchctl the shell still runs but the regex does not see at a
+// segment start passed: a runner word in front (eval, nohup, timeout, xargs, caffeinate, env -i, sudo -u, find
+// -exec, "!", "{"), a spelling the shell undoes (quotes around or inside the word, \l, ${IFS}, $'...', a
+// zero-width format char), or a body fed to a shell (echo ... | sh, bash <<EOF). Closing the axis, not the ten
+// forms: every launchctl WORD counts wherever it stands in the shell-normalized, quote-aware segment, not only at
+// its start, with the existing prose narrowing kept (a job label or a path after it, or a read subcommand, is not
+// an invocation). The one exemption is an ARGUMENT (after a space, "/" or "=") in a command whose EVERY segment
+// runs nothing: a text or read tool that cannot execute anything, a bare assignment, or an interpreter running a
+// script FILE (its argv is data to it; what the file does is the known limit below). So "echo <cmd> | sh" is not
+// exempt. The segments are split quote-aware, so a ; & | left inside such a segment was quoted text; what still
+// runs there is a substitution, so a segment holding a backtick, "$(", "<(" or ">(" anywhere is never exempt (the
+// quote-aware split falls back to the naive one for a double-quoted "$(", and "$(nohup launchctl" is a command).
+// Strict mode, before all of that, on the RAW command: when text reaches an interpreter as code that the scan
+// above would call data (cat <<EOF | sh, python3 - <<PY | bash, echo ... | sudo -u x sh, sh -c, osascript -e),
+// or a script file is written and run in the same command (a redirect or tee target, or a non-owning heredoc
+// body naming the run file; a "$F" operand counts any write), any launchctl invocation anywhere in the raw text
+// is a deny, heredoc bodies included. Code read as code (python/node/perl/ruby/php/osascript heredoc or -c/-e)
+// that holds an exec primitive and a launchctl write subcommand, list punctuation read as spaces, is a deny.
+// Known limit: a command name built at run time ($v, $(...), base64, a variable holding "launchctl" in code) and
+// a script file written earlier, in another tool call, are not seen; this gate screens commands as written, it
+// does not run them.
+const LAUNCHCTL_WORD_RX = /(^|[\s;&|(`{}!=/])launchctl(?=$|[\s;&|)`}])/gi
+const LAUNCHCTL_READ_TAIL_RX = /^\s+(?:list|print|dumpstate|blame|examine)\b/i
+const LAUNCHCTL_INVOCATION_TAIL_RX = new RegExp('^' + LAUNCHCTL_SUBCOMMAND, 'i')
+// Text and read tools with no exec option (rg is not here: --pre runs a program; sed, awk, find, xargs can execute).
+const LAUNCHCTL_TEXT_TOOLS = new Set(['grep', 'egrep', 'fgrep', 'echo', 'printf', 'which', 'type', 'whereis', 'man',
+  'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'cat', 'tr', 'column', 'nl', 'ls', 'stat', 'file', 'test', '[',
+  'shasum', 'readlink', 'realpath', 'basename', 'dirname', 'diff', 'cmp', 'log', 'cd', 'pushd', 'popd', 'pwd',
+  'true', 'false', ':', 'date', 'mkdir', 'for', 'done', 'fi', 'esac'])
+// a substitution runs a command inside an otherwise text-only segment
+const SUBSTITUTION_RX = /[$<>]\(|`/
+
+/** What bash's quote removal and escapes leave of a segment, for the launchctl word scan only. */
+export function normalizeSchedulerSpelling(seg) {
+  const decoded = decodeShellQuotes(String(seg ?? '')).text
+  return normalizeShellEvasion(decoded.replace(/\p{Cf}/gu, '')).replace(/['"]/g, '')
+}
+
+// ANSICDECODE1212 (Viktor 64854): the shell REWRITES the body of $'...' (\x6c is "l") and treats $"..." as "...";
+// the word scan reads what bash runs, so both are decoded first, as bash does: \xH[H], \N[NN] octal, \uH{1,4},
+// \UH{1,8}, \cX, \a \b \e \E \f \n \r \t \v \\ \' \" \?; any other \X stays as is. Linear, one pass. A code point
+// bash cannot encode (> U+10FFFF, a lone surrogate) is `bad`, and the launchctl check then denies. Used ONLY for the
+// launchctl word scan: scanProseLiterals, PROSE_FLAGS, the -d/--data masking and the quote-aware split are untouched.
+const ANSIC_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' }
+function readDigits(str, i, max, rx) {
+  let j = i
+  while (j < str.length && j - i < max && rx.test(str[j])) j++
+  return str.slice(i, j)
+}
+export function decodeShellQuotes(str) {
+  let out = ''
+  let bad = false
+  let i = 0
+  while (i < str.length) {
+    if (str[i] === '$' && str[i + 1] === '"') { out += '"'; i += 2; continue }
+    if (!(str[i] === '$' && str[i + 1] === "'")) { out += str[i++]; continue }
+    i += 2
+    let body = ''
+    let cutAt = -1 // bash ends the string at a decoded NUL: $'\x00'launchctl runs launchctl
+    while (i < str.length && str[i] !== "'") {
+      if (str[i] !== '\\' || i + 1 >= str.length) { body += str[i++]; continue }
+      const c = str[i + 1]
+      i += 2
+      if (Object.hasOwn(ANSIC_SIMPLE, c)) { body += ANSIC_SIMPLE[c]; continue }
+      let digits = ''
+      let cp = null
+      if (c === 'x') { digits = readDigits(str, i, 2, /[0-9a-fA-F]/); if (digits) cp = parseInt(digits, 16) }
+      else if (c === 'u') { digits = readDigits(str, i, 4, /[0-9a-fA-F]/); if (digits) cp = parseInt(digits, 16) }
+      else if (c === 'U') { digits = readDigits(str, i, 8, /[0-9a-fA-F]/); if (digits) cp = parseInt(digits, 16) }
+      else if (/[0-7]/.test(c)) { digits = c + readDigits(str, i, 2, /[0-7]/); i -= 1; cp = parseInt(digits, 8) & 0xff }
+      else if (c === 'c' && i < str.length && /\S/.test(str[i]) && str[i] !== "'") { body += String.fromCharCode(str.charCodeAt(i) & 0x1f); i += 1; continue }
+      if (cp === null) { body += '\\' + c; continue } // unknown escape, or \x with no digit: bash keeps it
+      i += digits.length
+      if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) { bad = true; continue }
+      if (cp === 0) { if (cutAt < 0) cutAt = body.length }
+      else body += String.fromCodePoint(cp)
+    }
+    i += 1 // the closing quote (an unterminated $' runs nothing: bash waits for more input)
+    if (cutAt >= 0) body = body.slice(0, cutAt)
+    out += "'" + body.replace(/'/g, '') + "'"
+  }
+  return { text: out, bad }
+}
+
+/** Does this normalized segment run nothing that could execute an argument? */
+function segmentRunsNothing(norm) {
+  const s = norm.trim().replace(SHELL_LEAD_RX, '').replace(/^(?:[A-Za-z_]\w*=\S*(?:\s+|$))*/, '')
+  if (!s) return true // a bare assignment (a $( in it is its own segment)
+  if (/^(?:[0-9]+|-|do|then|else|elif|if|while|until)$/.test(s)) return true // "2>&1" split at "&", a lone keyword
+  const words = s.split(/\s+/)
+  const first = (words[0] ?? '').replace(/^.*\//, '').toLowerCase()
+  if (LAUNCHCTL_TEXT_TOOLS.has(first)) return true
+  if (inertInlineCode(first, words, s)) return true
+  if (first === 'command' && /^-[vV]$/.test(words[1] ?? '')) return true
+  // an interpreter with a script-file operand and only safe flags (no -c, -e, -m, -s, -): its argv is data
+  return interpreterFamily(first) != null && scriptOperandTakesStdin(words)
+}
+
+// BODY_EXEC_RX for code that names launchctl: the same rule, except that its bare-word "sh" does not fire on a file
+// name's extension or a path ("x.sh", "/bin/sh"): E1 12-12, python heredocs editing root-cmd_test.sh / selftest.sh
+// were all read as exec. A real shell call still needs an exec primitive (subprocess, system, popen, ...), which hits.
+const LAUNCHCTL_CODE_EXEC_RX = new RegExp(BODY_EXEC_RX.source.replace(String.raw`\bsh\b`, String.raw`(?<![./\w-])sh\b`), 'i')
+export const LAUNCHCTL_CODE_EXEC_SOURCE = LAUNCHCTL_CODE_EXEC_RX.source
+
+// python -c / node -e whose code has no exec primitive (LAUNCHCTL_CODE_EXEC_RX): it neither runs its argv nor stdin
+// INLINEWHOLE1212 (Viktor 64859, found writing the L11 witness): the quote-aware split falls back to the naive one
+// (a heredoc, a double-quoted "$("), and then `python3 -c 'import sys; exec(sys.stdin.read())'` arrives cut at the
+// ";" as "python3 -c import sys": its code looked inert. So inline code is inert only if the WHOLE raw command has
+// no exec primitive; launchctlSpellingDenied sets this per call, and outside a call it stays true (never inert).
+let lcRawHasExec = true
+function inertInlineCode(first, words, s) {
+  if (lcRawHasExec) return false
+  // osascript is never inert: Terminal's "do script", "run script" and app scripting run shell text with no exec word
+  const fam = /^python[0-9.]*$/.test(first) ? 'python' : /^(?:node|nodejs)$/.test(first) ? 'node' : null
+  const flag = { python: (w) => w === '-c', node: (w) => w === '-e' || w === '-p' }
+  if (!fam || !words.slice(1).some(flag[fam])) return false
+  return !LAUNCHCTL_CODE_EXEC_RX.test(s.slice(first.length)) && !LAUNCHCTL_CODE_EXEC_RX.test(withDecoded(s.slice(first.length)))
+}
+
+// sh -n FILE / bash -n FILE: a syntax check reads the file and runs none of it (no -c, -i, -s, no stdin script)
+function shSyntaxCheckOnly(words) {
+  if (!/^(?:sh|bash|zsh|dash|ksh)$/.test((words[0] ?? '').replace(/^.*\//, '').toLowerCase())) return false
+  const flags = words.slice(1).filter((w) => w.startsWith('-'))
+  const operands = words.slice(1).filter((w) => !w.startsWith('-'))
+  return flags.length > 0 && flags.every((f) => /^-n+$/.test(f)) && operands.length === 1 && SCRIPT_OPERAND_RX.test(operands[0]) && !operands[0].startsWith('/dev/')
+}
+
+// STDINCONSUMER1212: the flags that give an interpreter its program on the command line (python -Ic, sh -ec, ...)
+function hasInlineCodeFlag(first, sub) {
+  const flags = sub.slice(1).filter((w) => w.startsWith('-'))
+  if (/^python[0-9.]*$/.test(first) || /^(?:sh|bash|zsh|dash|ksh|ash|fish|csh|tcsh)$/.test(first)) return flags.some((f) => /^-[A-Za-z]*c[A-Za-z]*$/.test(f))
+  if (/^(?:node|nodejs)$/.test(first)) return flags.some((f) => /^(?:-[A-Za-z]*[ep][A-Za-z]*|--eval|--print)(?:=.*)?$/.test(f))
+  if (/^(?:perl|ruby)$/.test(first)) return flags.some((f) => /^-[A-Za-z]*[eE][A-Za-z]*$/.test(f))
+  if (first === 'php') return flags.some((f) => /^-[A-Za-z]*r[A-Za-z]*$/.test(f))
+  if (first === 'osascript') return flags.some((f) => f === '-e')
+  return true // an unknown interpreter: its stdin is not proven to be data
+}
+
+const LAUNCHCTL_RUNNER_PREFIX_RX = /^(?:sudo|doas|env|nice|time|exec|command|nohup|stdbuf|timeout|gtimeout|caffeinate|arch|find|watch|script|unbuffer|ssh|chroot)$/
+const LAUNCHCTL_INTERP_RX = /^(?:bash|sh|zsh|dash|ksh|ash|fish|csh|tcsh|python[0-9.]*|node|nodejs|perl|ruby|php|osascript|source|\.|eval|xargs|parallel)$/
+
+/** Does a raw segment feed an interpreter something we do not see as a command (its stdin, or code that reads it)? */
+function segmentFeedsInterpreter(norm) {
+  const s = norm.trim().replace(SHELL_LEAD_RX, '').replace(/^(?:[A-Za-z_]\w*=\S*(?:\s+|$))*/, '')
+  const words = s.split(/\s+/).filter(Boolean)
+  const base = (w) => w.replace(/^.*\//, '').toLowerCase()
+  // at the command position, or anywhere after a runner prefix (sudo -u x sh, timeout 5 bash, find -exec sh)
+  const at = words.length && LAUNCHCTL_INTERP_RX.test(base(words[0])) ? 0
+    : words.length && LAUNCHCTL_RUNNER_PREFIX_RX.test(base(words[0])) ? words.findIndex((w) => LAUNCHCTL_INTERP_RX.test(base(w))) : -1
+  if (at === -1) return false
+  // judged from the interpreter word on: a runner prefix (env -i, sandbox-exec via env, sudo -u x) does not change it
+  const sub = words.slice(at)
+  const first = base(sub[0])
+  if (interpreterFamily(first) != null && scriptOperandTakesStdin(sub)) return false // a script file
+  if ((first === 'source' || first === '.') && sub.length > 1 && SCRIPT_OPERAND_RX.test(sub[1]) && !sub[1].startsWith('/dev/')) return false // a sourced file
+  if (inertInlineCode(first, sub, sub.join(' '))) return false
+  if (shSyntaxCheckOnly(sub)) return false
+  // its stdin is its own heredoc or here-string: the code is in the command text and is judged there -- but only
+  // when that body IS the code. Beside inline code (-c / -e / -p / -r) the body is the program's STDIN, and a
+  // program that is not inert can run it (Viktor 64881 FO-1: python3 -c 'os.system(sys.stdin.read())' <<EOF).
+  if (at === 0 && sub.some((w) => w.startsWith('<<')) && !hasInlineCodeFlag(first, sub)) return false
+  return true // stdin read as code, sh -c, a prefixed (sudo -u x sh) or argument-position interpreter: fail-closed
+}
+
+// Every heredoc body blanked, the rest of each marker line kept ("cat <<EOF | sh" keeps "| sh"): what the shell runs
+// around the bodies. stripHeredocBodies drops that tail for a non-runner owner, so the triggers cannot read it there.
+function heredocBodiesBlanked(raw) {
+  return raw.replace(HEREDOC_RX, (full, open, quote, marker, body, close) => `${open}${markerTail(body)}\n${close}`)
+}
+
+const HEREDOC_RX = /(<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2)([\s\S]*?)(^\s*\3\s*$)/gm
+
+/**
+ * Strict mode (scan the RAW command, nothing blanked, no exemption): an interpreter is fed text we would otherwise
+ * call data -- "cat <<EOF | sh", "python3 - <<PY | sh", "echo ... | bash" -- or a script file runs next to a heredoc
+ * it does not own ("cat > x.sh <<EOF ...; bash x.sh", a python body writing the file it then runs).
+ */
+function launchctlStrictMode(raw, base) {
+  const segs = splitSegmentsKeepQuotes(base).map(normalizeSchedulerSpelling)
+  if (segs.some(segmentFeedsInterpreter)) return true
+  // a script file run in this command, by its operand (a "$F" or "$(...)" operand is unknown: any write counts)
+  const runs = []
+  for (const n of segs) {
+    const words = n.trim().replace(SHELL_LEAD_RX, '').replace(/^(?:[A-Za-z_]\w*=\S*(?:\s+|$))*/, '').split(/\s+/).filter(Boolean)
+    if (!words.length || interpreterFamily(words[0].replace(/^.*\//, '').toLowerCase()) == null || !scriptOperandTakesStdin(words)) continue
+    const op = words.slice(1).find((w) => !w.startsWith('-')) ?? ''
+    runs.push(op.replace(/^.*\//, ''))
+  }
+  if (!runs.length) return false
+  const unknown = runs.some((b) => b === '' || /[$`]/.test(b))
+  // ... that this command also writes: a redirect or tee target, or a non-owning heredoc body naming it
+  const written = new Set()
+  for (const n of segs) {
+    for (const m of n.matchAll(/(?:>>?|>\||\btee(?:\s+-a)?)\s*([^\s;&|<>]+)/g)) written.add(m[1].replace(/^.*\//, ''))
+  }
+  if (unknown && written.size) return true
+  if (runs.some((b) => written.has(b))) return true
+  for (const m of raw.matchAll(HEREDOC_RX)) {
+    const tokens = heredocOwnerTokens(raw.slice(0, m.index))
+    const own = tokens.length > 0 && interpreterFamily(tokens[0].split('/').pop()) != null && scriptOperandTakesStdin(tokens)
+    if (own) continue
+    if (unknown || runs.some((b) => m[4].includes(b))) return true
+  }
+  return false
+}
+
+// Code, not shell: in a python/node/perl/ruby/php/osascript body read as code, or in its -c/-e/-E/-r/-p code, a
+// launchctl is often an argv element (["launchctl", "bootout", ...]) that the shell-shaped tail check cannot read.
+// There the list punctuation is read as spaces, and a launchctl write subcommand next to an exec primitive is a deny.
+const CODE_INTERP_RX = /^(?:python[0-9.]*|node|nodejs|perl|ruby|php|osascript)$/
+const CODE_FLAG_RX = /^-(?:c|e|E|r|p)$/
+function codeRunsLaunchctl(code) {
+  const c = String(code ?? '').replace(/\p{Cf}/gu, '')
+  if (!LAUNCHCTL_CODE_EXEC_RX.test(c) && !LAUNCHCTL_CODE_EXEC_RX.test(withDecoded(c))) return false
+  return [c, withDecoded(c)].some((t) => launchctlInvocationIn(normalizeSchedulerSpelling(t).replace(/[,[\](){}]/g, ' ')) != null)
+}
+function interpreterCodeRunsLaunchctl(raw, base) {
+  for (const m of raw.matchAll(HEREDOC_RX)) {
+    const tokens = heredocOwnerTokens(raw.slice(0, m.index))
+    if (!tokens.length || !CODE_INTERP_RX.test(tokens[0].split('/').pop().toLowerCase())) continue
+    if (interpreterFamily(tokens[0].split('/').pop()) != null && scriptOperandTakesStdin(tokens)) continue // stdin is data
+    if (codeRunsLaunchctl(m[4])) return true
+  }
+  for (const seg of splitSegmentsKeepQuotes(base)) {
+    const words = seg.trim().replace(SHELL_LEAD_RX, '').split(/\s+/).filter(Boolean)
+    if (!words.length || !CODE_INTERP_RX.test(words[0].replace(/^.*\//, '').toLowerCase())) continue
+    if (words.slice(1).some((w) => CODE_FLAG_RX.test(w)) && codeRunsLaunchctl(seg)) return true
+  }
+  return false
+}
+
+function launchctlInvocationIn(n) {
+  for (const m of n.matchAll(LAUNCHCTL_WORD_RX)) {
+    const tail = n.slice(m.index + m[0].length)
+    if (!LAUNCHCTL_READ_TAIL_RX.test(tail) && LAUNCHCTL_INVOCATION_TAIL_RX.test(tail)) return m
+  }
+  return null
+}
+
+// A python/node heredoc body is code, not shell: a "launchctl" in it is a string unless an exec primitive could run
+// it (BODY_EXEC_RX, the same conservative substring rule as IMAGESAFETYPROSE1110), and the shell expands nothing in
+// it (a quoted tag, or no $( / backtick). Only then is the body blanked for the word scan; a shell-owned body stays.
+// E1 (12-12, 14 days): without this, 45 of 75 new denies were python heredocs editing files that mention launchctl.
+function blankInertCodeHeredocs(command) {
+  const cmd = String(command ?? '')
+  if (!/<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_]*/.test(cmd)) return cmd
+  return cmd.replace(
+    /(<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2)([\s\S]*?)(^\s*\3\s*$)/gm,
+    (full, open, quote, _marker, body, close, offset, string) => {
+      if (!(quote === "'" || quote === '"') && (body.includes('$(') || body.includes('`'))) return full
+      const tokens = heredocOwnerTokens(string.slice(0, offset))
+      // "bash script.sh <<EOF": the body is the script's stdin, not shell code (same safe-flag rule as screening)
+      if (tokens.length && interpreterFamily(tokens[0].split('/').pop()) != null && scriptOperandTakesStdin(tokens)) {
+        return `${open}${markerTail(body)}\n${close}`
+      }
+      if (!proseOwner(string.slice(0, offset))) return full
+      const code = bodyCode(body)
+      if (LAUNCHCTL_CODE_EXEC_RX.test(code) || LAUNCHCTL_CODE_EXEC_RX.test(withDecoded(code))) return full
+      return `${open}${markerTail(body)}\n${close}`
+    },
+  )
+}
+
+/**
+ * True when the command carries a launchctl invocation the anchored scheduler check did not decide. `command` is
+ * the gate's stripped text (heredoc bodies of non-runners, commit messages, data payloads, prose blanked); `raw` is
+ * the tool input as received, scanned whole in strict mode.
+ */
+export function launchctlSpellingDenied(command, raw = command) {
+  const r = String(raw ?? '')
+  // the raw text and what bash makes of it ($'os.s\x79stem' is os.system: Viktor 64881 FO-2); a URL escape is
+  // decoded by neither bash nor the interpreter, so it is not read here
+  lcRawHasExec = LAUNCHCTL_CODE_EXEC_RX.test(r) || LAUNCHCTL_CODE_EXEC_RX.test(decodeShellQuotes(r).text)
+  try {
+    return launchctlSpellingDecision(command, r)
+  } finally {
+    lcRawHasExec = true
+  }
+}
+
+function launchctlSpellingDecision(command, r) {
+  if (decodeShellQuotes(r).bad) return true
+  if (!/launch/i.test(normalizeSchedulerSpelling(r))) return false
+  // base: the stripped text with the bodies that do not run blanked (a script's stdin, inert python/node code);
+  // the triggers are read on it, so a message body's prose is not a command. The strict scan reads the raw text.
+  const base = blankInertCodeHeredocs(command)
+  const around = heredocBodiesBlanked(r)
+  if (interpreterCodeRunsLaunchctl(r, around)) return true
+  if (launchctlStrictMode(r, around)) return splitSegments(r).map(normalizeSchedulerSpelling).some((n) => launchctlInvocationIn(n) != null)
+  const segs = splitSegmentsKeepQuotes(base).map(normalizeSchedulerSpelling).filter((x) => x.trim())
+  const allText = segs.every(segmentRunsNothing)
+  for (const n of segs) {
+    for (const m of n.matchAll(LAUNCHCTL_WORD_RX)) {
+      const tail = n.slice(m.index + m[0].length)
+      if (LAUNCHCTL_READ_TAIL_RX.test(tail) || !LAUNCHCTL_INVOCATION_TAIL_RX.test(tail)) continue
+      if (allText && m[1] !== '' && !SUBSTITUTION_RX.test(n)) continue
+      return true
+    }
+  }
+  return false
+}
+
 // Pure decision: does this tool call set up self-pace / self-injection?
 export function gateDecision(toolName, toolInput, opts = {}) {
   const name = String(toolName ?? '')
@@ -1519,6 +1821,9 @@ export function gateDecision(toolName, toolInput, opts = {}) {
         return d.mismatch ? { deny: true, reason: 'launchd-agent-mismatch' } : { deny: true }
       }
     }
+    // LAUNCHCTLSPELL1212: what the anchored check above did not see. An allowed exception (launchdOps) is a single
+    // exact segment it already decided, so this runs only when there is none.
+    if (!launchdOps.length && launchctlSpellingDenied(safeCommand, String(toolInput?.command ?? ''))) return { deny: true }
     // A command wrapped in sh -c / eval is decided as a command of its own,
     // with no exception inside; too deep a nesting is refused (fail-closed).
     const wrapBase = stripDataPayloads(stripGitCommitMessages(stripHeredocBodies(String(toolInput?.command ?? ''))))
