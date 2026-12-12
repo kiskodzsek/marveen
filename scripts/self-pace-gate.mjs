@@ -1895,14 +1895,6 @@ function gitCommitMessageOwner(parts, ctx) {
   return true
 }
 
-// git add / diff / status / show / log / rm / mv / restore name a file; none of them runs its content
-function gitNamesFileOnly(tokens) {
-  let i = 1
-  if (lcBase(tokens[0]) !== 'git') return false
-  while (tokens[i] === '-C' || (tokens[i] === '-c' && /^user\.(?:name|email)=/.test(tokens[i + 1] ?? ''))) i += 2
-  return ['add', 'diff', 'status', 'show', 'log', 'rm', 'mv', 'restore'].includes(tokens[i])
-}
-
 /** -> 'data' (the owner does not run its stdin), 'code' (an interpreter whose program the body is: judged by the
  * existing rules) or 'no' (not proven data: a deny when the body names launchctl). */
 function ownerKind(parts, ctx) {
@@ -2025,8 +2017,8 @@ function hostsAreData(src, q, last, at, ctx) {
   return true
 }
 
-// The files a data segment writes (> f, >> f, >| f, &> f, >&f, tee f): their basenames.
-function writtenNames(parts) {
+// The files a segment writes (> f, >> f, >| f, &> f, >&f, tee f, curl -o f), as written: no fd, no -, no /dev/.
+function writeTargets(parts) {
   const targets = [...parts.outs]
   const w = parts.words
   if (lcBase(w[0]) === 'tee') for (const t of w.slice(1)) if (!t.startsWith('-')) targets.push(t)
@@ -2036,7 +2028,97 @@ function writtenNames(parts) {
       else if (w[i].startsWith('--output=')) targets.push(w[i].slice(9))
     }
   }
-  return targets.filter((t) => t && t !== '-' && !/^\d+$/.test(t) && !t.startsWith('/dev/')).map((t) => lcBase(t)).filter(Boolean)
+  return targets.filter((t) => t && t !== '-' && !/^\d+$/.test(t) && !t.startsWith('/dev/'))
+}
+// ... and their basenames
+function writtenNames(parts) { return writeTargets(parts).map((t) => lcBase(t)).filter(Boolean) }
+
+// IMPLICITREAD1212 (Viktor 64943): a later command can take a written file WITHOUT naming it: make reads Makefile, git
+// runs .git/hooks/*, npm test runs package.json's script, python imports a module from its script's directory. The
+// axis is the written path's role, not the reading command's name, so once a carrier writes a launchctl body the
+// rest of the call is held to an allowlist (Viktor's (c), the fail-closed form): every command word must be an inert
+// tool (it reads, lists, copies, moves, removes or re-modes files and runs none of them) or a carrier already checked
+// by name. On top: (b) any .git path, GIT_* variable, hooksPath or git config/init/clone in the command is a deny;
+// git is a deny even as a carrier (git commit -F - runs pre-commit, git add a clean filter); every other implicit-
+// input runner (make, npm, npx, yarn, pytest, cargo, ...) is neither inert nor a carrier, so the allowlist denies it;
+// and a written code file (.py, .js, .sh, ...) next to any interpreter is a deny (an import from its directory runs it).
+// What stays out of scope, as documented: a file written in one call and run by a later, separate call.
+// tools that touch files by name and run none of them, plus the shell's own inert words
+const INERT_AFTER_WRITE = new Set([...FILE_NAME_READERS, ...SHELL_NEUTRAL, 'cp', 'mv', 'ln', 'date', 'sleep', 'wait',
+  'read', 'exit', 'return', 'break', 'continue', 'od', 'hexdump', 'xxd', 'jq', 'md5', 'sha256sum'])
+// export/unset are not inert here: export PYTHONPATH=f.txt or NODE_OPTIONS='--require ./f.txt' hands the written
+// file to a later interpreter. The fleet's text tools run by bash/sh (bash tools/kernel-msg.sh viktor - < f):
+const FLEET_TEXT_SCRIPT_RX = /(?:^|\/)(?:agent-msg|kernel-msg|msg-close|card-comment|shared-append|send-stamped)\.sh$/
+const WRITTEN_CODE_RX = /\.(?:py|pyc|pth|js|mjs|cjs|ts|mts|cts|sh|bash|zsh|rb|pl|pm|php|lua|tcl)$/
+const SUBST_PLACEHOLDER = '\u0000subst'
+// The commands of the call with each substitution put back into its host: the text after a closing ) or ` belongs
+// to the command the $( / <( / >( / ` opened in ("X=$(date) make" is the command make). A substitution standing
+// where the command word is becomes SUBST_PLACEHOLDER, which no allowlist holds. -> [{ j, start, end, parts }] per
+// non-remainder segment (start..end: its span in `around`, substitutions included), or null when the pairing cannot
+// be proven (a case pattern's ")" or an escaped backtick).
+function hostCommands(around, q, segs) {
+  if (/(?:^|[\s;&|({`])case(?:\s|$)/.test(q) || /\\`/.test(around)) return null
+  const text = []
+  const end = []
+  const stack = []
+  let backticks = 0
+  // a heredoc's closing marker line stays in the blanked text: it is not a command
+  // (the close group can start with the newline before the marker line: the line start is after its last \n)
+  const closers = new Map()
+  for (const m of around.matchAll(HEREDOC_RX)) {
+    const at = m.index + m[0].length - m[5].length
+    closers.set(at + m[5].lastIndexOf('\n', m[5].length - m[3].length - 1) + 1, m[3])
+  }
+  for (let j = 0; j < segs.length; j++) {
+    const sep = segs[j].sep
+    if (sep === '\n' && closers.get(segs[j].start) === segs[j].text.trim()) continue
+    const opening = sep === '$(' || sep === '<(' || sep === '>(' || (sep === '`' && backticks % 2 === 0)
+    const closing = sep === ')' || (sep === '`' && backticks % 2 === 1)
+    if (sep === '`') backticks++
+    if (opening) stack.push(j - 1)
+    if (closing && stack.length) {
+      const h = stack.pop()
+      if (h >= 0 && text[h] != null) { text[h] += SUBST_PLACEHOLDER + segs[j].text; end[h] = segs[j].end; continue }
+    }
+    text[j] = segs[j].text
+    end[j] = segs[j].end
+  }
+  const out = []
+  for (let j = 0; j < segs.length; j++) if (text[j] != null) out.push({ j, start: segs[j].start, end: end[j], parts: partsOf(text[j]) })
+  return out
+}
+// A written basename that is not a plain literal (a substitution, a variable, a glob) may be any file: count it as
+// code ($D/msg.txt is msg.txt; "$(echo x)" or $F is unknown).
+const UNKNOWN_NAME_RX = /[\u0000$`*?[{]/
+// PATH / zsh path as a word (read PATH, printf -v PATH, for PATH in ...): an inert name then runs a written file
+const PATH_WORD_RX = /^(?:-v)?(?:PATH|path)$/
+// with no proven command list: an echo or printf anywhere in the text
+const EMIT_RX = /(?:^|[\s;&|({`])(?:echo|printf)(?:\s|$)/
+function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
+  if (ctx.gitTouched) return true
+  if (cmds == null) return true
+  const targets = [...written.keys()]
+  for (const { parts } of cmds) targets.push(...writeTargets(parts))
+  const codeWritten = targets.some((n) => UNKNOWN_NAME_RX.test(lcBase(n)) || WRITTEN_CODE_RX.test(lcBase(n)))
+  for (const { j, parts } of cmds) {
+    const w = parts.words
+    if (!w.length) continue
+    if (w.some((x) => PATH_WORD_RX.test(x))) return true
+    const name = realToolName(w[0], ctx)
+    if (lcBase(w[0]) === 'git') return true
+    const interp = interpreterFamily(lcBase(w[0])) != null || LAUNCHCTL_INTERP_RX.test(lcBase(w[0])) || CODE_INTERP_RX.test(lcBase(w[0]))
+    if (codeWritten && interp) return true
+    if (carriers.has(j)) continue
+    if (name != null && INERT_AFTER_WRITE.has(name)) continue
+    if (name === 'find' && !FIND_ACTION_RX.test(' ' + w.slice(1).join(' '))) continue
+    // bash/sh running one of the fleet's text tools: no written code file it could source, no VAR= in front (BASH_ENV)
+    if (!parts.prefixed && (name === 'bash' || name === 'sh') && w.length > 1 && FLEET_TEXT_SCRIPT_RX.test(w[1]) &&
+      !w[1].startsWith('-')) continue
+    // a data owner that is not an interpreter (sort/uniq/curl with their fixed options, the fleet's message tools)
+    if (!interp && ownerKind(parts, ctx) === 'data') continue
+    return true
+  }
+  return false
 }
 
 /** True when a heredoc or here-string naming launchctl reaches anything not proven to treat it as data. Linear in
@@ -2048,6 +2130,10 @@ export function launchctlStdinNotData(raw) {
   const around = heredocBodiesBlanked(r).replace(/\\\r?\n/g, ' ')
   // the k-th heredoc of the raw text is the k-th of `around` (same regex, bodies blanked): its offset there
   const aroundAt = [...around.matchAll(HEREDOC_RX)].map((m) => m.index)
+  // IMPLICITREAD1212: a heredoc operator whose marker HEREDOC_RX does not read (<<\EOF, <<E"O"F) leaves its body as
+  // command text no rule can place (a Makefile's @launchctl recipe line): fail-closed
+  const q = maskLiteralsLinear(around)
+  if ((q.match(/(?<!<)<<(?!<)/g) ?? []).length > aroundAt.length) return true
   const bodies = []
   let k = 0
   for (const m of r.matchAll(HEREDOC_RX)) {
@@ -2058,11 +2144,11 @@ export function launchctlStdinNotData(raw) {
   for (const m of around.matchAll(HERESTRING_RX)) {
     if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: around.slice(m.index + m[0].length, m.index + m[0].length + WORDS_CAP) })
   }
-  if (!bodies.length) return false
+  // no body: the launchctl text can still be written (printf '...' > Makefile, echo ... > f): only a write is read on
+  if (!bodies.length && !/>|(?:^|[\s;&|({`])(?:tee|curl)(?:\s|$)/.test(q)) return false
   if (bodies.some((b) => b.at < 0)) return true // the raw and blanked texts do not line up: fail-closed
   const ctx = shadowContext(around)
-  if (ctx.coproc) return true // a coprocess or a non-standard fd can take the body where no segment shows it
-  const q = maskLiteralsLinear(around)
+  if (bodies.length && ctx.coproc) return true // a coprocess or a non-standard fd can take the body unseen
   const last = lastDelimiters(q)
   const segs = segmentsWithSeparators(around, q)
   const segOf = (at) => {
@@ -2121,7 +2207,7 @@ export function launchctlStdinNotData(raw) {
       interp: w.length > 0 && interpreterFamily(lcBase(w[0])) != null,
       script: script == null ? null : lcBase(script),
       data: kind === 'data',
-      reader: (tool != null && FILE_NAME_READERS.has(tool)) || kind === 'data' || shSyntaxCheckOnly(w) || gitNamesFileOnly(w),
+      reader: (tool != null && FILE_NAME_READERS.has(tool)) || kind === 'data' || shSyntaxCheckOnly(w), // git is never a reader here: IMPLICITREAD1212
     }
     segInfo.set(j, f)
     return f
@@ -2169,6 +2255,22 @@ export function launchctlStdinNotData(raw) {
       }
     }
   }
+  // a write that can carry the launchctl text: the body's owner (written), the host of a body (printf "$(cat <<EOF)"
+  // > f, a name built by a substitution), a group's, subshell's or pipe receiver's > f. With no body the text is an
+  // argument: only when an echo or printf in the call emits it (printf '...' > Makefile, { echo ...; } > f) does a
+  // write carry it; a file name holding the word (self-pace-launchctl-spellings.test.ts > log) does not. Then the
+  // rest of the call is held to the allowlist.
+  const cmds = hostCommands(around, q, segs)
+  const emits = (c) => ['echo', 'printf'].includes(realToolName(c.parts.words[0] ?? '', ctx) ?? '') && mentionsLaunch(around.slice(c.start, c.end))
+  const emitted = bodies.length > 0 || (cmds == null ? EMIT_RX.test(around) : cmds.some(emits))
+  const carriesText = (c) => {
+    if (!writeTargets(c.parts).length) return false
+    if (!c.parts.words.length || segs[c.j].sep === '|') return true
+    if (bodies.some((b) => b.at >= c.start && b.at < c.end)) return true
+    return !bodies.length && emits(c)
+  }
+  const anyWrite = written.size > 0 || (emitted && (cmds == null ? />|(?:^|[\s;&|({`])tee(?:\s|$)/.test(q) : cmds.some(carriesText)))
+  if (anyWrite && implicitReaderAfterWrite(cmds, carriers, written, ctx)) return true
   // a receiver (| or >(...)) whose pipeline carries a carrier, or the output of a group, loop or subshell that comes
   // after a carrier ("{ cat <<EOF ...; } | awk", "done <<EOF | sh"), must be a data consumer
   const firstCarrier = Math.min(...carriers)

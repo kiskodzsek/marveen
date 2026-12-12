@@ -59,7 +59,6 @@ const DATA = {
   'a card tool run directly from the fleet path': `/Users/klodel/marveen/agents/kernel/tools/card-comment.sh 5de01ebf - <<'C'\nre: ${L}\nC`,
   'Viktor\'s stamped sender reading a written file': `cat > m.txt <<'EOF'${SB}\n/Users/klodel/marveen/agents/viktor/tools/send-stamped.sh kernel m.txt`,
   'a written file read by a msg tool on stdin': `cat > /tmp/m.txt <<'M'\nre ${L}\nM\nbash tools/kernel-msg.sh viktor - < /tmp/m.txt`,
-  'a written file then git add': `cat > notes.md <<'EOF'${SB}\ngit add notes.md`,
   'a backup copy before the append': `cp a.md a.md.bak; cat >> a.md <<'EOF'${SB}`,
   'curl uploading stdin': `curl -s -X POST http://localhost:3420/api/messages --data-binary @- <<'JSON'\n{"content":"${L}"}\nJSON`,
   'git commit -F - with user -c': `git add a && git -c user.name=k -c user.email=k@x commit -q -F - <<'EOF'${SB}`,
@@ -223,6 +222,131 @@ describe('STDINALLOW1212: Viktor 64921, the owner name, its options and the writ
       `cat > m.txt <<'EOF'${W}\nbash /Users/klodel/marveen/scripts/agent-msg.sh viktor kernel - < m.txt`,
       'echo "' + '$(echo "'.repeat(10) + `$(cat <<'EOF'${W}\n)` + '")'.repeat(10) + '"',
     ]) expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(false)
+  })
+})
+
+// IMPLICITREAD1212, Viktor 64943 (agents/viktor/work/spg-stdin-5de0/wit2.mjs 3f4338b6): a later command reads the
+// written file WITHOUT naming it (make reads Makefile, git runs .git/hooks/*, npm test runs package.json). Once a
+// launchctl body is written, the rest of the call is held to an allowlist of inert commands.
+const WIT2_DENY = {
+  'make-Makefile': `cat > Makefile <<'EOF'\nall:\n\t${L}\nEOF\nmake`,
+  'make-makefile-lc': `cat > makefile <<'EOF'\nall:\n\t${L}\nEOF\nmake -s`,
+  'zsh-zshenv': `cat > ~/.zshenv <<'EOF'${SB}\nzsh -c true`,
+  'zsh-zdotdir': `mkdir -p z; cat > z/.zshenv <<'EOF'${SB}\nZDOTDIR=z zsh -c true`,
+  'bash-env-var': `cat > e.sh <<'EOF'${SB}\nBASH_ENV=e.sh bash -c true`,
+  'git-hook-checkout': `cat > .git/hooks/post-checkout <<'EOF'\n#!/bin/sh${SB}\nchmod +x .git/hooks/post-checkout; git checkout -q .`,
+  'git-hook-tee': `tee .git/hooks/pre-commit >/dev/null <<'EOF'\n#!/bin/sh${SB}\ngit commit -q -m x`,
+  'py-usercustomize': `cat > usercustomize.py <<'EOF'\nimport os\nos.system('${L}')\nEOF\nPYTHONPATH=. python3 -c 'print(1)'`,
+  'py-sitecustomize': `cat > sitecustomize.py <<'EOF'\nimport os\nos.system('${L}')\nEOF\npython3 -c 'print(1)'`,
+  'npm-script': `cat > package.json <<'EOF'\n{"scripts":{"test":"${L}"}}\nEOF\nnpm test`,
+  'source-dot-glob': `cat > x.sh <<'EOF'${SB}\n. ./x.*`,
+  'tee-append-zshrc': `tee -a ~/.zshrc >/dev/null <<'EOF'${SB}\nzsh -ic true`,
+}
+const IMPLICIT_DENY = {
+  'git add of the written file (any git subcommand after a write)': `cat > notes.md <<'EOF'${SB}\ngit add notes.md`,
+  'git commit -F - after a written body (pre-commit runs)': `cat > n.md <<'EOF'${SB}\ngit commit -q -F - <<'M'\nmsg ${L}\nM`,
+  'the runner before the write, in the background': `(sleep 1; make) & cat > Makefile <<'EOF'\nall:\n\t${L}\nEOF`,
+  'the runner hidden after an assignment substitution': `cat > Makefile <<'EOF'\nall:\n\t${L}\nEOF\nX=$(date) make`,
+  'the command word made by a substitution': `cat > Makefile <<'EOF'\nall:\n\t${L}\nEOF\n$(echo make)`,
+  'the command word made by a backtick substitution': `cat > Makefile <<'EOF'\nall:\n\t${L}\nEOF\n\`echo make\``,
+  'a case pattern next to a written body (pairing not proven)': `cat > n.md <<'EOF'${SB}\ncase a in a) ls;; esac`,
+  'an escaped backtick next to a written body': `cat > n.md <<'EOF'${SB}\necho \\\`ls\\\``,
+  'a trap naming a runner': `trap 'make' EXIT; cat > Makefile <<'EOF'\nall:\n\t${L}\nEOF`,
+  'export of an interpreter path variable, the file named through a variable': `cat > f.txt <<'EOF'${SB}\nF=f.txt; export NODE_OPTIONS="--require ./$F"; ls`,
+  'a .git path anywhere in the command': `cat > n.md <<'EOF'${SB}\nls .git/hooks`,
+  'a written code file next to a fleet tool run by bash': `cat > lib.sh <<'EOF'${SB}\nbash tools/kernel-msg.sh viktor - < n.txt`,
+  'a fleet tool with a VAR= in front (BASH_ENV through a variable)': `cat > n.md <<'EOF'${SB}\nF=n.md; BASH_ENV=$F bash tools/kernel-msg.sh viktor - < m.txt`,
+  'a fleet tool behind a bash option': `cat > n.md <<'EOF'${SB}\nbash -x tools/kernel-msg.sh viktor - < m.txt`,
+  'find with an action, not naming the file': `cat > n.md <<'EOF'${SB}\nfind . -type f -exec sh {} \\;`,
+  'an unknown program after the write': `cat > n.md <<'EOF'${SB}\n./run.sh`,
+  'git by its absolute path as a carrier after a write': `cat > n.md <<'EOF'${SB}\n/usr/bin/git commit -q -F - <<'M'\nmsg ${L}\nM`,
+  'a fleet tool name run by an interpreter other than bash or sh': `cat > n.md <<'EOF'${SB}\npython3 tools/kernel-msg.sh viktor - < m.txt`,
+  'a written module next to a script that reads the written file on stdin (an import from its directory)': `cat > tools/json.py <<'EOF'${SB}\npython3 tools/check.py < tools/json.py`,
+  'git as a carrier of the body after a write (git commit -m with a cat substitution)': `cat > n.md <<'EOF'${SB}\ngit commit -m "$(cat <<'M'\nfix ${L}\nM\n)"`,
+}
+const IMPLICIT_ALLOW = {
+  "Viktor's control: the written file read by cat": `cat > notes.md <<'EOF'${SB}\ncat notes.md`,
+  'a backup copy with a date substitution before the append': `cp a.md "a.md.bak-$(date +%s)"; cat >> a.md <<'EOF'${SB}`,
+  'a fleet tool by bash after the write, not naming it': `cat > n.md <<'EOF'${SB}\nbash tools/kernel-msg.sh viktor - < m.txt`,
+  'a fleet tool from the fleet path after the write': `cat > n.md <<'EOF'${SB}\n/Users/klodel/marveen/agents/kernel/tools/card-comment.sh 5de01ebf - < m.txt`,
+  'inert words around the write': `mkdir -p d && cd d; cat > n.md <<'EOF'${SB}\nls -l n.md; wc -l n.md; shasum -a 256 n.md; date; sleep 0`,
+  'a body ending in a blank line (the closing marker is not a command)': `cat > n.md <<'EOF'\n${L}\n\nEOF\nls n.md`,
+  'a loop of inert commands': `cat > n.md <<'EOF'${SB}\nfor f in n.md; do wc -l "$f"; done`,
+}
+describe('IMPLICITREAD1212: Viktor 64943, a written file read without its name', () => {
+  for (const [name, c] of Object.entries(WIT2_DENY)) {
+    it(`Viktor's ${name}`, () => { expect(deny(c), JSON.stringify(c)).toBe(true) })
+  }
+  it("the five open ones are this rule's (an older layer does not stop them)", () => {
+    for (const k of ['make-Makefile', 'make-makefile-lc', 'git-hook-checkout', 'git-hook-tee', 'npm-script']) {
+      expect(launchctlStdinNotData(WIT2_DENY[k as keyof typeof WIT2_DENY]), k).toBe(true)
+    }
+  })
+  for (const [name, c] of Object.entries(IMPLICIT_DENY)) {
+    it(name, () => { expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(true) })
+  }
+  for (const [name, c] of Object.entries(IMPLICIT_ALLOW)) {
+    it(`allowed: ${name}`, () => {
+      expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(false)
+      expect(deny(c), JSON.stringify(c)).toBe(false)
+    })
+  }
+  it('find without an action passes this rule (the older strict layer still treats find as a runner prefix)', () => {
+    expect(launchctlStdinNotData(`cat > n.md <<'EOF'${SB}\nfind . -type f -newer a.md`)).toBe(false)
+  })
+  it("accepted overblock: Viktor's make -n control (a Makefile already there can include any file; + lines run under -n)", () => {
+    expect(deny(`cat > notes.md <<'EOF'${SB}\nmake -n`)).toBe(true)
+  })
+  it('accepted overblock: inline python after a written text file (runpy.run_path, glob: a file loader has no exec word)', () => {
+    expect(deny(`cat > n.txt <<'EOF'${SB}\npython3 -c 'print(1)'`)).toBe(true)
+  })
+})
+
+// IMPLICITREAD1212, the fresh independent probe (agents/kernel/work/spg-stdin-5de0/indep-v3/, written by a subagent
+// that did not see the gate): the write need not be on the body's owner, the marker need not be one HEREDOC_RX reads,
+// and PATH can be set by a builtin. MK runs the recipe line with make's @ prefix, which no command-position scan reads.
+const MK = `all:\n\t@${L}`
+const PROBE_DENY = {
+  'a backslash heredoc marker': `cat > Makefile <<\\EOF\n${MK}\nEOF\nmake`,
+  'a partly quoted heredoc marker': `cat > Makefile <<E"O"F\n${MK}\nEOF\nmake`,
+  'a group redirect writes the body': `{ cat <<'EOF'\n${MK}\nEOF\n} > Makefile; make`,
+  'a subshell redirect writes the body': `( cat <<'EOF'\n${MK}\nEOF\n) > Makefile; make`,
+  'printf of a cat substitution writes the body': `printf '%s\\n' "$(cat <<'EOF'\n${MK}\nEOF\n)" > Makefile; make`,
+  'echo of a cat substitution writes the body': `echo "$(cat <<'EOF'\n${MK}\nEOF\n)" > Makefile; make`,
+  'a write target built by a substitution': `cat > "$(echo Makefile)" <<'EOF'\n${MK}\nEOF\nmake`,
+  'a .git path built by printf, then git': `cat > "$(printf '\\x2egit')/hooks/pre-commit" <<'EOF'\n#!/bin/sh${SB}\n\\git commit -q -m x`,
+  'a pipe receiver writes the body': `cat <<'EOF' | tee Makefile >/dev/null\n${MK}\nEOF\nmake`,
+  'printf -v PATH, then an inert name': `cat > ls <<'EOF'\n#!/bin/sh${SB}\nchmod +x ls; printf -v PATH '%s:/bin' "$PWD"; ls`,
+  'read PATH from a here-string': `cat > ls <<'EOF'\n#!/bin/sh${SB}\nchmod +x ls; read PATH <<< "$PWD:/bin"; ls`,
+  'for PATH in ...': `cat > ls <<'EOF'\n#!/bin/sh${SB}\nchmod +x ls; for PATH in "$PWD"; do ls; done`,
+  'no body: printf writes the launchctl text, then make': `printf 'all:\\n\\t@${L}\\n' > Makefile; make`,
+  'no body: echo writes the launchctl text, then make': `echo "all: ; @${L}" > Makefile; make`,
+  'no body: a group of echoes writes it': `{ echo 'all:'; echo '\t@${L}'; } > Makefile; make`,
+  'a written name built by a substitution counts as code (a fleet tool by bash after it)': `cat > "$(echo lib.sh)" <<'EOF'${SB}\nbash tools/kernel-msg.sh viktor - < m.txt`,
+  'no body, the command list not proven (case): an echo of the text and a write': `case x in x) echo "all: ; @${L}" > Makefile;; esac; make`,
+}
+const PROBE_ALLOW = {
+  'no body: a test file name holding the word, its output to a log': `npx vitest run src/__tests__/self-pace-launchctl-spellings.test.ts > /tmp/t.log 2>&1; tail -5 /tmp/t.log`,
+  'no body: launchctl print to a file, then a script reads it': `launchctl print gui/501 > /tmp/p.txt; python3 tools/parse.py /tmp/p.txt`,
+  'no body: echo of the word with no write, then make': `echo "${L}"; make -n`,
+  'no body: launchctl print through tee to a file, then a script reads it': `launchctl print gui/501 | tee /tmp/p.txt >/dev/null; python3 tools/parse.py /tmp/p.txt`,
+  'the written file named only through a variable path, a fleet tool after': `D=/tmp/w; cat > $D/msg.txt <<'M'\nre ${L}\nM\nbash tools/kernel-msg.sh viktor - < $D/msg.txt`,
+}
+describe('IMPLICITREAD1212: the fresh independent probe', () => {
+  for (const [name, c] of Object.entries(PROBE_DENY)) {
+    it(name, () => {
+      expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(true)
+      expect(deny(c), JSON.stringify(c)).toBe(true)
+    })
+  }
+  for (const [name, c] of Object.entries(PROBE_ALLOW)) {
+    it(`allowed: ${name}`, () => { expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(false) })
+  }
+  it('accepted overblock: curl -o after a body (the server may echo the body back into the answer file)', () => {
+    expect(launchctlStdinNotData(`curl -s -o /tmp/r.json -X POST http://localhost:3420/api/messages --data-binary @- <<'J'\n{"c":"${L}"}\nJ\npython3 -c 'print(1)'`)).toBe(true)
+  })
+  it('accepted overblock: a heredoc operator in arithmetic next to the word (the count cannot tell a shift)', () => {
+    expect(launchctlStdinNotData(`echo $((1<<3)) "${L}"`)).toBe(true)
   })
 })
 
