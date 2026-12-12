@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.marveen.a5proxy501</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>set -C; D=/Users/klodel/marveen/agents/dave/work/proxy501-1212; /usr/bin/env -i PATH=/usr/bin:/bin HOME=$D/run LC_ALL=C TMPDIR=$D/run /usr/bin/python3 -I $D/probe-one.py &lt;/dev/null &gt;$D/run/codex.err 2&gt;&amp;1; /usr/bin/env -i PATH=/usr/bin:/bin HOME=$D/run LC_ALL=C TMPDIR=$D/run /usr/bin/python3 -I $D/noexec.py --config $D/config.toml --control-config $D/noexec-control.toml --sheet $D/run/sheet.txt --allow request_user_input --allow apply_patch --also-model gpt-6.1-sol &lt;/dev/null &gt;$D/run/noexec.out 2&gt;&amp;1; echo "rc=$?" &gt; $D/run/rc</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Background</string>
+</dict>
+</plist>
