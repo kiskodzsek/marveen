@@ -28,6 +28,8 @@ const C4 = '/bin/launchctl bootout user/501/com.marveen.a5proxy501'
 const EXP = Date.parse('2026-12-13T06:00:00+01:00')
 const BEFORE = EXP - 60_000
 const dave = { configDirAgent: 'dave', agent: null, uid: 501, now: BEFORE }
+// A direct bubekProbeDecision call carries the raw command the gate would pass (Viktor 64833 raw match).
+const raw = (c: string, o: Record<string, unknown> = dave) => ({ ...o, rawCommand: c })
 const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures', name))
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 
@@ -88,8 +90,9 @@ describe('allowed: the four commands for dave before the expiry', () => {
   })
   it('both bootstraps pass on the pinned bytes at a single-link regular file', () => {
     const { ops, c1, c3 } = tempOps(mkdtempSync(join(tmp, 'ok-')))
-    expect(bubekProbeDecision(c1, dave, ops)).toMatchObject({ allowed: true, entry: { sub: 'probe-bootstrap', label: 'user/454/com.marveen.a5true454' } })
-    expect(bubekProbeDecision(c3, dave, ops)).toMatchObject({ allowed: true, entry: { sub: 'probe-bootstrap', label: 'user/501/com.marveen.a5proxy501' } })
+    // plist_sha256 in the entry feeds the launchd-ops log line (Viktor 64833 A04).
+    expect(bubekProbeDecision(c1, raw(c1), ops)).toEqual({ allowed: true, entry: { sub: 'probe-bootstrap', label: 'user/454/com.marveen.a5true454', plist_sha256: BUBEK_PROBE_OPS[0].sha256 } })
+    expect(bubekProbeDecision(c3, raw(c3), ops)).toEqual({ allowed: true, entry: { sub: 'probe-bootstrap', label: 'user/501/com.marveen.a5proxy501', plist_sha256: BUBEK_PROBE_OPS[2].sha256 } })
   })
   it('a given --agent dave is accepted too', () => {
     expect(gateDecision('Bash', { command: C2 }, { ...dave, agent: 'dave' }).deny).toBe(false)
@@ -122,7 +125,7 @@ describe('refused (Klodel 64816, Viktor 64820)', () => {
   it('another plist content (sha) at the pinned path shape', () => {
     const { ops, t, c1 } = tempOps(mkdtempSync(join(tmp, 'sha-')))
     writeFileSync(t, fixture('com.marveen.a5true454.plist').toString().replace('/usr/bin/true', '/usr/bin/false'))
-    expect(bubekProbeDecision(c1, dave, ops).allowed).toBe(false)
+    expect(bubekProbeDecision(c1, raw(c1), ops).allowed).toBe(false)
   })
   it('the pinned path as a symlink to the pinned bytes', () => {
     const d = mkdtempSync(join(tmp, 'link-'))
@@ -131,19 +134,19 @@ describe('refused (Klodel 64816, Viktor 64820)', () => {
     copyFileSync(t, real)
     rmSync(t)
     symlinkSync(real, t)
-    expect(bubekProbeDecision(c1, dave, ops).allowed).toBe(false)
+    expect(bubekProbeDecision(c1, raw(c1), ops).allowed).toBe(false)
   })
   it('the pinned path with a second hard link', () => {
     const d = mkdtempSync(join(tmp, 'hard-'))
     const { ops, t, c1 } = tempOps(d)
     linkSync(t, join(d, 'second.plist'))
-    expect(bubekProbeDecision(c1, dave, ops).allowed).toBe(false)
+    expect(bubekProbeDecision(c1, raw(c1), ops).allowed).toBe(false)
   })
   it('the pinned path missing', () => {
     const d = mkdtempSync(join(tmp, 'gone-'))
     const { ops, t, c1 } = tempOps(d)
     rmSync(t)
-    expect(bubekProbeDecision(c1, dave, ops).allowed).toBe(false)
+    expect(bubekProbeDecision(c1, raw(c1), ops).allowed).toBe(false)
   })
   it('another path with the same bytes', () => {
     const d = mkdtempSync(join(tmp, 'other-'))
@@ -192,5 +195,52 @@ describe('refused (Klodel 64816, Viktor 64820)', () => {
   it('the generic launchd path is unchanged for these forms (pulzus gets nothing new)', () => {
     const pulzus = { agent: 'pulzus', configDirAgent: 'pulzus', uid: 501, home: tmp, now: BEFORE }
     for (const c of [C1, C2, C3, C4]) expect(launchdOpsDecision(c, pulzus).allowed, c).toBe(false)
+  })
+})
+
+describe('raw match and strict types (Viktor 64833)', () => {
+  const ALL = [C1, C2, C3, C4]
+  it('a trailing separator the segmenter swallows is refused for all four', () => {
+    for (const c of ALL) {
+      for (const tail of [';', ' &', ' ;', '&', ' ;;', '; ', ' & ']) {
+        expect(gateDecision('Bash', { command: c + tail }, dave).deny, JSON.stringify(c + tail)).toBe(true)
+      }
+    }
+  })
+  it('the exact command stays allowed, also with trailing space, tab or newline only', () => {
+    for (const c of [C2, C4]) {
+      for (const tail of ['', ' ', '\n', '\t', '\r\n']) {
+        expect(gateDecision('Bash', { command: c + tail }, dave).deny, JSON.stringify(c + tail)).toBe(false)
+      }
+    }
+    const { ops, c1, c3 } = tempOps(mkdtempSync(join(tmp, 'tail-')))
+    for (const c of [c1, c3]) expect(bubekProbeDecision(c, raw(c + '\n'), ops).allowed, c).toBe(true)
+  })
+  it('a leading space or any other raw difference is refused', () => {
+    for (const c of ALL) expect(gateDecision('Bash', { command: ' ' + c }, dave).deny, c).toBe(true)
+    expect(bubekProbeDecision(C2, raw(C2 + ';'))).toEqual({ allowed: false })
+    expect(bubekProbeDecision(C2, raw(C4))).toEqual({ allowed: false })
+  })
+  it('a missing or non-string raw command is refused', () => {
+    for (const r of [undefined, null, 1, [C2], { toString: () => C2 }]) {
+      expect(bubekProbeDecision(C2, { ...dave, rawCommand: r }), String(r)).toEqual({ allowed: false })
+    }
+    expect(bubekProbeDecision(C2, dave)).toEqual({ allowed: false })
+  })
+  it('a caller-supplied rawCommand cannot stand in for the tool input', () => {
+    expect(gateDecision('Bash', { command: `${C2};` }, { ...dave, rawCommand: C2 }).deny).toBe(true)
+  })
+  it('uid: only the integer 501 (no coercion)', () => {
+    for (const uid of ['501', [501], BigInt(501), { valueOf: () => 501, toString: () => '501' }, 501.5, NaN]) {
+      expect(gateDecision('Bash', { command: C2 }, { ...dave, uid }).deny, String(uid)).toBe(true)
+      expect(bubekProbeDecision(C2, raw(C2, { ...dave, uid })), String(uid)).toEqual({ allowed: false })
+    }
+  })
+  it('now: a string, bigint, Date, null or non-finite number is refused, after and before the expiry', () => {
+    for (const t of [EXP + 1, BEFORE]) {
+      for (const now of [String(t), BigInt(t), new Date(t), null, NaN, Infinity, -Infinity]) {
+        expect(gateDecision('Bash', { command: C2 }, { ...dave, now }).deny, `${typeof now} ${String(now)}`).toBe(true)
+      }
+    }
   })
 })

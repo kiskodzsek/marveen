@@ -248,7 +248,7 @@ function sha256OfRegularFile(path) {
 // the plist and the scripts the proxy plist starts are writable by the same uid 501; this guards against mistakes,
 // not against a hostile process of that uid. The reviewed plist text is what this pins, nothing it runs.
 export const BUBEK_PROBE_AGENT = 'dave'
-export const BUBEK_PROBE_UID = '501'
+export const BUBEK_PROBE_UID = 501
 export const BUBEK_PROBE_EXPIRES = '2026-12-13T06:00:00+01:00'
 const BUBEK_PROBE_DIR = '/Users/klodel/marveen/agents/dave/work/proxy501-1212'
 export const BUBEK_PROBE_OPS = Object.freeze([
@@ -272,18 +272,28 @@ function sha256OfSingleLinkFile(path) {
 /**
  * The BUBEKPROBE1212 decision for ONE segment: null when the segment is none of the four exact commands (the
  * generic launchd decision then runs unchanged), else { allowed, entry?, mismatch? }.
- * opts: { agent, configDirAgent, uid, now? } -- now (ms) only for tests; the hook passes none and Date.now() counts.
+ * opts: { agent, configDirAgent, uid, rawCommand, now? } -- rawCommand is the WHOLE tool-input command as received
+ * (the gate passes it); now (ms) only for tests, the hook passes none and Date.now() counts.
+ * Raw match (Viktor 64833): the segment only selects the candidate; the decision is on the raw bytes, which must be
+ * exactly the pinned command, with nothing but trailing space, tab, CR or LF after it. The segmenter normalizes
+ * (a trailing ";" or " &" vanishes, so "<cmd>;" segmented to "<cmd>"), and a decision on its output would open every
+ * form it swallows. Strict types: uid a safe integer === 501 (no String() coercion: String([501]) is "501"), now
+ * undefined or a finite number (a string, bigint or Date after the expiry is refused, not read as "no clock").
  */
 export function bubekProbeDecision(seg, opts = {}, ops = BUBEK_PROBE_OPS) {
   // ops: tests only, called directly with temp-file copies; the gate (launchdOpsDecision) never passes it.
   const op = ops.find((o) => o.cmd === String(seg ?? '').trim())
   if (!op) return null
+  if (typeof opts.rawCommand !== 'string' || opts.rawCommand.replace(/[ \t\r\n]+$/, '') !== op.cmd) return { allowed: false }
   const expires = Date.parse(BUBEK_PROBE_EXPIRES)
-  const now = typeof opts.now === 'number' ? opts.now : Date.now()
+  let now
+  if (opts.now === undefined) now = Date.now()
+  else if (typeof opts.now === 'number' && Number.isFinite(opts.now)) now = opts.now
+  else return { allowed: false }
   if (!Number.isFinite(expires) || !(now < expires)) return { allowed: false }
   if ((opts.configDirAgent ?? null) !== BUBEK_PROBE_AGENT) return { allowed: false }
   if (opts.agent != null && opts.agent !== BUBEK_PROBE_AGENT) return { allowed: false, mismatch: true }
-  if (opts.uid == null || String(opts.uid) !== BUBEK_PROBE_UID) return { allowed: false }
+  if (!Number.isInteger(opts.uid) || opts.uid !== BUBEK_PROBE_UID) return { allowed: false }
   if (op.sub === 'bootout') return { allowed: true, entry: { sub: `probe-${op.sub}`, label: op.label } }
   const sha = sha256OfSingleLinkFile(op.plist)
   if (sha !== op.sha256) return { allowed: false }
@@ -1500,7 +1510,8 @@ export function gateDecision(toolName, toolInput, opts = {}) {
       // scheduler binaries: deny the exec/submit forms, allow pure read-listing
       if (SCHEDULER_RX.test(seg) && !SCHEDULER_READ_RX.test(seg)) {
         // LAUNCHDOPS1013: the narrow exception, top level only (depth 0).
-        const d = (opts.depth ?? 0) === 0 && singleSegment ? launchdOpsDecision(seg, opts) : { allowed: false }
+        // rawCommand: always the tool input's own text, never a caller-supplied one (BUBEKPROBE1212 raw match).
+        const d = (opts.depth ?? 0) === 0 && singleSegment ? launchdOpsDecision(seg, { ...opts, rawCommand: String(toolInput?.command ?? '') }) : { allowed: false }
         if (d.allowed) { launchdOps.push(d.entry); continue }
         return d.mismatch ? { deny: true, reason: 'launchd-agent-mismatch' } : { deny: true }
       }
