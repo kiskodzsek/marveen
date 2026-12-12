@@ -1470,7 +1470,54 @@ const SUBSTITUTION_RX = /[$<>]\(|`/
 
 /** What bash's quote removal and escapes leave of a segment, for the launchctl word scan only. */
 export function normalizeSchedulerSpelling(seg) {
-  return normalizeShellEvasion(String(seg ?? '').replace(/\p{Cf}/gu, '').replace(/\$'/g, "'")).replace(/['"]/g, '')
+  const decoded = decodeShellQuotes(String(seg ?? '')).text
+  return normalizeShellEvasion(decoded.replace(/\p{Cf}/gu, '')).replace(/['"]/g, '')
+}
+
+// ANSICDECODE1212 (Viktor 64854): the shell REWRITES the body of $'...' (\x6c is "l") and treats $"..." as "...";
+// the word scan reads what bash runs, so both are decoded first, as bash does: \xH[H], \N[NN] octal, \uH{1,4},
+// \UH{1,8}, \cX, \a \b \e \E \f \n \r \t \v \\ \' \" \?; any other \X stays as is. Linear, one pass. A code point
+// bash cannot encode (> U+10FFFF, a lone surrogate) is `bad`, and the launchctl check then denies. Used ONLY for the
+// launchctl word scan: scanProseLiterals, PROSE_FLAGS, the -d/--data masking and the quote-aware split are untouched.
+const ANSIC_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' }
+function readDigits(str, i, max, rx) {
+  let j = i
+  while (j < str.length && j - i < max && rx.test(str[j])) j++
+  return str.slice(i, j)
+}
+export function decodeShellQuotes(str) {
+  let out = ''
+  let bad = false
+  let i = 0
+  while (i < str.length) {
+    if (str[i] === '$' && str[i + 1] === '"') { out += '"'; i += 2; continue }
+    if (!(str[i] === '$' && str[i + 1] === "'")) { out += str[i++]; continue }
+    i += 2
+    let body = ''
+    let cutAt = -1 // bash ends the string at a decoded NUL: $'\x00'launchctl runs launchctl
+    while (i < str.length && str[i] !== "'") {
+      if (str[i] !== '\\' || i + 1 >= str.length) { body += str[i++]; continue }
+      const c = str[i + 1]
+      i += 2
+      if (Object.hasOwn(ANSIC_SIMPLE, c)) { body += ANSIC_SIMPLE[c]; continue }
+      let digits = ''
+      let cp = null
+      if (c === 'x') { digits = readDigits(str, i, 2, /[0-9a-fA-F]/); if (digits) cp = parseInt(digits, 16) }
+      else if (c === 'u') { digits = readDigits(str, i, 4, /[0-9a-fA-F]/); if (digits) cp = parseInt(digits, 16) }
+      else if (c === 'U') { digits = readDigits(str, i, 8, /[0-9a-fA-F]/); if (digits) cp = parseInt(digits, 16) }
+      else if (/[0-7]/.test(c)) { digits = c + readDigits(str, i, 2, /[0-7]/); i -= 1; cp = parseInt(digits, 8) & 0xff }
+      else if (c === 'c' && i < str.length && /\S/.test(str[i]) && str[i] !== "'") { body += String.fromCharCode(str.charCodeAt(i) & 0x1f); i += 1; continue }
+      if (cp === null) { body += '\\' + c; continue } // unknown escape, or \x with no digit: bash keeps it
+      i += digits.length
+      if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) { bad = true; continue }
+      if (cp === 0) { if (cutAt < 0) cutAt = body.length }
+      else body += String.fromCodePoint(cp)
+    }
+    i += 1 // the closing quote (an unterminated $' runs nothing: bash waits for more input)
+    if (cutAt >= 0) body = body.slice(0, cutAt)
+    out += "'" + body.replace(/'/g, '') + "'"
+  }
+  return { text: out, bad }
 }
 
 /** Does this normalized segment run nothing that could execute an argument? */
@@ -1640,6 +1687,7 @@ function blankInertCodeHeredocs(command) {
  */
 export function launchctlSpellingDenied(command, raw = command) {
   const r = String(raw ?? '')
+  if (decodeShellQuotes(r).bad) return true
   if (!/launch/i.test(normalizeSchedulerSpelling(r))) return false
   // base: the stripped text with the bodies that do not run blanked (a script's stdin, inert python/node code);
   // the triggers are read on it, so a message body's prose is not a command. The strict scan reads the raw text.

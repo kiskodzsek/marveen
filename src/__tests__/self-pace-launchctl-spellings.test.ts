@@ -5,6 +5,7 @@ import {
   gateDecision,
   launchctlSpellingDenied,
   normalizeSchedulerSpelling,
+  decodeShellQuotes,
   // @ts-expect-error -- plain .mjs hook script, no types
 } from '../../scripts/self-pace-gate.mjs'
 
@@ -260,5 +261,48 @@ describe('LAUNCHCTLSPELL1212: E1 refinements, second pass', () => {
       // a sourced file can define echo() { eval "$@"; }: after it no argument is data
       `source runner-swap.sh; echo '${B}' > note.txt`,
     ]) expect(deny(c), JSON.stringify(c)).toBe(true)
+  })
+})
+
+describe('ANSICDECODE1212: quotes whose body the shell rewrites (Viktor 64854)', () => {
+  const K = 'kickstart -k gui/501/com.example.x'
+  it('$\'...\' escapes that spell launchctl are decoded and denied, for every agent', () => {
+    const forms = [
+      `$'\\x6caunchctl' ${K}`, `$'launc\\x68ctl' ${K}`, `/bin/$'\\x6c'aunchctl ${K}`, `eval $'\\x6caunchctl' ${K}`,
+      `$'launchctl\\x20kickstart' -k gui/501/com.example.x`, `$'\\154aunchctl' ${K}`, `$'\\u006caunchctl' ${K}`,
+      `$'\\U0000006caunchctl' ${K}`, `$"launchctl" ${K}`, `$'\\x6C\\x61unchctl' ${K}`, `$'\\x00'launchctl ${K}`,
+      `nohup $'\\154'aunchctl bootout gui/501/x`, `{ $'\\x6caunchctl' bootout gui/501/x; }`, `$'\\x6caunchctl' bootout gui/501/x &`,
+    ]
+    for (const a of ['kernel', 'dave', 'pulzus']) for (const c of forms) expect(deny(c, a), `${a}: ${c}`).toBe(true)
+  })
+  it('a code point bash cannot encode is a deny, not a pass', () => {
+    expect(deny(`echo $'\\U00110000' ; true`)).toBe(true)
+    expect(deny(`echo $'\\ud800'`)).toBe(true)
+  })
+  it('decoded prose and reads stay allowed', () => {
+    for (const c of [
+      `echo $'\\x6caunchctl kickstart is the restart command'`, `printf $'%s\\n' 'launchctl bootout is prose'`,
+      `$'\\x6caunchctl' print gui/501`, `$'\\x6caunchctl' list`, `echo $'tab\\there'`, `echo $"hello"`,
+    ]) expect(deny(c), c).toBe(false)
+  })
+  it('the decoder follows bash', () => {
+    const d = (x: string) => decodeShellQuotes(x)
+    expect(d(`$'\\x6c'`)).toEqual({ text: `'l'`, bad: false })
+    expect(d(`$'\\154'`).text).toBe(`'l'`)
+    expect(d(`$'\\u006c\\U0000006c'`).text).toBe(`'ll'`)
+    expect(d(`$'a\\x20b'`).text).toBe(`'a b'`)
+    expect(d(`$'\\q\\x'`).text).toBe(`'\\q\\x'`)
+    expect(d(`$'a\\0bc'x`).text).toBe(`'a'x`)
+    expect(d(`$'it\\'s'`).text).toBe(`'its'`)
+    expect(d(`$"x"`).text).toBe(`"x"`)
+    expect(d(`$'\\U00110000'`).bad).toBe(true)
+    expect(d(`$'\\c launchctl'`).text).toBe(`'\\c launchctl'`)
+    expect(normalizeSchedulerSpelling(`$'\\x6caunchctl' bootout`)).toBe('launchctl bootout')
+  })
+  it('linear: 200 KB of escapes is decided within 1 s', () => {
+    const big = `echo $'${'\\x41'.repeat(50_000)}'`
+    const t0 = Date.now()
+    expect(deny(big)).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(1000)
   })
 })
