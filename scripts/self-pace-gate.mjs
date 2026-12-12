@@ -2045,7 +2045,7 @@ function writtenNames(parts) { return writeTargets(parts).map((t) => lcBase(t)).
 // What stays out of scope, as documented: a file written in one call and run by a later, separate call.
 // tools that touch files by name and run none of them, plus the shell's own inert words
 const INERT_AFTER_WRITE = new Set([...FILE_NAME_READERS, ...SHELL_NEUTRAL, 'cp', 'mv', 'ln', 'date', 'sleep', 'wait',
-  'read', 'exit', 'return', 'break', 'continue', 'od', 'hexdump', 'xxd', 'jq', 'md5', 'sha256sum'])
+  'read', 'exit', 'return', 'break', 'continue', 'od', 'hexdump', 'xxd', 'jq', 'md5', 'sha256sum', 'sha256', 'col'])
 // export/unset are not inert here: export PYTHONPATH=f.txt or NODE_OPTIONS='--require ./f.txt' hands the written
 // file to a later interpreter. The fleet's text tools run by bash/sh (bash tools/kernel-msg.sh viktor - < f):
 const FLEET_TEXT_SCRIPT_RX = /(?:^|\/)(?:agent-msg|kernel-msg|msg-close|card-comment|shared-append|send-stamped)\.sh$/
@@ -2106,6 +2106,8 @@ function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
     if (w.some((x) => PATH_WORD_RX.test(x))) return true
     const name = realToolName(w[0], ctx)
     if (lcBase(w[0]) === 'git') return true
+    // sh -n / bash -n FILE (the real shell, no prefix): a syntax check runs none of the file (INLINEWRITER1212, E1)
+    if (name != null && !parts.prefixed && shSyntaxCheckOnly(w)) continue
     const interp = interpreterFamily(lcBase(w[0])) != null || LAUNCHCTL_INTERP_RX.test(lcBase(w[0])) || CODE_INTERP_RX.test(lcBase(w[0]))
     if (codeWritten && interp) return true
     if (carriers.has(j)) continue
@@ -2119,6 +2121,74 @@ function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
     return true
   }
   return false
+}
+
+// INLINEWRITER1212 (card ccd876aa, Viktor 64949): IMPLICITREAD1212 held the call only when a heredoc body, a redirect
+// of echo/printf, or tee/curl carried the launchctl text into a file. A program can write it from its OWN text:
+// python3 -c 'open("Makefile","w").write(...)', node -e writeFileSync, perl/ruby/php, awk print > "f", sed -i,
+// perl -i, a heredoc program (python3 - <<PY), or any tool's output redirected (python3 -c print > Makefile, jq -rn
+// > f). A later make, npm or git then reads the file without naming it. So a command whose own text names launchctl
+// (or whose code body does) is a WRITER when it can write: it has a redirect or tee target, a later receiver of its
+// pipeline writes or is a program, or it is not a proven non-writer (NONWRITER: the inert tools, by name, and the
+// data owners). Then every other command of the call is held to the IMPLICITREAD1212 allowlist, with an unknown
+// (code) target when a program writes: any interpreter beside it is a deny too. Fail-closed: two program writers,
+// any git touch, or a command list that cannot be proven (case, escaped backtick).
+// Out of scope, as with the other rules: a text that never spells launchctl (pieces, encodings), and two calls.
+// tee is not on it: it is a data owner (ownerKind), and its file operands are write targets
+const NONWRITER = INERT_AFTER_WRITE
+function inlineWriterHeld(around, q, bodies, ctx) {
+  const segs = segmentsWithSeparators(around, q)
+  const cmds = hostCommands(around, q, segs)
+  if (cmds == null) return mentionsLaunch(around) || bodies.length > 0
+  const isProgram = (c, codeBody) => {
+    if (codeBody) return true
+    const w = c.parts.words
+    const name = realToolName(w[0], ctx)
+    if (name != null && NONWRITER.has(name)) return false
+    if (name === 'launchctl') return false // the anchored launchctl check decides it; it writes its output only
+    // log show / log stream with no --output read the unified log and write no file (E1: log show --predicate
+    // 'process == "launchctl"' | python3 -c ...)
+    if (name === 'log' && /^(?:show|stream)$/.test(w[1] ?? '') && !w.some((x) => /^--output/.test(x))) return false
+    return ownerKind(c.parts, ctx) !== 'data'
+  }
+  const writers = new Set()
+  let programs = 0
+  let unknown = false
+  const addWriter = (c, program) => {
+    if (writers.has(c.j)) return
+    writers.add(c.j)
+    if (program) { programs++; unknown = true }
+    if (writeTargets(c.parts).some((t) => UNKNOWN_NAME_RX.test(lcBase(t)) || WRITTEN_CODE_RX.test(lcBase(t)))) unknown = true
+  }
+  // Linear: per command once, whether it writes (a target) or is a program; from the end, the next command of the
+  // same pipeline that does (a receiver carrying the text on); the bodies' offsets sorted, walked with the commands
+  // (their spans start in text order).
+  const writes = cmds.map((c) => c.parts.words.length > 0 && (writeTargets(c.parts).length > 0 || isProgram(c, false)))
+  const nextRecv = new Array(cmds.length).fill(-1)
+  for (let i = cmds.length - 2; i >= 0; i--) {
+    if (segs[cmds[i + 1].j].sep === '|') nextRecv[i] = writes[i + 1] ? i + 1 : nextRecv[i + 1]
+  }
+  const ats = bodies.map((b) => b.at).sort((x, y) => x - y)
+  let p = 0
+  for (let i = 0; i < cmds.length; i++) {
+    const c = cmds[i]
+    while (p < ats.length && ats[p] < c.start) p++
+    if (!c.parts.words.length) continue
+    // launchctl itself (launchctl print > f): the anchored launchctl check decides it, and what it writes is its
+    // output, not the command's text
+    if (realToolName(c.parts.words[0], ctx) === 'launchctl') continue
+    const codeBody = p < ats.length && ats[p] < c.end && ownerKind(c.parts, ctx) === 'code'
+    if (!codeBody && !mentionsLaunch(around.slice(c.start, c.end))) continue
+    const program = isProgram(c, codeBody)
+    if (!program && !writeTargets(c.parts).length && nextRecv[i] < 0) continue
+    addWriter(c, program)
+    // every receiver after it that writes or is a program; a receiver already added had its own chain added then
+    for (let k = nextRecv[i]; k >= 0 && !writers.has(cmds[k].j); k = nextRecv[k]) addWriter(cmds[k], isProgram(cmds[k], false))
+  }
+  if (!writers.size) return false
+  if (programs > 1) return true // a git touch is the first check of implicitReaderAfterWrite
+  const rest = cmds.filter((c) => !writers.has(c.j))
+  return implicitReaderAfterWrite(rest, new Set(), unknown ? new Map([['\u0000inline', -1]]) : new Map(), ctx)
 }
 
 /** True when a heredoc or here-string naming launchctl reaches anything not proven to treat it as data. Linear in
@@ -2144,10 +2214,11 @@ export function launchctlStdinNotData(raw) {
   for (const m of around.matchAll(HERESTRING_RX)) {
     if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: around.slice(m.index + m[0].length, m.index + m[0].length + WORDS_CAP) })
   }
-  // no body: the launchctl text can still be written (printf '...' > Makefile, echo ... > f): only a write is read on
-  if (!bodies.length && !/>|(?:^|[\s;&|({`])(?:tee|curl)(?:\s|$)/.test(q)) return false
   if (bodies.some((b) => b.at < 0)) return true // the raw and blanked texts do not line up: fail-closed
   const ctx = shadowContext(around)
+  if (inlineWriterHeld(around, q, bodies, ctx)) return true
+  // no body: the launchctl text can still be written (printf '...' > Makefile, echo ... > f): only a write is read on
+  if (!bodies.length && !/>|(?:^|[\s;&|({`])(?:tee|curl)(?:\s|$)/.test(q)) return false
   if (bodies.length && ctx.coproc) return true // a coprocess or a non-standard fd can take the body unseen
   const last = lastDelimiters(q)
   const segs = segmentsWithSeparators(around, q)
