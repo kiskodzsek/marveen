@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // PreToolUse hard-gate: blocks SELF-PACE for sub-agents.
-// NYITOTT fail-open, card 239e017f: the generic launchctl filter lets eval/nohup prefixes, quoting, brace groups, /bin/\launchctl, IFS and zero-width spellings through (also on main 3ce41511); NOT a Known limit, blocking before V1 use (Klodel 64836).
 //
 // Governance control (2026-06-26, after the autonom-kor incident: a sub-agent
 // scheduled its own wakeups via ScheduleWakeup, fed itself prompts, and acted
