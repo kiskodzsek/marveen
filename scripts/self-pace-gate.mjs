@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // PreToolUse hard-gate: blocks SELF-PACE for sub-agents.
+// NYITOTT fail-open, card 239e017f: the generic launchctl filter lets eval/nohup prefixes, quoting, brace groups, /bin/\launchctl, IFS and zero-width spellings through (also on main 3ce41511); NOT a Known limit, blocking before V1 use (Klodel 64836).
 //
 // Governance control (2026-06-26, after the autonom-kor incident: a sub-agent
 // scheduled its own wakeups via ScheduleWakeup, fed itself prompts, and acted
@@ -284,7 +285,9 @@ export function bubekProbeDecision(seg, opts = {}, ops = BUBEK_PROBE_OPS) {
   // ops: tests only, called directly with temp-file copies; the gate (launchdOpsDecision) never passes it.
   const op = ops.find((o) => o.cmd === String(seg ?? '').trim())
   if (!op) return null
-  if (typeof opts.rawCommand !== 'string' || opts.rawCommand.replace(/[ \t\r\n]+$/, '') !== op.cmd) return { allowed: false }
+  // linear, no regex backtracking (Viktor 64847): the exact command, then only spaces or tabs; CR and LF refused (64844)
+  const rawCmd = opts.rawCommand
+  if (typeof rawCmd !== 'string' || !rawCmd.startsWith(op.cmd) || !/^[ \t]*$/.test(rawCmd.slice(op.cmd.length))) return { allowed: false }
   const expires = Date.parse(BUBEK_PROBE_EXPIRES)
   let now
   if (opts.now === undefined) now = Date.now()

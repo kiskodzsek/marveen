@@ -207,14 +207,37 @@ describe('raw match and strict types (Viktor 64833)', () => {
       }
     }
   })
-  it('the exact command stays allowed, also with trailing space, tab or newline only', () => {
+  it('the exact command stays allowed, also with trailing spaces or tabs only', () => {
     for (const c of [C2, C4]) {
-      for (const tail of ['', ' ', '\n', '\t', '\r\n']) {
+      for (const tail of ['', ' ', '\t', ' \t ']) {
         expect(gateDecision('Bash', { command: c + tail }, dave).deny, JSON.stringify(c + tail)).toBe(false)
       }
     }
     const { ops, c1, c3 } = tempOps(mkdtempSync(join(tmp, 'tail-')))
-    for (const c of [c1, c3]) expect(bubekProbeDecision(c, raw(c + '\n'), ops).allowed, c).toBe(true)
+    for (const c of [c1, c3]) expect(bubekProbeDecision(c, raw(c + ' \t'), ops).allowed, c).toBe(true)
+  })
+  it('a trailing CR or LF is refused, as on main (Viktor 64844: regression 0)', () => {
+    for (const c of ALL) {
+      for (const tail of ['\n', '\r', '\r\n', ' \n', '\t\r']) {
+        expect(gateDecision('Bash', { command: c + tail }, dave).deny, JSON.stringify(c + tail)).toBe(true)
+        expect(bubekProbeDecision(c, raw(c + tail)), JSON.stringify(c + tail)).toEqual({ allowed: false })
+      }
+    }
+  })
+  it('linear time: 200 KB of leading or trailing blanks is decided within 1 s (Viktor 64847)', () => {
+    const pad = ' '.repeat(200_000)
+    const pulzus = { configDirAgent: 'pulzus', agent: null, uid: 501, now: BEFORE }
+    for (const o of [dave, pulzus]) {
+      const t0 = Date.now()
+      expect(gateDecision('Bash', { command: pad + C2 }, o).deny).toBe(true)
+      expect(Date.now() - t0).toBeLessThan(1000)
+    }
+    const t1 = Date.now()
+    expect(gateDecision('Bash', { command: C2 + pad }, dave).deny).toBe(false)
+    expect(Date.now() - t1).toBeLessThan(1000)
+    const t2 = Date.now()
+    expect(bubekProbeDecision(C2, raw(C2 + pad + 'x')).allowed).toBe(false)
+    expect(Date.now() - t2).toBeLessThan(1000)
   })
   it('a leading space or any other raw difference is refused', () => {
     for (const c of ALL) expect(gateDecision('Bash', { command: ' ' + c }, dave).deny, c).toBe(true)
