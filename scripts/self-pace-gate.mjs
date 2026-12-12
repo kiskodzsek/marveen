@@ -78,7 +78,9 @@ const SELF_PACE_BASH_PATTERNS = [
 // `PATH=/bin crontab -` are all caught. Trailing \b(?!-) so it never fires on
 // "netstat" / "crontab-helper.sh"; (?!\s*=) so a bare NAME=value assignment
 // (`at=$(...)`) is not mistaken for the `at` binary.
-const SCHED_PREFIX = String.raw`(?:(?:[A-Za-z_]\w*=\S*|sudo|env|command|exec|nice|builtin|time)\s+)*(?:\S*/)?`
+// The path part stops at a separator (Viktor 64964 timing class, as SHELL_C_RX): \S* read a run of ( from every
+// start after one, quadratic (64 KB of nested subshells 1.3 s). An unquoted path holds no separator.
+const SCHED_PREFIX = String.raw`(?:(?:[A-Za-z_]\w*=\S*|sudo|env|command|exec|nice|builtin|time)\s+)*(?:[^\s;&|(\`]*/)?`
 // The command-boundary anchor includes `(` so a $(...) command substitution
 // (`X=$(crontab -)`) is caught, AND a backtick so a legacy `...` substitution
 // (`X=`crontab -r``) is caught too -- both run the enclosed command in a shell
@@ -345,7 +347,9 @@ export function launchdOpsDecision(seg, opts = {}) {
 // command the quote-aware scheduler scan would otherwise treat as an inert
 // literal (Kernel 2371: `bash -c "<scheduler> bootstrap ..."` passed). Each
 // payload is decided as its own command, recursively, with NO launchd exception.
-const SHELL_C_RX = /(?:^|[\s;&|(`])(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*c[A-Za-z]*\s+(['"])([\s\S]*?)\1/g
+// The path part stops at a separator (Viktor 64964 timing class): \S* read a whole run of ( or ; from every start
+// after one of them, quadratic (64 KB of nested subshells 1.3 s, 256 KB 20 s). An unquoted path holds no separator.
+const SHELL_C_RX = /(?:^|[\s;&|(`])(?:[^\s;&|(`]*\/)?(?:ba|z|da|k)?sh\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*c[A-Za-z]*\s+(['"])([\s\S]*?)\1/g
 const EVAL_RX = /(?:^|[\s;&|(`])eval\s+(['"])([\s\S]*?)\1/g
 export const MAX_WRAP_DEPTH = 3
 export function wrappedPayloads(command) {
@@ -1801,7 +1805,9 @@ function commandParts(list) {
 function shadowContext(around) {
   const fns = new Set()
   for (const m of around.matchAll(/(?:^|[\s;&|({`])function\s+([^\s(){};&|]+)/g)) fns.add(lcBase(m[1]))
-  for (const m of around.matchAll(/([^\s(){};&|<>'"`=$]+)\s*\(\s*\)/g)) fns.add(lcBase(m[1]))
+  // a name starts only after a separator (Viktor 64964): without the lookbehind every position of a long word
+  // without one was a start, and the scan was quadratic (192 KB: 16 s, over the hook's 10 s)
+  for (const m of around.matchAll(/(?<![^\s(){};&|<>'"`=$])([^\s(){};&|<>'"`=$]+)\s*\(\s*\)/g)) fns.add(lcBase(m[1]))
   for (const m of around.matchAll(/(?:^|[\s;&|({`])alias\s+(?:-\S+\s+)*([^\s=;&|]+)=/g)) fns.add(lcBase(m[1]))
   return {
     fns,
@@ -2134,8 +2140,12 @@ function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
 // (code) target when a program writes: any interpreter beside it is a deny too. Fail-closed: two program writers,
 // any git touch, or a command list that cannot be proven (case, escaped backtick).
 // Out of scope, as with the other rules: a text that never spells launchctl (pieces, encodings), and two calls.
-// tee is not on it: it is a data owner (ownerKind), and its file operands are write targets
-const NONWRITER = INERT_AFTER_WRITE
+// tee is not on it: it is a data owner (ownerKind), and its file operands are write targets. cp and xxd are not on it
+// either (Viktor 64964): they write their target operand (cp /dev/stdin Makefile, cp <(printf ...) Makefile,
+// xxd -r in out), so as a writer they are judged like any program; as a later reader they stay inert.
+const OPERAND_WRITERS = new Set(['cp', 'xxd'])
+const NONWRITER = new Set([...INERT_AFTER_WRITE].filter((n) => !OPERAND_WRITERS.has(n)))
+export const LAUNCHCTL_CMD_CAP = 65536
 function inlineWriterHeld(around, q, bodies, ctx) {
   const segs = segmentsWithSeparators(around, q)
   const cmds = hostCommands(around, q, segs)
@@ -2421,6 +2431,13 @@ export function gateDecision(toolName, toolInput, opts = {}) {
     if (fileToolTargetsAllowlist(toolInput, opts.allowlistPath, opts.cwd)) return { deny: true, reason: 'egress-allowlist' }
   }
   if (name === 'Bash') {
+    // LAUNCHCTLCAP1212 (Viktor 64964): a command naming launchctl over the size cap is a deny before any other scan. Some
+    // older scans are quadratic on pathological shapes (20000 nested subshells, a run of empty separators: 64 KB
+    // 2.5 s, 256 KB 40 s), and a hook past its timeout does not decide: fail-closed here instead. E1 (30 days, 303 760
+    // calls): the longest command naming launchctl was 31 KB, the longest of all 49 KB.
+    const rawBash = String(toolInput?.command ?? '')
+    // measured without leading and trailing blanks: the gate reads those linearly (Viktor 64847's 200 KB pad test)
+    if (rawBash.trim().length > LAUNCHCTL_CMD_CAP && mentionsLaunch(rawBash)) return { deny: true, reason: 'launchctl-size-cap' }
     // Strip -d/--data payloads on the WHOLE command BEFORE splitting. A payload is
     // data, not an invocation; and since splitSegments is NOT quote-aware, a shell
     // separator (; && | &) INSIDE a dispatch body would otherwise orphan a fragment

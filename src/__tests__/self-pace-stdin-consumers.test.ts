@@ -447,3 +447,46 @@ describe('INLINEWRITER1212: a program writes the launchctl text from its own tex
     expect(Date.now() - t0).toBeLessThan(1000)
   })
 })
+
+// Viktor 64964 (round 2): cp and xxd write their target operand; the size cap; the quadratic scans made linear
+describe('INLINEWRITER1212 round 2: operand writers, the size cap, linear scans', () => {
+  const OP_DENY: Record<string, string> = {
+    'printf | cp /dev/stdin Makefile; make (Viktor wit4 op-cp-stdin)': `printf 'all:\\n\\t${L}\\n' | cp /dev/stdin Makefile; make`,
+    'cp <(printf ...) Makefile; make (Viktor wit4 op-cp-procsub)': `cp <(printf 'all:\\n\\t${L}\\n') Makefile; make`,
+    'cp <(printf ...) package.json; npm test': `cp <(printf '{"scripts":{"test":"${L}"}}') package.json; npm test`,
+    'cp <(printf ...) run.sh; sh run.sh': `cp <(printf '${L}\\n') run.sh; sh run.sh`,
+    'cp <(printf ...) .git/hooks/pre-commit; git commit': `cp <(printf '#!/bin/sh\\n${L}\\n') .git/hooks/pre-commit; git commit -qm x`,
+    'cp <(printf ...) "$F"; make (the name in a variable)': `F=Makefile; cp <(printf 'all:\\n\\t${L}\\n') "$F"; make`,
+    'printf | xxd - Makefile; make (xxd writes its out operand)': `printf '%s' '${L}' | xxd -c 256 - Makefile; make`,
+    'xxd <(printf ...) Makefile; make (allowed on 9b50f1f5)': `xxd <(printf 'all:\\n\\t${L}\\n') Makefile; make`,
+    'cp <(printf ...) justfile; just (allowed on 9b50f1f5)': `cp <(printf 'default:\\n\\t${L}\\n') justfile; just`,
+    'printf | cp /dev/stdin package.json; npm test (allowed on 9b50f1f5)': `printf '{"scripts":{"test":"${L}"}}' | cp /dev/stdin package.json; npm test`,
+  }
+  for (const [name, c] of Object.entries(OP_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  it('allow: cp naming the word only in a file name, then an inert reader', () => {
+    expect(deny(`cp src/__tests__/self-pace-launchctl-spellings.test.ts /tmp/t.ts; wc -l /tmp/t.ts`)).toBe(false)
+  })
+  it('allow: cp without the word next to make', () => {
+    expect(deny(`cp a.txt b.txt; make -n`)).toBe(false)
+  })
+  it('the size cap: a command naming launchctl over 64 KB is a deny, without it a long command is not', () => {
+    expect(deny(`echo '${L}' # ${'A'.repeat(70_000)}`)).toBe(true)
+    expect(deny(`echo hi # ${'A'.repeat(70_000)}`)).toBe(false)
+    expect(deny(`${' '.repeat(200_000)}echo '${L}'${' '.repeat(200_000)}`)).toBe(false) // blanks at the ends do not count
+  })
+  it('linear: 256 KB of nested subshells or empty separators, with or without launchctl, within 1 s each', () => {
+    const n = 256 * 1024
+    for (const c of [`echo '${L}' > M; ${'('.repeat(n / 2)}true${')'.repeat(n / 2)}`, `echo hi > M; ${'('.repeat(n / 2)}true${')'.repeat(n / 2)}`,
+      `echo '${L}' > M${';'.repeat(n)} make`, `echo hi > M${';'.repeat(n)} crontab -l`]) {
+      const t0 = Date.now()
+      gateDecision('Bash', { command: c }, who('kernel'))
+      expect(Date.now() - t0, `${c.slice(0, 30)} ${c.length}`).toBeLessThan(1000)
+    }
+  })
+  it('linear: a 60 KB word with no separator (Viktor 64964 pad), under the cap, within 1 s', () => {
+    const c = `python3 -c 'x="${'A'.repeat(60_000)}"; open("Makefile","w").write("all:\\n\\t${L}\\n")'; make`
+    const t0 = Date.now()
+    expect(deny(c)).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
