@@ -330,4 +330,34 @@ describe('Viktor 64859: witnesses for the surviving mutants (L07 L10 L11 L15 L17
   it('L18: the strict triggers read the bodies blanked, so a data body of an unknown reader is not a shell', () => {
     expect(deny(`myprog <<EOF\nsh\nEOF\ncat <<EOF2 > /tmp/n.txt\n${B}\nEOF2`)).toBe(false)
   })
+  it('L17 (Viktor 64881): spelled forms only the spelling scan sees, in a segment the naive split did not cut', () => {
+    expect(launchctlSpellingDenied(`cat <(la'unch'ctl bootout gui/501/x) <<< "x"`)).toBe(true)
+    expect(launchctlSpellingDenied(`cat <(\\launchctl bootout gui/501/x) # it's`)).toBe(true)
+    expect(deny(`cat <(la'unch'ctl bootout gui/501/x) <<< "x"`)).toBe(true)
+    expect(deny(`cat <(\\launchctl bootout gui/501/x) # it's`)).toBe(true)
+  })
+})
+
+describe('STDINCONSUMER1212 (Viktor 64881): a heredoc or here-string beside inline code is that program\'s stdin', () => {
+  const K = 'launchctl kickstart -k gui/501/x'
+  it('FO-1: an inline program that runs its stdin, fed a launchctl body, is denied for dave and kernel', () => {
+    const forms = [
+      `python3 -c 'import sys,os; os.system(sys.stdin.read())' <<'EOF'\n${K}\nEOF`,
+      `python3 -c 'import sys,subprocess; subprocess.run(sys.stdin.read(), shell=True)' <<EOF\n${K}\nEOF`,
+      `python3 -Ic 'import os; os.system(input())' <<-EOF\n${K}\nEOF`,
+      `node -e 'require("child_process").execSync(require("fs").readFileSync(0,"utf8"))' <<'EOF'\n${K}\nEOF`,
+      `cd /tmp && python3 -c 'import os,sys; os.popen(sys.stdin.read())' <<'EOF'\n${K}\nEOF`,
+      `bash -c 'cat | sh' <<'EOF'\n${K}\nEOF`,
+      `perl -e 'system(<STDIN>)' <<'EOF'\n${K}\nEOF`,
+    ]
+    for (const a of ['dave', 'kernel']) for (const c of forms) expect(deny(c, a), `${a}: ${JSON.stringify(c)}`).toBe(true)
+  })
+  it('FO-2: an exec word visible only after bash decodes $\'...\', in -c code the naive split cuts', () => {
+    expect(deny(`cat <<'EOF' | python3 -c $'import sys,os; os.s\\x79stem(sys.stdin.read())'\n${K}\nEOF`)).toBe(true)
+    expect(deny(`cat <<'EOF' | python3 -c $'import sys,os; os.s\\171stem(sys.stdin.read())'\n${K}\nEOF`)).toBe(true)
+  })
+  it('the heredoc that IS the code keeps its exemption', () => {
+    expect(deny(`python3 - <<'PY'\nprint("${K}".split())\nPY`)).toBe(false)
+    expect(deny(`node - <<'JS'\nconsole.log("${K}".length)\nJS`)).toBe(false)
+  })
 })

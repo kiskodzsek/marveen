@@ -1562,6 +1562,17 @@ function shSyntaxCheckOnly(words) {
   return flags.length > 0 && flags.every((f) => /^-n+$/.test(f)) && operands.length === 1 && SCRIPT_OPERAND_RX.test(operands[0]) && !operands[0].startsWith('/dev/')
 }
 
+// STDINCONSUMER1212: the flags that give an interpreter its program on the command line (python -Ic, sh -ec, ...)
+function hasInlineCodeFlag(first, sub) {
+  const flags = sub.slice(1).filter((w) => w.startsWith('-'))
+  if (/^python[0-9.]*$/.test(first) || /^(?:sh|bash|zsh|dash|ksh|ash|fish|csh|tcsh)$/.test(first)) return flags.some((f) => /^-[A-Za-z]*c[A-Za-z]*$/.test(f))
+  if (/^(?:node|nodejs)$/.test(first)) return flags.some((f) => /^(?:-[A-Za-z]*[ep][A-Za-z]*|--eval|--print)(?:=.*)?$/.test(f))
+  if (/^(?:perl|ruby)$/.test(first)) return flags.some((f) => /^-[A-Za-z]*[eE][A-Za-z]*$/.test(f))
+  if (first === 'php') return flags.some((f) => /^-[A-Za-z]*r[A-Za-z]*$/.test(f))
+  if (first === 'osascript') return flags.some((f) => f === '-e')
+  return true // an unknown interpreter: its stdin is not proven to be data
+}
+
 const LAUNCHCTL_RUNNER_PREFIX_RX = /^(?:sudo|doas|env|nice|time|exec|command|nohup|stdbuf|timeout|gtimeout|caffeinate|arch|find|watch|script|unbuffer|ssh|chroot)$/
 const LAUNCHCTL_INTERP_RX = /^(?:bash|sh|zsh|dash|ksh|ash|fish|csh|tcsh|python[0-9.]*|node|nodejs|perl|ruby|php|osascript|source|\.|eval|xargs|parallel)$/
 
@@ -1581,8 +1592,10 @@ function segmentFeedsInterpreter(norm) {
   if ((first === 'source' || first === '.') && sub.length > 1 && SCRIPT_OPERAND_RX.test(sub[1]) && !sub[1].startsWith('/dev/')) return false // a sourced file
   if (inertInlineCode(first, sub, sub.join(' '))) return false
   if (shSyntaxCheckOnly(sub)) return false
-  // its stdin is its own heredoc or here-string: the code is in the command text and is judged there
-  if (at === 0 && sub.some((w) => w.startsWith('<<'))) return false
+  // its stdin is its own heredoc or here-string: the code is in the command text and is judged there -- but only
+  // when that body IS the code. Beside inline code (-c / -e / -p / -r) the body is the program's STDIN, and a
+  // program that is not inert can run it (Viktor 64881 FO-1: python3 -c 'os.system(sys.stdin.read())' <<EOF).
+  if (at === 0 && sub.some((w) => w.startsWith('<<')) && !hasInlineCodeFlag(first, sub)) return false
   return true // stdin read as code, sh -c, a prefixed (sudo -u x sh) or argument-position interpreter: fail-closed
 }
 
@@ -1692,7 +1705,9 @@ function blankInertCodeHeredocs(command) {
  */
 export function launchctlSpellingDenied(command, raw = command) {
   const r = String(raw ?? '')
-  lcRawHasExec = LAUNCHCTL_CODE_EXEC_RX.test(r) || LAUNCHCTL_CODE_EXEC_RX.test(withDecoded(r))
+  // the raw text and what bash makes of it ($'os.s\x79stem' is os.system: Viktor 64881 FO-2); a URL escape is
+  // decoded by neither bash nor the interpreter, so it is not read here
+  lcRawHasExec = LAUNCHCTL_CODE_EXEC_RX.test(r) || LAUNCHCTL_CODE_EXEC_RX.test(decodeShellQuotes(r).text)
   try {
     return launchctlSpellingDecision(command, r)
   } finally {
