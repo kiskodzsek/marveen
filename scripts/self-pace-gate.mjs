@@ -1698,6 +1698,264 @@ function blankInertCodeHeredocs(command) {
   )
 }
 
+// STDINALLOW1212 (card 5de01ebf, Klodel 64895 decision B, Viktor 64893 witnesses): a heredoc body or here-string
+// that names launchctl is DATA only for an owner proven not to run its stdin. Before this, every heredoc owner
+// outside HEREDOC_INTERPRETER_RX had its body blanked as data, so awk '{system($0)}', sed e, lua -e, tclsh, expect,
+// Rscript, swift, a `while read; do $l; done` loop, `sudo -u x awk`, an unknown tool or ./run.sh ran a launchctl
+// body unseen; so did a data owner whose output went on to such a program (cat <<EOF | awk, awk ... <(cat <<EOF),
+// awk "$(cat <<EOF)", cat > x.awk <<EOF; awk -f x.awk). An allowlist, not another name list: anything not proven
+// data is a deny. The interpreter that IS the body's program (python3 - <<PY, bash <<EOF) keeps its own rules.
+const STDIN_DATA_OWNERS = new Set(['cat', 'tee', 'grep', 'egrep', 'fgrep', 'head', 'tail', 'wc', 'uniq', 'cut', 'tr',
+  'column', 'nl', 'shasum', 'diff', 'cmp', 'echo', 'printf', 'true', 'false', ':', 'curl'])
+// the fleet's message senders: they send a file or stdin as text (TEXT_TOOL_RX, and Viktor's own stamped sender)
+const MSG_TOOL_RX = new RegExp(TEXT_TOOL_RX.source + '|(?:^|\\/)send-stamped\\.sh$')
+// reading a written file's name: these open or list it and run none of it
+const FILE_NAME_READERS = new Set([...STDIN_DATA_OWNERS, 'ls', 'stat', 'file', 'test', '[', 'readlink', 'realpath',
+  'basename', 'dirname', 'mkdir', 'cd', 'pwd', 'for'])
+const GIT_COMMIT_FLAGS = new Set(['-F', '-', '--file=-', '-a', '--all', '-q', '--quiet', '--amend', '--no-edit',
+  '--no-verify', '-n', '--allow-empty', '-s', '--signoff'])
+const HERESTRING_RX = /<<<\s*(\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s;&|<>()]+)/g
+
+function lcBase(w) { return String(w ?? '').replace(/^.*\//, '').toLowerCase() }
+// the launchctl word, raw or as bash leaves it (quotes, escapes, $'...', zero-width removed); "launch" alone also hit
+// every launcher/launchd/launchPath text (E1: 295 rows), so the trigger is the program's name
+function mentionsLaunch(text) { const t = String(text ?? ''); return /launchctl/i.test(t) || /launchctl/i.test(normalizeSchedulerSpelling(t)) }
+
+// git commit with a message on stdin (-F -) or in -m: the message is not run
+function gitCommitMessageOwner(tokens) {
+  let i = 1
+  if (lcBase(tokens[0]) !== 'git') return false
+  for (;;) {
+    if (tokens[i] === '-C') { i += 2; continue }
+    if (tokens[i] === '-c' && /^user\.(?:name|email)=/.test(tokens[i + 1] ?? '')) { i += 2; continue }
+    break
+  }
+  if (tokens[i] !== 'commit') return false
+  for (i += 1; i < tokens.length; i++) {
+    if (tokens[i] === '-m') { i++; continue }
+    if (!GIT_COMMIT_FLAGS.has(tokens[i])) return false
+  }
+  return true
+}
+
+// git add / diff / status / show / log / rm / mv / restore name a file; none of them runs its content
+function gitNamesFileOnly(tokens) {
+  let i = 1
+  if (lcBase(tokens[0]) !== 'git') return false
+  while (tokens[i] === '-C' || (tokens[i] === '-c' && /^user\.(?:name|email)=/.test(tokens[i + 1] ?? ''))) i += 2
+  return ['add', 'diff', 'status', 'show', 'log', 'rm', 'mv', 'restore'].includes(tokens[i])
+}
+
+/** -> 'data' (the owner does not run its stdin), 'code' (an interpreter whose program the body is: judged by the
+ * existing rules) or 'no' (not proven data: a deny when the body names launchctl). */
+function stdinOwnerKind(tokens) {
+  if (!tokens.length) return 'no'
+  const w0 = lcBase(tokens[0])
+  if (STDIN_DATA_OWNERS.has(w0) || MSG_TOOL_RX.test(tokens[0])) return 'data'
+  if (w0 === 'sort' && !tokens.some((x) => /^--compress/.test(x))) return 'data'
+  if (interpreterFamily(w0) != null && MSG_TOOL_RX.test(tokens[1] ?? '')) return 'data'
+  if (interpreterFamily(w0) != null && scriptOperandTakesStdin(tokens)) return 'data'
+  if (gitCommitMessageOwner(tokens)) return 'data'
+  if (LAUNCHCTL_INTERP_RX.test(w0) || CODE_INTERP_RX.test(w0)) return 'code'
+  return 'no'
+}
+
+// The quote-masked split, keeping the separator in front of each segment: '|' and '>(' mark a stdin receiver.
+// When the masking is not proven (a here-string: maskInertLiterals gives null), the RAW text is split: that can only
+// see more separators (a quoted | becomes a receiver whose garbled first word is not data: a deny), never fewer.
+function segmentsWithSeparators(src) {
+  const masked = maskInertLiterals(src)
+  const m = masked != null && masked.length === src.length ? masked : src
+  const out = []
+  let start = 0
+  let sep = ''
+  const cut = (i, next, width) => { out.push({ sep, start, end: i, text: src.slice(start, i) }); sep = next; start = i + width }
+  for (let i = 0; i < m.length; i++) {
+    const two = m.slice(i, i + 2)
+    if (two === '&&' || two === '||') { cut(i, two, 2); i++; continue }
+    if (two === '|&') { cut(i, '|', 2); i++; continue }
+    if (two === '$(' || two === '<(' || two === '>(') { cut(i, two, 2); i++; continue }
+    if (';&|\n`)'.includes(m[i])) { cut(i, m[i], 1) }
+  }
+  out.push({ sep, start, end: src.length, text: src.slice(start) })
+  return out
+}
+function segmentWords(text) {
+  return normalizeSchedulerSpelling(text).trim().replace(SHELL_LEAD_RX, '').replace(/^(?:[A-Za-z_]\w*=\S*(?:\s+|$))*/, '')
+    .split(/\s+/).filter(Boolean)
+}
+
+// Literal text masked, one linear pass: '...' and $'...' bodies and the literal part of "..." become spaces (the
+// quote characters stay); a $( or a backtick inside "..." opens shell text again, as in bash, so its ( and the
+// commands in it stay visible. Unclosed quotes mask to the end.
+function maskLiteralsLinear(s) {
+  const out = s.split('')
+  const stack = [{ k: 'top', depth: 0 }]
+  for (let i = 0; i < s.length;) {
+    const f = stack[stack.length - 1]
+    const c = s[i]
+    if (f.k === 'dq') {
+      if (c === '\\') { out[i] = ' '; if (i + 1 < s.length) out[i + 1] = ' '; i += 2; continue }
+      if (c === '"') { stack.pop(); i++; continue }
+      if (c === '$' && s[i + 1] === '(') { stack.push({ k: 'cs', depth: 0 }); i += 2; continue }
+      if (c === '`') { stack.push({ k: 'bt', depth: 0 }); i++; continue }
+      out[i] = ' '
+      i++
+      continue
+    }
+    if (c === '\\') { i += 2; continue }
+    if (c === "'") {
+      const ansi = i > 0 && s[i - 1] === '$'
+      let j = i + 1
+      while (j < s.length && s[j] !== "'") {
+        if (ansi && s[j] === '\\') { out[j] = ' '; if (j + 1 < s.length) out[j + 1] = ' '; j += 2; continue }
+        out[j] = ' '
+        j++
+      }
+      i = j + 1
+      continue
+    }
+    if (c === '"') { stack.push({ k: 'dq', depth: 0 }); i++; continue }
+    if (c === '$' && s[i + 1] === '(') { stack.push({ k: 'cs', depth: 0 }); i += 2; continue }
+    if (c === '`') { if (f.k === 'bt') stack.pop(); else stack.push({ k: 'bt', depth: 0 }); i++; continue }
+    if (c === '(' && f.k === 'cs') f.depth++
+    if (c === ')' && f.k === 'cs') { if (f.depth === 0) stack.pop(); else f.depth-- }
+    i++
+  }
+  return out.join('')
+}
+
+const OWNER_DELIM_RX = /[\n;|&({`]/
+// last[i] = the index of the last owner delimiter at or before i (-1: none): one pass, so every lookup is O(1)
+function lastDelimiters(q) {
+  const last = new Int32Array(q.length + 1)
+  let d = -1
+  for (let i = 0; i < q.length; i++) { if (OWNER_DELIM_RX.test(q[i])) d = i; last[i] = d }
+  last[q.length] = d
+  return last
+}
+
+// heredocOwnerTokens on one segment only (its quote emptying and pass-through prefixes), not on the whole prefix
+function ownerTokensOf(seg) {
+  const tokens = seg.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").trim().split(/\s+/).filter(Boolean)
+  while (tokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0]) ||
+    ['sudo', 'env', 'nice', 'time', 'exec', 'command', 'nohup', 'stdbuf'].includes(tokens[0]))) {
+    tokens.shift()
+  }
+  return tokens
+}
+
+// Every substitution around an owner must hand the text to a data host: "$(cat <<EOF)" to git commit -m, echo,
+// a msg tool; "<(cat <<EOF)" only to a STDIN_DATA_OWNERS reader (an interpreter would run the file); ">(" never.
+function hostsAreData(src, q, last, at) {
+  for (let d = at > 0 ? last[at - 1] : -1, guard = 0; d >= 0 && guard < 64; guard++) {
+    const ch = q[d]
+    let open
+    if (ch === '`') open = '$('
+    else if (ch === '(' && d > 0 && '$<>'.includes(q[d - 1])) open = q[d - 1] + '('
+    else return true
+    if (open === '>(') return false
+    const end = open === '$(' && ch === '`' ? d : d - 1
+    const start = end > 0 ? last[end - 1] + 1 : 0
+    const host = ownerTokensOf(src.slice(start, end))
+    if (open === '<(' ? !STDIN_DATA_OWNERS.has(lcBase(host[0])) : stdinOwnerKind(host) !== 'data') return false
+    d = start > 0 ? last[start - 1] : -1
+  }
+  return true
+}
+
+// The files a data owner writes in its own segment (> f, >> f, >| f, tee f): their basenames.
+function writtenNames(ownerSeg, tokens) {
+  const names = []
+  for (const m of ownerSeg.matchAll(/(?:>>?|>\|)\s*([^\s;&|<>()]+)/g)) names.push(lcBase(m[1].replace(/['"]/g, '')))
+  if (lcBase(tokens[0]) === 'tee') for (const t of tokens.slice(1)) if (!t.startsWith('-') && !t.startsWith('<')) names.push(lcBase(t))
+  return names.filter((n) => n && n !== '-' && !n.startsWith('&') && !/^\/dev\//.test(n))
+}
+
+/** True when a heredoc or here-string naming launchctl reaches anything not proven to treat it as data. Linear in
+ * the command length: the masks, delimiters, pipeline heads and the name index are each built in one pass. */
+export function launchctlStdinNotData(raw) {
+  const r = String(raw ?? '')
+  if (!/launchctl/i.test(r) && !/launchctl/i.test(normalizeSchedulerSpelling(r))) return false
+  const around = heredocBodiesBlanked(r).replace(/\\\r?\n/g, ' ')
+  // the k-th heredoc of the raw text is the k-th of `around` (same regex, bodies blanked): its offset there
+  const aroundAt = [...around.matchAll(HEREDOC_RX)].map((m) => m.index)
+  const bodies = []
+  let k = 0
+  for (const m of r.matchAll(HEREDOC_RX)) {
+    const at = aroundAt[k++]
+    if (!mentionsLaunch(m[4].slice(markerTail(m[4]).length))) continue
+    bodies.push({ at: at ?? -1, tail: markerTail(m[4]) })
+  }
+  for (const m of around.matchAll(HERESTRING_RX)) {
+    if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: '' })
+  }
+  if (!bodies.length) return false
+  if (bodies.some((b) => b.at < 0)) return true // the raw and blanked texts do not line up: fail-closed
+  const q = maskLiteralsLinear(around)
+  const last = lastDelimiters(q)
+  const segs = segmentsWithSeparators(around)
+  const segOf = (at) => {
+    let lo = 0
+    let hi = segs.length - 1
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (segs[mid].start <= at) lo = mid; else hi = mid - 1 }
+    return lo
+  }
+  const words = segs.map((s) => segmentWords(s.text))
+  const owners = new Set(bodies.map((b) => segOf(b.at)))
+  const firstBody = Math.min(...owners)
+  // a receiver (| or >(...)) whose pipeline carries a body's owner, or the output of a group, loop or subshell that
+  // comes after a body ("{ cat <<EOF ...; } | awk", "done <<EOF | sh"), must be a data consumer
+  const pipeOwn = []
+  const pipeHead = []
+  for (let i = 0; i < segs.length; i++) {
+    const piped = i > 0 && segs[i].sep === '|'
+    pipeOwn[i] = owners.has(i) || (piped && pipeOwn[i - 1])
+    pipeHead[i] = piped ? pipeHead[i - 1] : i
+  }
+  for (let j = 1; j < segs.length; j++) {
+    if (segs[j].sep !== '|' && segs[j].sep !== '>(') continue
+    const h = pipeHead[j - 1]
+    const group = /^(?:\}|done|fi|esac)?$/.test(segs[h].text.trim()) || segs[h].sep === ')'
+    if (!pipeOwn[j - 1] && !(group && firstBody < j)) continue
+    if (words[j].length && stdinOwnerKind(words[j]) !== 'data') return true
+  }
+  const written = []
+  for (const { at, tail } of bodies) {
+    const start = at > 0 ? last[at - 1] + 1 : 0
+    const seg = around.slice(start, at)
+    const tokens = ownerTokensOf(seg)
+    const kind = stdinOwnerKind(tokens)
+    if (kind === 'no') return true
+    if (!hostsAreData(around, q, last, start)) return true
+    if (kind === 'data') for (const name of writtenNames(seg + tail, tokens)) written.push({ name, after: segOf(at) })
+  }
+  if (!written.length) return false
+  // a written file may be opened LATER only by a reader that runs none of it; an interpreter with a script operand
+  // (bash x.sh, python3 x.py) and sh -n are the strict mode's: it denies running a file this command wrote.
+  // Index: every word's basename -> the segments naming it (a superset of a "name as a word or path end" match).
+  const index = new Map()
+  for (let j = 0; j < segs.length; j++) {
+    // ( , [ ] { } split too: open("x.py") and ["x.awk"] name the file inside code
+    for (const t of normalizeSchedulerSpelling(segs[j].text).split(/[\s'"=;&|()<>,[\]{}]+/)) {
+      const b = lcBase(t)
+      if (!b) continue
+      const list = index.get(b) ?? []
+      if (list[list.length - 1] !== j) list.push(j)
+      index.set(b, list)
+    }
+  }
+  const readerOk = (w) => FILE_NAME_READERS.has(lcBase(w[0])) || stdinOwnerKind(w) === 'data' || shSyntaxCheckOnly(w) || gitNamesFileOnly(w)
+  const firstWrite = new Map()
+  for (const { name, after } of written) if (!firstWrite.has(name) || after < firstWrite.get(name)) firstWrite.set(name, after)
+  for (const [name, after] of firstWrite) {
+    for (const j of index.get(name) ?? []) {
+      if (j > after && words[j].length && !readerOk(words[j])) return true
+    }
+  }
+  return false
+}
+
 /**
  * True when the command carries a launchctl invocation the anchored scheduler check did not decide. `command` is
  * the gate's stripped text (heredoc bodies of non-runners, commit messages, data payloads, prose blanked); `raw` is
@@ -1718,6 +1976,7 @@ export function launchctlSpellingDenied(command, raw = command) {
 function launchctlSpellingDecision(command, r) {
   if (decodeShellQuotes(r).bad) return true
   if (!/launch/i.test(normalizeSchedulerSpelling(r))) return false
+  if (launchctlStdinNotData(r)) return true // STDINALLOW1212: a launchctl body only to a proven data owner
   // base: the stripped text with the bodies that do not run blanked (a script's stdin, inert python/node code);
   // the triggers are read on it, so a message body's prose is not a command. The strict scan reads the raw text.
   const base = blankInertCodeHeredocs(command)
