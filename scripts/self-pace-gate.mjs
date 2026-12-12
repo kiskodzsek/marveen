@@ -1541,7 +1541,13 @@ const LAUNCHCTL_CODE_EXEC_RX = new RegExp(BODY_EXEC_RX.source.replace(String.raw
 export const LAUNCHCTL_CODE_EXEC_SOURCE = LAUNCHCTL_CODE_EXEC_RX.source
 
 // python -c / node -e whose code has no exec primitive (LAUNCHCTL_CODE_EXEC_RX): it neither runs its argv nor stdin
+// INLINEWHOLE1212 (Viktor 64859, found writing the L11 witness): the quote-aware split falls back to the naive one
+// (a heredoc, a double-quoted "$("), and then `python3 -c 'import sys; exec(sys.stdin.read())'` arrives cut at the
+// ";" as "python3 -c import sys": its code looked inert. So inline code is inert only if the WHOLE raw command has
+// no exec primitive; launchctlSpellingDenied sets this per call, and outside a call it stays true (never inert).
+let lcRawHasExec = true
 function inertInlineCode(first, words, s) {
+  if (lcRawHasExec) return false
   // osascript is never inert: Terminal's "do script", "run script" and app scripting run shell text with no exec word
   const fam = /^python[0-9.]*$/.test(first) ? 'python' : /^(?:node|nodejs)$/.test(first) ? 'node' : null
   const flag = { python: (w) => w === '-c', node: (w) => w === '-e' || w === '-p' }
@@ -1687,6 +1693,15 @@ function blankInertCodeHeredocs(command) {
  */
 export function launchctlSpellingDenied(command, raw = command) {
   const r = String(raw ?? '')
+  lcRawHasExec = LAUNCHCTL_CODE_EXEC_RX.test(r) || LAUNCHCTL_CODE_EXEC_RX.test(withDecoded(r))
+  try {
+    return launchctlSpellingDecision(command, r)
+  } finally {
+    lcRawHasExec = true
+  }
+}
+
+function launchctlSpellingDecision(command, r) {
   if (decodeShellQuotes(r).bad) return true
   if (!/launch/i.test(normalizeSchedulerSpelling(r))) return false
   // base: the stripped text with the bodies that do not run blanked (a script's stdin, inert python/node code);

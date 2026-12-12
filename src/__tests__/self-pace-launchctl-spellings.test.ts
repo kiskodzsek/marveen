@@ -306,3 +306,28 @@ describe('ANSICDECODE1212: quotes whose body the shell rewrites (Viktor 64854)',
     expect(Date.now() - t0).toBeLessThan(1000)
   })
 })
+
+describe('Viktor 64859: witnesses for the surviving mutants (L07 L10 L11 L15 L17 L18)', () => {
+  const B = 'launchctl bootout gui/501/x'
+  it('L07: a script run through a variable operand that a redirect wrote under another spelling', () => {
+    expect(deny(`echo '${B}' > /tmp/x.sh; F=/tmp/x; bash \${F}.sh`)).toBe(true)
+  })
+  it('L10: a heredoc fed to a shell that is not at the segment start (sudo -u x sh <<EOF)', () => {
+    expect(deny(`sudo -u nobody sh <<'EOF'\n${B}\nEOF`)).toBe(true)
+    expect(deny(`env -i bash <<EOF\n${B}\nEOF`)).toBe(true)
+  })
+  it('L11 + INLINEWHOLE1212: python -c reading stdin as code, the -c code cut by the naive split', () => {
+    expect(deny(`cat <<'EOF' | python3 -c 'import sys; exec(sys.stdin.read())'\nimport os; os.system("${B}")\nEOF`)).toBe(true)
+    expect(deny(`cat <<'EOF' > /tmp/n.txt\nhi\nEOF\necho '${B}' | python3 -c 'import sys,os; os.system(sys.stdin.read())'`)).toBe(true)
+  })
+  it('L15: only -n is a syntax check; --norc runs the file', () => {
+    expect(deny(`cat > /tmp/x.sh <<'EOF'\n${B}\nEOF\nbash --norc /tmp/x.sh`)).toBe(true)
+  })
+  it('L17: a process substitution in a segment the naive split did not cut (here-string, comment apostrophe)', () => {
+    expect(deny(`cat <(${B}) <<< "x"`)).toBe(true)
+    expect(deny(`cat <(${B}) # it's`)).toBe(true)
+  })
+  it('L18: the strict triggers read the bodies blanked, so a data body of an unknown reader is not a shell', () => {
+    expect(deny(`myprog <<EOF\nsh\nEOF\ncat <<EOF2 > /tmp/n.txt\n${B}\nEOF2`)).toBe(false)
+  })
+})
