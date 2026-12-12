@@ -235,12 +235,69 @@ function sha256OfRegularFile(path) {
   }
 }
 
+// BUBEKPROBE1212 (card 46c66de0, Klodel 64816; Viktor 64820): a ONE-TIME exception for the BubekAI V1 proxy probe,
+// so Dave can measure, without an admin window, whether the frozen codex loads its config in the review leg's
+// launchd form (a Background one-shot) before the owner session. Exactly four commands, byte for byte, only for the
+// dave agent, and only until BUBEK_PROBE_EXPIRES; after it the exception fails closed by itself, and a separate PR
+// removes this block. Every other launchctl form (load, submit, kickstart, enable, gui/, another uid, another plist,
+// another spelling) stays denied, as do chained or wrapped commands (the caller's single-segment, depth-0 rule).
+// Identity: CLAUDE_CONFIG_DIR must name dave (Dave's hook command carries no --agent; if one is given it must be
+// dave too). The bootstrap plists: the exact path (no normalization, Viktor 63119), lstat a regular file, one link,
+// not a link, and the pinned sha256 measured on the file at decision time.
+// Known limit (as for local.bubek): the sha256 is measured when the hook runs, launchctl reads the plist later, and
+// the plist and the scripts the proxy plist starts are writable by the same uid 501; this guards against mistakes,
+// not against a hostile process of that uid. The reviewed plist text is what this pins, nothing it runs.
+export const BUBEK_PROBE_AGENT = 'dave'
+export const BUBEK_PROBE_UID = '501'
+export const BUBEK_PROBE_EXPIRES = '2026-12-13T06:00:00+01:00'
+const BUBEK_PROBE_DIR = '/Users/klodel/marveen/agents/dave/work/proxy501-1212'
+export const BUBEK_PROBE_OPS = Object.freeze([
+  Object.freeze({ cmd: `/bin/launchctl bootstrap user/454 ${BUBEK_PROBE_DIR}/com.marveen.a5true454.plist`, sub: 'bootstrap', label: 'user/454/com.marveen.a5true454', plist: `${BUBEK_PROBE_DIR}/com.marveen.a5true454.plist`, sha256: '9b833dabff2d642f2eb6499c25ac1ca670d04b82025f4785909e9373f66a3ec7' }),
+  Object.freeze({ cmd: '/bin/launchctl bootout user/454/com.marveen.a5true454', sub: 'bootout', label: 'user/454/com.marveen.a5true454' }),
+  Object.freeze({ cmd: `/bin/launchctl bootstrap user/501 ${BUBEK_PROBE_DIR}/com.marveen.a5proxy501.plist`, sub: 'bootstrap', label: 'user/501/com.marveen.a5proxy501', plist: `${BUBEK_PROBE_DIR}/com.marveen.a5proxy501.plist`, sha256: 'c73e40fd3379fe7d80b35de6fe3cbb6ca5326e9cb78f8d99bc6bd7c66e119f54' }),
+  Object.freeze({ cmd: '/bin/launchctl bootout user/501/com.marveen.a5proxy501', sub: 'bootout', label: 'user/501/com.marveen.a5proxy501' }),
+])
+
+/** sha256 of path only when lstat says a regular file with exactly one link (not a symlink), else null. */
+function sha256OfSingleLinkFile(path) {
+  try {
+    const st = lstatSync(path)
+    if (st.isSymbolicLink() || !st.isFile() || st.nlink !== 1 || st.size > 1024 * 1024) return null
+    return createHash('sha256').update(readFileSync(path)).digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The BUBEKPROBE1212 decision for ONE segment: null when the segment is none of the four exact commands (the
+ * generic launchd decision then runs unchanged), else { allowed, entry?, mismatch? }.
+ * opts: { agent, configDirAgent, uid, now? } -- now (ms) only for tests; the hook passes none and Date.now() counts.
+ */
+export function bubekProbeDecision(seg, opts = {}, ops = BUBEK_PROBE_OPS) {
+  // ops: tests only, called directly with temp-file copies; the gate (launchdOpsDecision) never passes it.
+  const op = ops.find((o) => o.cmd === String(seg ?? '').trim())
+  if (!op) return null
+  const expires = Date.parse(BUBEK_PROBE_EXPIRES)
+  const now = typeof opts.now === 'number' ? opts.now : Date.now()
+  if (!Number.isFinite(expires) || !(now < expires)) return { allowed: false }
+  if ((opts.configDirAgent ?? null) !== BUBEK_PROBE_AGENT) return { allowed: false }
+  if (opts.agent != null && opts.agent !== BUBEK_PROBE_AGENT) return { allowed: false, mismatch: true }
+  if (opts.uid == null || String(opts.uid) !== BUBEK_PROBE_UID) return { allowed: false }
+  if (op.sub === 'bootout') return { allowed: true, entry: { sub: `probe-${op.sub}`, label: op.label } }
+  const sha = sha256OfSingleLinkFile(op.plist)
+  if (sha !== op.sha256) return { allowed: false }
+  return { allowed: true, entry: { sub: `probe-${op.sub}`, label: op.label, plist_sha256: sha } }
+}
+
 /**
  * Is this ONE segment an allowed launchd operation for this caller?
  * opts: { agent, configDirAgent, uid, home }. Returns { allowed, entry?, mismatch? }.
  */
 export function launchdOpsDecision(seg, opts = {}) {
   const s = String(seg ?? '').trim()
+  const probe = bubekProbeDecision(s, opts)
+  if (probe) return probe
   let sub = null
   let m = LAUNCHD_KICKSTART_RX.exec(s)
   if (m) sub = 'kickstart'
