@@ -1577,6 +1577,12 @@ function hasInlineCodeFlag(first, sub) {
   return true // an unknown interpreter: its stdin is not proven to be data
 }
 
+// INLINEKNOWN1213: a program that takes its code from a known inline-code flag (python3 -c, sh -c, node -e, perl -e,
+// ruby -e, php -r, osascript -e); the consumer checks use this, not hasInlineCodeFlag, whose "unknown interpreter"
+// answer is true (fail-closed there) and read as "inline code on stdin" let | xargs -I{} env {} ... take the text
+const KNOWN_INLINE_RX = /^(?:python[0-9.]*|sh|bash|zsh|dash|ksh|ash|fish|csh|tcsh|node|nodejs|perl|ruby|php|osascript)$/
+const knownInlineCode = (first, sub) => KNOWN_INLINE_RX.test(first) && hasInlineCodeFlag(first, sub)
+
 const LAUNCHCTL_RUNNER_PREFIX_RX = /^(?:sudo|doas|env|nice|time|exec|command|nohup|stdbuf|timeout|gtimeout|caffeinate|arch|find|watch|script|unbuffer|ssh|chroot)$/
 const LAUNCHCTL_INTERP_RX = /^(?:bash|sh|zsh|dash|ksh|ash|fish|csh|tcsh|python[0-9.]*|node|nodejs|perl|ruby|php|osascript|source|\.|eval|xargs|parallel)$/
 
@@ -2149,48 +2155,18 @@ function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
 // host (hostsAreData: <( only a simple data reader, >( never); and with launchctl in the call, every >(...) command a data
 // owner. launchctl itself as the command is no source: its output is launchd's, not the command's text (the anchored check
 // decides the call). Controls: echo launchctl list | grep x and cat <(printf ...) stay allowed.
-// COMPOUNDRECV1213 (Viktor 64982): a pipe receiver that opens a compound command ({ ...; }, ( ... ), if, while, until,
-// for, select) hands the same stdin to EVERY command inside it up to the closer (| { true; make -f -; }). The depth
-// is read on the raw segment text (partsOf drops the leading keywords): openers { ( if while until for select case
-// at the segment start, closers } fi done esac at the start, a ')' separator (a subshell's, or with countSubst a
-// substitution's: its $( <( >( opens one, so the pair stays balanced on the raw segments).
-const COMPOUND_LEAD_RX = /^\s*(\{|\(|!|if|while|until|for|select|case|then|do|else|elif|time)(?=[\s({;]|$)/
-const COMPOUND_CLOSE_RX = /^\s*(\}|fi|done|esac)(?=[\s;<>|&)]|$)/
-const COMPOUND_OPENERS = new Set(['{', '(', 'if', 'while', 'until', 'for', 'select', 'case'])
-function compoundShape(seg, countSubst) {
-  let t = seg.text
-  let opens = 0
-  for (let m; (m = t.match(COMPOUND_LEAD_RX)); t = t.slice(m[0].length)) if (COMPOUND_OPENERS.has(m[1])) opens++
-  let closes = 0
-  for (let m; (m = t.match(COMPOUND_CLOSE_RX)); t = t.slice(m[0].length)) closes++
-  if (seg.sep === ')') closes++
-  if (countSubst && (seg.sep === '$(' || seg.sep === '<(' || seg.sep === '>(')) opens++
-  return { delta: opens - closes, opens }
-}
-// a command inside a compound receiver: a data owner, inline code on stdin (STDINCONSUMER1212 judges it), or a pure
-// shell word (for, select and case among them: their word list is no command); not the wider RUNS_NONE_OF_INPUT,
-// since a writer there (| { true; cp /dev/stdin Makefile; }; make) is no pipe receiver INLINEWRITER1212 follows
-const SHELL_PURE_WORDS = new Set([...SHELL_NEUTRAL, 'break', 'continue', 'exit', 'return'])
-function compoundInnerOk(parts, ctx) {
-  const w = parts.words
-  if (!w.length) return true
-  const kind = ownerKind(parts, ctx)
-  if (kind === 'data') return true
-  const name = realToolName(w[0], ctx)
-  if (kind === 'code' && name != null && hasInlineCodeFlag(lcBase(w[0]), w)) return true
-  return name != null && SHELL_PURE_WORDS.has(name) // [ -t 0 ], test, exit 1: they run no text
-}
-// the commands of a compound receiver opened at index `from` of `list` (segments or host commands): each must pass
-// compoundInnerOk; -> the index after the compound, or -1 for a deny
-function compoundReceiverEnd(list, from, segOf, partsAt, countSubst, ctx) {
-  let depth = 0
-  for (let k = from; k < list.length; k++) {
-    if (!compoundInnerOk(partsAt(k), ctx)) return -1
-    depth += compoundShape(segOf(k), countSubst).delta
-    if (depth <= 0) return k + 1
-  }
-  return -1 // never closed: fail-closed
-}
+// COMPOUNDRECV1213 (Viktor 64982, 64990): a pipe receiver that opens a compound command ({ ...; }, ( ... ), if,
+// while, until, for, select, case, repeat, foreach, function, coproc) hands the same stdin to every command inside
+// it, its word lists and conditions included (| { true; make -f -; }, | { (true); make -f -; }, | { true; cat
+// >Makefile; }; make, | for x in $(cat >Makefile); do :; done; make). The text of the scheduler handed to such a
+// receiver is a deny, fail-closed: no depth is counted and no command inside is judged, so no glued or spaced
+// bracket, nesting or writer can end the compound early. The opener is read on the raw segment text (partsOf drops
+// the leading keywords): after any ! time nocorrect noglob prefix or redirection, a { or ( (glued too) or a reserved
+// word.
+// zsh also takes redirections before the opener (| <&0 { ...; }, | 2>/dev/null { ...; }); each prefix ends at a blank
+// or the opener, so the match stays linear
+const COMPOUND_START_RX = /^\s*(?:(?:!|(?:time|nocorrect|noglob)(?=\s))\s*|(?:\d+|&)?(?:<<<|[<>]{1,2}[&|]?)\s*[^\s;|&(){}<>]+(?=[\s{(])\s*)*(?:[{(]|(?:if|while|until|for|select|case|repeat|foreach|function|coproc)(?=[\s({;]|$))/
+const opensCompound = (seg) => COMPOUND_START_RX.test(seg.text)
 // The tools that run none of their input (INERT_AFTER_WRITE: they read, list, copy, move or re-mode files), plus uniq
 // (no option starts a program); read is not one (zsh runs a pipeline's last command in the shell: the variable then
 // reaches an eval), sort neither (--compress-program runs one). A writer among them (cp /dev/stdin Makefile, uniq IN
@@ -2232,7 +2208,7 @@ function emittedTextReceiverHeld(around, q, ctx) {
     const kind = ownerKind(p, ctx)
     if (kind === 'data') return true
     const name = realToolName(w[0], ctx)
-    if (kind === 'code' && name != null && hasInlineCodeFlag(lcBase(w[0]), w)) return true
+    if (kind === 'code' && name != null && knownInlineCode(lcBase(w[0]), w)) return true
     return name != null && RUNS_NONE_OF_INPUT.has(name) // a writer among them: INLINEWRITER1212 holds the rest
   }
   for (const j of segs.keys()) if (segs[j].sep === '>(' && !consumerOk(partsOf(segs[j].text))) return true
@@ -2245,13 +2221,7 @@ function emittedTextReceiverHeld(around, q, ctx) {
       const prev = cmds[i - 1]
       const closer = /^(?:\}|done|fi|esac)?$/.test(segs[prev.j].text.trim()) || segs[prev.j].sep === ')'
       if (own || (closer && sourceSeen)) {
-        if (compoundShape(segs[c.j], false).opens > 0) {
-          // COMPOUNDRECV1213: every command of the compound, the strict way; then on after its closer
-          const end = compoundReceiverEnd(cmds, i, (k) => segs[cmds[k].j], (k) => cmds[k].parts, false, ctx)
-          if (end < 0) return true
-          i = end - 1
-          continue
-        }
+        if (opensCompound(segs[c.j])) return true // COMPOUNDRECV1213: a compound receiver, fail-closed
         if (!consumerOk(c.parts)) return true
       }
     } else own = false
@@ -2329,12 +2299,45 @@ function inlineWriterHeld(around, q, bodies, ctx) {
 /** True when a heredoc or here-string naming launchctl reaches anything not proven to treat it as data. Linear in
  * the command length: the masks, delimiters, pipeline heads and the name index are each built in one pass, and the
  * carrier walk visits each segment once. */
+// PIPENL1213: a pipe, && or || continues over a newline (printf '...' |<newline>make -f -, cat <<'EOF' |<newline>body
+// EOF<newline>make -f -: the receiver is the next line's command), but the segment split cuts at every newline, so
+// the receiver looked like a new command with no stdin. Every newline that follows a real |, || or && (read on the
+// masked text: a quoted | is no pipe; >| is a redirection) with only blanks between becomes a blank. A heredoc's
+// closing marker line met on the way (it stays in the blanked text, hostCommands skips it) is blanked too: it is no
+// command, and left there it would read as the receiver (cat <<cat |<nl>...<nl>cat<nl>make -f -: "cat make -f -").
+// Length kept, so every offset stays; one pass: linear.
+function foldContinuedLines(text) {
+  const m = maskLiteralsLinear(text)
+  const closerEnd = new Map() // a closing marker line's start -> its end
+  for (const h of text.matchAll(HEREDOC_RX)) {
+    const at = h.index + h[0].length - h[5].length
+    const start = at + h[5].lastIndexOf('\n', h[5].length - h[3].length - 1) + 1
+    closerEnd.set(start, h.index + h[0].length)
+  }
+  let out = null
+  let open = false
+  for (let i = 0; i < m.length; i++) {
+    const ch = m[i]
+    if (ch === '|' && m[i - 1] !== '>') open = true
+    else if (ch === '&' && m[i - 1] === '&') open = true
+    else if (ch === '\n') {
+      if (!open) continue
+      out ??= text.split('')
+      out[i] = ' '
+      const end = closerEnd.get(i + 1)
+      if (end != null) { for (let k = i + 1; k < end; k++) out[k] = ' '; i = end - 1 }
+    } else if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '&') open = false
+  }
+  return out ? out.join('') : text
+}
 export function launchctlStdinNotData(raw) {
   const r = String(raw ?? '')
   if (!/launchctl/i.test(r) && !/launchctl/i.test(normalizeSchedulerSpelling(r))) return false
-  const around = heredocBodiesBlanked(r).replace(/\\\r?\n/g, ' ')
-  // the k-th heredoc of the raw text is the k-th of `around` (same regex, bodies blanked): its offset there
-  const aroundAt = [...around.matchAll(HEREDOC_RX)].map((m) => m.index)
+  const blanked = heredocBodiesBlanked(r).replace(/\\\r?\n/g, ' ')
+  // the k-th heredoc of the raw text is the k-th of `around` (same regex, bodies blanked): its offset there, read
+  // before PIPENL1213 blanks a closing marker line (the fold keeps the length, so the offsets hold in `around`)
+  const aroundAt = [...blanked.matchAll(HEREDOC_RX)].map((m) => m.index)
+  const around = foldContinuedLines(blanked)
   // IMPLICITREAD1212: a heredoc operator whose marker HEREDOC_RX does not read (<<\EOF, <<E"O"F) leaves its body as
   // command text no rule can place (a Makefile's @launchctl recipe line): fail-closed
   const q = maskLiteralsLinear(around)
@@ -2347,7 +2350,7 @@ export function launchctlStdinNotData(raw) {
     bodies.push({ at: at ?? -1, tail: markerTail(m[4]) })
   }
   for (const m of around.matchAll(HERESTRING_RX)) {
-    if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: around.slice(m.index + m[0].length, m.index + m[0].length + WORDS_CAP) })
+    if (mentionsLaunch(decodeShellQuotes(m[1]).text)) bodies.push({ at: m.index, tail: around.slice(m.index + m[0].length, m.index + m[0].length + WORDS_CAP), hs: true })
   }
   if (bodies.some((b) => b.at < 0)) return true // the raw and blanked texts do not line up: fail-closed
   const ctx = shadowContext(around)
@@ -2372,11 +2375,15 @@ export function launchctlStdinNotData(raw) {
   const written = new Map() // basename -> the segment that wrote it first
   const queue = [] // each written name once, in the order found: the carrier walk is linear
   const addWritten = (p, j) => { for (const n of writtenNames(p)) if (!written.has(n)) { written.set(n, j); queue.push(n) } }
-  for (const { at, tail } of bodies) {
+  for (const { at, tail, hs } of bodies) {
     const start = at > 0 ? last[at - 1] + 1 : 0
     const p = partsOf(around.slice(start, at) + ' ' + (tail.startsWith('\n') ? '' : tail))
     const kind = ownerKind(p, ctx)
     if (kind === 'no') return true
+    // HSGLUED1213: a here-string is its owner's stdin, so a code owner without a known inline-code flag runs it. A
+    // spaced one (bash <<< '... print ...') is judged as code by the word check, which reads its subcommand; glued
+    // to the <<< (bash <<<'...', sh<<<'...', source /dev/stdin <<<'...') that check does not see the word: a deny
+    if (hs && kind === 'code' && !/\s/.test(around[at + 3] ?? ' ') && !(p.words.length && knownInlineCode(lcBase(p.words[0]), p.words))) return true
     if (!hostsAreData(around, q, last, start, ctx)) return true
     const j = segOf(at)
     carriers.add(j)
@@ -2493,19 +2500,13 @@ export function launchctlStdinNotData(raw) {
     const h = pipeHead[j - 1]
     const group = /^(?:\}|done|fi|esac)?$/.test(segs[h].text.trim()) || segs[h].sep === ')'
     if (!pipeOwn[j - 1] && !(group && firstCarrier < j)) continue
-    // COMPOUNDRECV1213: a compound receiver ({ true; make -f -; }) hands the body to every command inside it
-    if (segs[j].sep === '|' && compoundShape(segs[j], true).opens > 0) {
-      const end = compoundReceiverEnd(segs, j, (k) => segs[k], (k) => parts[k], true, ctx)
-      if (end < 0) return true
-      // on after its closer: a receiver inside it was held to compoundInnerOk (no nested walk: linear)
-      j = end - 1
-      continue
-    }
+    // COMPOUNDRECV1213: a compound receiver ({ true; make -f -; }) hands the body to every command inside it: a deny
+    if (segs[j].sep === '|' && opensCompound(segs[j])) return true
     const w = parts[j].words
     if (!w.length) continue
     const kind = ownerKind(parts[j], ctx)
     // inline code fed on stdin (| python3 -c '...'): the STDINCONSUMER1212 rule judges that program with its stdin
-    if (kind !== 'data' && !(kind === 'code' && realToolName(w[0], ctx) != null && hasInlineCodeFlag(lcBase(w[0]), w))) return true
+    if (kind !== 'data' && !(kind === 'code' && realToolName(w[0], ctx) != null && knownInlineCode(lcBase(w[0]), w))) return true
   }
   return false
 }
