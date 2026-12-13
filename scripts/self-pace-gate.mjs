@@ -2140,6 +2140,80 @@ function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
 // (code) target when a program writes: any interpreter beside it is a deny too. Fail-closed: two program writers,
 // any git touch, or a command list that cannot be proven (case, escaped backtick).
 // Out of scope, as with the other rules: a text that never spells launchctl (pieces, encodings), and two calls.
+// EMITRECV1213 (Viktor 64969, card bf5dfd25): a command whose own text names launchctl hands that text on without any file
+// write: to a pipe receiver (printf '...' | make -f -, | make -f /dev/stdin), to the command hosting its process
+// substitution (make -f <(printf ...), make 3< <(printf ...) -f /dev/fd/3), or a >(...) receiver takes the output.
+// The receiver is then the text's consumer and must be a data consumer, as a heredoc carrier's receiver is: every
+// receiver down the pipeline (and a group's, loop's or subshell's output after such a command) a data owner, or
+// inline code fed on stdin (STDINCONSUMER1212 judges that program); every substitution host of such a command a data
+// host (hostsAreData: <( only a simple data reader, >( never); and with launchctl in the call, every >(...) command a data
+// owner. launchctl itself as the command is no source: its output is launchd's, not the command's text (the anchored check
+// decides the call). Controls: echo launchctl list | grep x and cat <(printf ...) stay allowed.
+// The tools that run none of their input (INERT_AFTER_WRITE: they read, list, copy, move or re-mode files), plus uniq
+// (no option starts a program); read is not one (zsh runs a pipeline's last command in the shell: the variable then
+// reaches an eval), sort neither (--compress-program runs one). A writer among them (cp /dev/stdin Makefile, uniq IN
+// OUT, cp <(printf ...) Makefile) is judged by INLINEWRITER1212, which holds the rest of the call to the allowlist.
+const RUNS_NONE_OF_INPUT = new Set([...INERT_AFTER_WRITE, 'uniq'].filter((n) => n !== 'read'))
+// hostsAreData with one difference: a <( host may also be a tool that runs none of its input (cp <(printf ...) f)
+function hostsTakeText(src, q, last, at, ctx) {
+  let guard = 0
+  for (let d = at > 0 ? last[at - 1] : -1; d >= 0; guard++) {
+    if (guard >= 64) return false
+    const ch = q[d]
+    let open
+    if (ch === '`') open = '$('
+    else if (ch === '(' && d > 0 && '$<>'.includes(q[d - 1])) open = q[d - 1] + '('
+    else return true
+    if (open === '>(') return false
+    const end = open === '$(' && ch === '`' ? d : d - 1
+    const start = end > 0 ? last[end - 1] + 1 : 0
+    const host = partsOf(src.slice(start, end), open === '$(')
+    const name = realToolName(host.words[0] ?? '', ctx) ?? ''
+    if (open === '<(' ? !(SIMPLE_DATA_OWNERS.has(name) || RUNS_NONE_OF_INPUT.has(name)) : ownerKind(host, ctx) !== 'data') return false
+    d = start > 0 ? last[start - 1] : -1
+  }
+  return true
+}
+function emittedTextReceiverHeld(around, q, ctx) {
+  const segs = segmentsWithSeparators(around, q)
+  const cmds = hostCommands(around, q, segs)
+  // a case pattern or an escaped backtick: no proven command list (inlineWriterHeld, run before, already denies it
+  // with the word in the call; fail-closed here too)
+  if (cmds == null) return true
+  const last = lastDelimiters(q)
+  const selfLc = (p) => p.words.length > 0 && realToolName(p.words[0], ctx) === 'launchctl'
+  // a receiver of the text: a data owner, inline code on stdin (STDINCONSUMER1212 judges it), or a tool that runs none
+  // of its input (col among them: man launchctl | col -b | grep, E1)
+  const consumerOk = (p) => {
+    const w = p.words
+    if (!w.length) return true
+    const kind = ownerKind(p, ctx)
+    if (kind === 'data') return true
+    const name = realToolName(w[0], ctx)
+    if (kind === 'code' && name != null && hasInlineCodeFlag(lcBase(w[0]), w)) return true
+    return name != null && RUNS_NONE_OF_INPUT.has(name) // a writer among them: INLINEWRITER1212 holds the rest
+  }
+  for (const j of segs.keys()) if (segs[j].sep === '>(' && !consumerOk(partsOf(segs[j].text))) return true
+  let own = false
+  let sourceSeen = false
+  for (let i = 0; i < cmds.length; i++) {
+    const c = cmds[i]
+    const w = c.parts.words
+    if (i > 0 && segs[c.j].sep === '|') {
+      const prev = cmds[i - 1]
+      const closer = /^(?:\}|done|fi|esac)?$/.test(segs[prev.j].text.trim()) || segs[prev.j].sep === ')'
+      if ((own || (closer && sourceSeen)) && !consumerOk(c.parts)) return true
+    } else own = false
+    // the command's span holds its substitutions' tails (hostCommands); its own segment start is inside the
+    // substitution that opens it, so the host walk starts there
+    if (!w.length || selfLc(c.parts) || !mentionsLaunch(around.slice(c.start, c.end))) continue
+    if (!hostsTakeText(around, q, last, segs[c.j].start, ctx)) return true
+    own = true
+    sourceSeen = true
+  }
+  return false
+}
+
 // tee is not on it: it is a data owner (ownerKind), and its file operands are write targets. cp and xxd are not on it
 // either (Viktor 64964): they write their target operand (cp /dev/stdin Makefile, cp <(printf ...) Makefile,
 // xxd -r in out), so as a writer they are judged like any program; as a later reader they stay inert.
@@ -2227,6 +2301,7 @@ export function launchctlStdinNotData(raw) {
   if (bodies.some((b) => b.at < 0)) return true // the raw and blanked texts do not line up: fail-closed
   const ctx = shadowContext(around)
   if (inlineWriterHeld(around, q, bodies, ctx)) return true
+  if (emittedTextReceiverHeld(around, q, ctx)) return true
   // no body: the launchctl text can still be written (printf '...' > Makefile, echo ... > f): only a write is read on
   if (!bodies.length && !/>|(?:^|[\s;&|({`])(?:tee|curl)(?:\s|$)/.test(q)) return false
   if (bodies.length && ctx.coproc) return true // a coprocess or a non-standard fd can take the body unseen

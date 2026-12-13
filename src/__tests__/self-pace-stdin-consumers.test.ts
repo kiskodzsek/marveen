@@ -490,3 +490,55 @@ describe('INLINEWRITER1212 round 2: operand writers, the size cap, linear scans'
     expect(Date.now() - t0).toBeLessThan(1000)
   })
 })
+
+// EMITRECV1213 (Viktor 64969, card bf5dfd25): the text handed on without a file write, by a pipe, a process
+// substitution or an fd, to a consumer that is not a data owner
+describe('EMITRECV1213: a command naming launchctl hands its text to a consumer without a file write', () => {
+  const LW = L.split(' ')[0]
+  const MK = `all:\\n\\t${L}\\n`
+  const RECV_DENY: Record<string, string> = {
+    'printf | make -f - (Viktor truth-ln)': `printf '${MK}' | make -f -`,
+    'printf | make -f /dev/stdin': `printf '${MK}' | make -f /dev/stdin`,
+    'make -f - < <(printf ...)': `make -f - < <(printf '${MK}')`,
+    'make -f <(printf ...)': `make -f <(printf '${MK}')`,
+    'make --file=<(printf ...)': `make --file=<(printf '${MK}')`,
+    'make -f /dev/fd/3 3< <(printf ...)': `make -f /dev/fd/3 3< <(printf '${MK}')`,
+    'ln -sf /dev/fd/3 Makefile; make 3< <(printf ...)': `ln -sf /dev/fd/3 Makefile; make 3< <(printf '${MK}')`,
+    'a group\'s output: { printf; } | make -f -': `{ printf '${MK}'; } | make -f -`,
+    'a subshell\'s output: ( printf ) | make -f -': `( printf '${MK}' ) | make -f -`,
+    'a loop\'s output: for ...; do printf; done | make -f -': `for i in 1; do printf '${MK}'; done | make -f -`,
+    'down the pipeline: printf | cat | make -f -': `printf '${MK}' | cat | make -f -`,
+    'any emitter, not only echo/printf: jq -rn | make -f -': `jq -rn '"${MK}"' | make -f -`,
+    'any emitter: date +FORMAT | make -f -': `date '+${MK}' | make -f -`,
+    'a substitution in the emitter: echo "$(printf)" | make -f -': `echo "$(printf '${MK}')" | make -f -`,
+    'a data host, then a pipe: cat <(printf) | make -f -': `cat <(printf '${MK}') | make -f -`,
+    'printf | just --justfile /dev/stdin': `printf 'default:\\n\\t${L}\\n' | just --justfile /dev/stdin`,
+    'with the word in the call, a >(...) receiver must be a data owner (fail-closed: other rules deny the direct forms)': `echo hi > >(make -f -); printf '${LW} print' | wc -c`,
+    'read is not a consumer (zsh runs it in the shell, the variable reaches an eval)': `printf '${L}' | read x; eval "$x"`,
+    'sort is not a consumer (--compress-program runs a program)': `printf '${L}' | sort --compress-program=sh -S 1 -T /tmp`,
+    'a writer fed the text, then a runner (INLINEWRITER1212): cp <(printf ...) Makefile; make': `cp <(printf '${MK}') Makefile; make`,
+    'a source inside >(...) (fail-closed, as hostsAreData for a heredoc body): echo x > >(printf ... | wc -c)': `echo x > >(printf '${L}' | wc -c)`,
+    'a substitution host that is not data: n=$(grep -n ... f | head -1) (fail-closed, as for a heredoc body)': `n=$(grep -n '${LW}' f | head -1)`,
+  }
+  for (const [name, c] of Object.entries(RECV_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  const RECV_ALLOW: Record<string, string> = {
+    'echo ... list | grep x (Viktor control)': `echo '${LW} list' | grep x`,
+    'cat <(printf ...) (Viktor control)': `cat <(printf '${LW} list')`,
+    'printf ... | wc -c': `printf '${LW} print' | wc -c`,
+    'grep -rn ... scripts | head': `grep -rn '${LW}' scripts | head -5`,
+    'the word in a file name after a substitution (E1)': `npx vitest run $(cat t.txt) src/__tests__/self-pace-${LW}-spellings.test.ts > /tmp/x.log 2>&1`,
+    'the read subcommand itself as the source: ... list | grep': `${LW} list | grep com.x`,
+    'a recipe without the word: printf | make -f -': `printf 'all:\\n\\techo hi\\n' | make -f -`,
+    'a source does not reach past the end of its pipeline: printf ... | wc -c; echo all: | make -n -f -': `printf '${LW} print' | wc -c; echo 'all:' | make -n -f -`,
+    'a writer fed the text, nothing run after it (INLINEWRITER1212 judges a writer): cp <(printf ...) Makefile; cat Makefile': `cp <(printf '${MK}') Makefile; cat Makefile`,
+    'a writer on the pipe, nothing run after it: printf ... | uniq - out.txt; wc -l out.txt': `printf '${MK}' | uniq - out.txt; wc -l out.txt`,
+    'man ... 2>/dev/null | col -b -l 64 | head (the E1 form)': `man ${LW} 2>/dev/null | col -b -l 64 | grep -n user | head -60`,
+  }
+  for (const [name, c] of Object.entries(RECV_ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+  it('linear: 1500 emitters piped into 1500 data receivers (about 52 KB, under the size cap) within 1 s', () => {
+    const c = Array.from({ length: 1500 }, () => `printf '${LW} print' | wc -c`).join('; ')
+    const t0 = Date.now()
+    expect(deny(c)).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
