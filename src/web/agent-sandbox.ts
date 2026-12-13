@@ -5,6 +5,7 @@ import { STORE_DIR } from '../config.js'
 import { readRegularFileSync } from './safe-read.js'
 import { KC_V4_TEMPLATE } from './sandbox/kc-v4-template.js'
 import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
+import { KC_V5_JURO_TEMPLATE } from './sandbox/kc-v5-juro-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -21,10 +22,13 @@ import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 //   last time and is no longer opted in starts without it, and that is reported (logger.error + a kanban card).
 // - The last start's mode per agent is kept in store/agent-sandbox-state.json (written by the dashboard).
 
-export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha256: string }>> = Object.freeze({
+// onlyFor: the one agent the profile may be rendered for (a profile that opens something for one agent only).
+export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha256: string; onlyFor?: string }>> = Object.freeze({
   'kc-v4': { template: KC_V4_TEMPLATE, sha256: '057b2693f5eafc1ae3aa539d8850264ffea9a9d41f23f2ede72128b89c246817' },
   // kc-v4 + blocks (10), (11): the dashboard database refused, its ancestors not renamable (reviews 58674, 58705; decision 58680).
   'kc-v5': { template: KC_V5_TEMPLATE, sha256: '132610ca60ca90381a97397ec67a194d3100c5a8a0a45ba240a2422683cc30a4' },
+  // kc-v5 + block (13): Juro's three connector ports (card d2c4f99c P5, Viktor 60474 F3), rendered for juro only.
+  'kc-v5-juro': { template: KC_V5_JURO_TEMPLATE, sha256: '1ac0b041d5f1ff8b8d3949375f36239a32fe411726431825d392742a964ee478', onlyFor: 'juro' },
 })
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
@@ -71,6 +75,8 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
     if (typeof x !== 'string' || !PATH_RX.test(x) || x.endsWith('/') || x.includes('//')) throw new SandboxRenderError(`unsafe ${k} path`)
   }
   if (typeof v.self !== 'string' || !AGENT_ID_RX.test(v.self)) throw new SandboxRenderError('not an agent id')
+  // A one-agent profile for anyone else is refused (the opt-in file is writable by every agent).
+  if (p.onlyFor !== undefined && v.self !== p.onlyFor) throw new SandboxRenderError('profile is not for this agent')
   const out = p.template.split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
   if (out.replace(/;;[^\n]*/g, '').includes('@')) throw new SandboxRenderError('placeholder left')
   return out

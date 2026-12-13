@@ -3,7 +3,7 @@
 // before any handler. The live lookups live here too, so agent-key-gate.ts is tested without a database.
 
 import type http from 'node:http'
-import { getAgentMessage, getDb, getKanbanCard } from '../db.js'
+import { getAgentMessage, getApproval, getDb, getKanbanCard } from '../db.js'
 import { OWNER_NAME, currentOwnerName } from '../config.js'
 import { logger } from '../logger.js'
 import { agentKeyGateDecision, agentKeyRule, type AgentGateDeps, type AgentGateVerdict } from './agent-key-gate.js'
@@ -21,6 +21,10 @@ export function agentGateDeps(): AgentGateDeps {
     card: (id) => {
       const c = getKanbanCard(id)
       return c ? { assignee: c.assignee ?? null } : undefined
+    },
+    approval: (id) => {
+      const r = getApproval(id)
+      return r ? { agent_id: r.agent_id } : undefined
     },
     ownerNames: [OWNER_NAME, currentOwnerName()],
   }
