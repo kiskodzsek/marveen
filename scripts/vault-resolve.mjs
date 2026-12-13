@@ -90,23 +90,37 @@ function ownAgentKey() {
   if (!AGENT_ID_RX.test(name)) return { why: 'it did not start inside an agent folder' }
   if (linkOnTheWay(root, cwd)) return { why: 'the working folder is reached through a link into an agent folder' }
   const file = join(root, 'agents', name, '.claude-config', 'agent-api-key')
-  // The source is checked here, the profile is the second layer: opened without following a final link, a regular
-  // file with ONE name (a hard link to another agent's key has two), within the size cap, and its resolved path is
-  // the expected one (a linked .claude-config or agent folder resolves elsewhere).
+  // ONE fixed own-key reader rule, the same as scripts/agent-msg.sh read_own_key (decision Klodel (A), review Viktor
+  // 60550 and 60558). The source is checked here, the profile is the second layer:
+  //   - opened with O_RDONLY | O_NOFOLLOW | O_NONBLOCK: a FIFO in the key's place is a FAIL at once, not a hang;
+  //   - a regular file with exactly ONE name (a hard link to another agent's key, or to a file outside the tree, has two);
+  //   - the open file IS the expected path's file (same device and inode as its lstat, against a swap between the
+  //     open and the check), and the expected path resolves to itself (a linked .claude-config or agent folder does not);
+  //   - at most MAX_KEY_FILE_BYTES + 1 bytes are read, more than MAX_KEY_FILE_BYTES is a FAIL (no head of a longer file);
+  //   - the bytes, trailing space/tab/CR/LF dropped, are exactly one agent key (mvag_ + 43 characters): leading
+  //     whitespace, a NUL, a non-ASCII byte or a second line is a FAIL.
   let fd
-  try { fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW) } catch { return { why: 'there is no readable own agent key' } }
+  try { fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK) } catch { return { why: 'there is no readable own agent key' } }
   try {
     const st = fstatSync(fd)
     if (!st.isFile()) return { why: 'the own agent key is not a regular file' }
     if (st.nlink !== 1) return { why: 'the own agent key file has another name too (a hard link)' }
-    if (st.size > MAX_KEY_FILE_BYTES) return { why: 'the own agent key file is too long' }
     let real
     try { real = realpathSync(file) } catch { return { why: 'the own agent key path is not readable' } }
     if (real !== file) return { why: 'the own agent key path goes through a link' }
+    let wst
+    try { wst = lstatSync(file) } catch { return { why: 'the own agent key path is not readable' } }
+    if (st.dev !== wst.dev || st.ino !== wst.ino) return { why: 'the opened file is not the file at the own agent key path' }
     const buf = Buffer.alloc(MAX_KEY_FILE_BYTES + 1)
-    const n = readSync(fd, buf, 0, buf.length, 0)
+    let n = 0
+    for (;;) {
+      const got = readSync(fd, buf, n, buf.length - n, null)
+      if (got === 0) break
+      n += got
+      if (n === buf.length) break
+    }
     if (n > MAX_KEY_FILE_BYTES) return { why: 'the own agent key file is too long' }
-    const key = buf.subarray(0, n).toString('utf8').trim()
+    const key = buf.subarray(0, n).toString('latin1').replace(/[ \t\r\n]+$/, '')
     if (!AGENT_KEY_RX.test(key)) return { why: 'the own agent key file holds no agent key' }
     return { key }
   } catch {

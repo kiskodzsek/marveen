@@ -8,9 +8,9 @@
 // Under a sandbox profile a file named agent-api-key of another agent cannot be created (block (7)); then the cases
 // that need one are skipped here, and in CI (no profile) a skip fails the run.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync, realpathSync, linkSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'vault-agentkey-test-')))
@@ -22,7 +22,7 @@ const AGENT = join(ROOT, 'agents', 'radar')
 function run(script: string, args: string[], stdin: string, cwd: string, env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = execFile(process.execPath, ['--import', join(ROOT, 'fetch-stub.mjs'), join(ROOT, 'scripts', script), ...args],
-      { cwd, env: { PATH: process.env.PATH ?? '', STUB_LOG: LOG, ...env } },
+      { cwd, env: { PATH: process.env.PATH ?? '', STUB_LOG: LOG, ...env }, timeout: 10_000, killSignal: 'SIGKILL' },
       (error, stdout, stderr) => {
         const code = error && typeof (error as unknown as { code?: unknown }).code === 'number' ? (error as unknown as { code: number }).code : error ? 1 : 0
         resolve({ code, stdout, stderr })
@@ -222,4 +222,50 @@ describe('vault-headers-helper.mjs: the same path', () => {
     expect(JSON.parse(r.stdout)).toEqual({})
     expect(requests()).toEqual([])
   })
+})
+
+// ONE fixed own-key reader rule (decision Klodel (A), review Viktor 60550 and 60558), the same rule as
+// scripts/agent-msg.sh read_own_key: every shape below runs against BOTH scripts, each in its own agent folder.
+// ok = the key is used (resolve exit 0 with one request, helper gives the header); otherwise exit 5 / no header and
+// the dashboard is never asked.
+describe('one own-key reader rule, both scripts', () => {
+  const KEY2 = 'mvag_' + 'B'.repeat(43)
+  const shapes: [string, (f: string) => void, boolean][] = [
+    ['k4096', (f) => writeFileSync(f, KEY + ' '.repeat(4096 - KEY.length)), true],
+    ['crlf', (f) => writeFileSync(f, KEY + '\r\n'), true],
+    ['k4097', (f) => writeFileSync(f, KEY + ' '.repeat(4097 - KEY.length)), false],
+    ['empty', (f) => writeFileSync(f, ''), false],
+    ['word', (f) => writeFileSync(f, 'not-a-key\n'), false],
+    ['lead', (f) => writeFileSync(f, ' ' + KEY + '\n'), false],
+    ['nul', (f) => writeFileSync(f, Buffer.concat([Buffer.from(KEY), Buffer.from([0]), Buffer.from('x\n')])), false],
+    ['nonascii', (f) => writeFileSync(f, Buffer.concat([Buffer.from(KEY.slice(0, -1)), Buffer.from([0xc3, 0xa9]), Buffer.from('\n')])), false],
+    ['two', (f) => writeFileSync(f, KEY + '\n' + KEY2 + '\n'), false],
+    ['fifo', (f) => execFileSync('mkfifo', [f]), false],
+    ['hlout', (f) => {
+      const out = join(ROOT + '-outside', 'k')
+      mkdirSync(dirname(out), { recursive: true })
+      writeFileSync(out, KEY + '\n')
+      linkSync(out, f)
+    }, false],
+  ]
+  for (const [shape, make, ok] of shapes) {
+    it2(`${shape}: ${ok ? 'the key is used' : 'exit 5 / no header, nothing asked'}`, async () => {
+      const dir = join(ROOT, 'agents', `rule-${shape}`)
+      mkdirSync(join(dir, '.claude-config'), { recursive: true })
+      make(join(dir, '.claude-config', 'agent-api-key'))
+      const r = await resolveRun('A=LOCKED-1\n', {}, dir)
+      const h = await run('vault-headers-helper.mjs', ['Authorization=Bearer:::LOCKED-tok'], '', dir, {})
+      if (ok) {
+        expect(r.code).toBe(0)
+        expect(JSON.parse(h.stdout)).toEqual({ Authorization: `Bearer ${VALUE}` })
+        expect(requests().map((q) => q.auth)).toEqual([`Bearer ${KEY}`, `Bearer ${KEY}`])
+      } else {
+        expect(r.code).toBe(5)
+        expect(JSON.parse(h.stdout)).toEqual({})
+        expect(requests()).toEqual([])
+      }
+      expect(r.stderr + h.stderr).not.toContain(KEY)
+    })
+  }
+  afterAll(() => rmSync(ROOT + '-outside', { recursive: true, force: true }))
 })
