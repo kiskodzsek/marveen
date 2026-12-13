@@ -57,8 +57,12 @@
 # VM, so the base is env-overridable and the two endpoints stay ONE script.
 set -uo pipefail
 
-# base dir = the parent of this script's dir (scripts/..), so it works from any CWD / any install
-BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# base dir = the parent of this script's dir (scripts/..), so it works from any CWD / any install. The script's own
+# path is resolved first (review Viktor 60558): called through a link from outside the tree, the base is still the
+# install the script lives in, not the link's folder.
+SELF="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}" 2>/dev/null)" || SELF=""
+[ -n "$SELF" ] || SELF="${BASH_SOURCE[0]}"
+BASE="$(cd "$(dirname "$SELF")/.." && pwd)"
 PORT="${MARVEEN_WEB_PORT:-3420}"
 API_BASE="${MARVEEN_API_BASE:-http://localhost:${PORT}}"
 API_BASE="${API_BASE%/}"
@@ -70,8 +74,90 @@ PRIORITY=normal
 if [ "${1:-}" = "--urgent" ]; then PRIORITY=urgent; shift; fi
 FROM="${1:?from required}"; TO="${2:?to required}"; C="${3:?content required (or - for STDIN)}"
 [ "$C" = "-" ] && C="$(cat)"
-[ -r "$TOKEN_FILE" ] || { echo "FAIL: no token file at $TOKEN_FILE"; exit 1; }
-TOKEN="$(cat "$TOKEN_FILE")"
+# SANDBOXED SENDER (card d2c4f99c P1, decision Klodel 60478, review Viktor 60474 F4): an agent started under the
+# kc-v4/kc-v5 profile cannot read the shared token -- the profile refuses every copy by name (block (3)) -- and may
+# read its own agent key only (block (7)). Then, and only then, the sender's own key is used:
+#   - only when MARVEEN_TOKEN_FILE is NOT set (an explicit file is used as given, success or FAIL);
+#   - only when reading the shared token fails with a PERMISSION error (EPERM/EACCES). A missing token (ENOENT) or any
+#     other error stays the old FAIL: no silent switch;
+#   - the path is fixed: <repo>/agents/<from>/.claude-config/agent-api-key, the file the dashboard writes at the
+#     agent's start (src/web/agent-key-provision.ts). No environment variable or extra argument can name another file;
+#   - the script checks the source itself (review Viktor 60506), the profile is the second layer: <from> is matched
+#     as a WHOLE string (a newline cannot hide a second line), the key file is a regular file with ONE name (a hard
+#     link to another agent's key has two), opened without following a final link and without blocking (a FIFO
+#     in its place is a FAIL, not a hang), the open file must BE the expected path's file (same device and inode,
+#     against a swap between the open and the check) and its resolved path must equal the expected path under the
+#     resolved repo root, so a link anywhere on the way (the key, the .claude-config or the agent folder) is a FAIL;
+#     at most 4096 bytes are read (a longer file is a FAIL, its head is never sent), and the content must be exactly
+#     one agent key (mvag_ + 43 characters, trailing whitespace dropped). Calling this script through a link to it,
+#     from inside or outside the tree, still works: its own path is resolved first. The server also accepts a key's
+#     message only with from = the key's agent;
+#   - never back to the shared token, and no silent success: a missing own key is a FAIL.
+# On every path (shared, explicit, own) an empty token is a FAIL: nothing is sent with an empty Bearer.
+# Without a profile the shared token is readable, so the own-key part does not run and the old path is unchanged.
+token_read_error() {
+  python3 -I -c '
+import sys
+try:
+    open(sys.argv[1], "rb").close()
+except PermissionError:
+    print("PERMISSION")
+except FileNotFoundError:
+    print("MISSING")
+except OSError:
+    print("OTHER")
+else:
+    print("OK")' "$1" 2>/dev/null || echo "OTHER"
+}
+# read_own_key <base> <from>: prints the own key file's content, or nothing with exit 1 (the reason on stderr).
+read_own_key() {
+  python3 -I -c '
+import os, re, stat, sys
+base, frm = sys.argv[1], sys.argv[2]
+if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", frm, re.ASCII):
+    sys.stderr.write("from is not a canonical agent id\n"); sys.exit(1)
+path = os.path.join(base, "agents", frm, ".claude-config", "agent-api-key")
+want = os.path.join(os.path.realpath(base), "agents", frm, ".claude-config", "agent-api-key")
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except OSError as e:
+    sys.stderr.write("the own agent key is not readable (%s)\n" % type(e).__name__); sys.exit(1)
+with os.fdopen(fd, "rb") as fh:
+    st = os.fstat(fh.fileno())
+    if not stat.S_ISREG(st.st_mode):
+        sys.stderr.write("the own agent key is not a regular file\n"); sys.exit(1)
+    if st.st_nlink != 1:
+        sys.stderr.write("the own agent key file has another name too (a hard link)\n"); sys.exit(1)
+    if os.path.realpath(path) != want:
+        sys.stderr.write("the own agent key path goes through a link\n"); sys.exit(1)
+    try:
+        wst = os.stat(want, follow_symlinks=False)
+    except OSError:
+        sys.stderr.write("the own agent key path is not readable\n"); sys.exit(1)
+    if (st.st_dev, st.st_ino) != (wst.st_dev, wst.st_ino):
+        sys.stderr.write("the opened file is not the file at the own agent key path\n"); sys.exit(1)
+    data = fh.read(4097)
+if len(data) > 4096:
+    sys.stderr.write("the own agent key file is too long\n"); sys.exit(1)
+key = data.rstrip(b" \t\r\n")
+if not re.fullmatch(rb"mvag_[A-Za-z0-9_-]{43}", key):
+    sys.stderr.write("the own agent key file holds no agent key\n"); sys.exit(1)
+sys.stdout.write(key.decode("ascii"))' "$1" "$2"
+}
+if [ -z "${MARVEEN_TOKEN_FILE:-}" ] && [ "$(token_read_error "$TOKEN_FILE")" = "PERMISSION" ]; then
+  OWN_KEY="$BASE/agents/$FROM/.claude-config/agent-api-key"
+  if ! TOKEN="$(read_own_key "$BASE" "$FROM" 2>/dev/null)"; then
+    WHY="$(read_own_key "$BASE" "$FROM" 2>&1 >/dev/null | head -1)"
+    echo "FAIL: the shared token is refused (sandbox) and the own agent key cannot be used: ${WHY:-unknown} (from '$FROM')"; exit 1
+  fi
+  TOKEN_FILE="$OWN_KEY"
+else
+  [ -r "$TOKEN_FILE" ] || { echo "FAIL: no token file at $TOKEN_FILE"; exit 1; }
+  TOKEN="$(cat "$TOKEN_FILE" 2>/dev/null)"
+fi
+if [ -z "${TOKEN//[[:space:]]/}" ]; then
+  echo "FAIL: the token at $TOKEN_FILE is empty or not a readable file; nothing is sent"; exit 1
+fi
 
 # --- Homoglyph gate, BEFORE the payload is built (MSGGATE924) --------------
 # On the RAW text, not on the JSON: json.dumps escapes a Cyrillic letter into
