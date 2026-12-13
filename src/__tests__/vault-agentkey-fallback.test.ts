@@ -151,9 +151,10 @@ describe('vault-resolve.mjs: master key out of reach -> the dashboard with the o
       expect(r.code).toBe(5)
       expect(requests()).toEqual([])
       expect(r.stderr).not.toContain('K'.repeat(43))
+      // the hard link goes right after its own row: kern1's key has one name again, so the linked .claude-config and
+      // the linked agent folder rows are refused by the resolved-path check alone, not by nlink (review Viktor 65067)
+      if (cwd === join(ROOT, 'agents', 'hl')) rmSync(join(ROOT, 'agents', 'hl', '.claude-config', 'agent-api-key'))
     }
-    // the hard link goes, so kern1's own key has one name again (used by the next case)
-    rmSync(join(ROOT, 'agents', 'hl', '.claude-config', 'agent-api-key'))
     // the own key file itself too long (a longer file's head is never sent)
     mkdirSync(join(ROOT, 'agents', 'big', '.claude-config'), { recursive: true })
     writeFileSync(join(ROOT, 'agents', 'big', '.claude-config', 'agent-api-key'), KEY + '\n' + 'x'.repeat(5000))
