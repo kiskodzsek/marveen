@@ -490,3 +490,219 @@ describe('INLINEWRITER1212 round 2: operand writers, the size cap, linear scans'
     expect(Date.now() - t0).toBeLessThan(1000)
   })
 })
+
+// EMITRECV1213 (Viktor 64969, card bf5dfd25): the text handed on without a file write, by a pipe, a process
+// substitution or an fd, to a consumer that is not a data owner
+describe('EMITRECV1213: a command naming launchctl hands its text to a consumer without a file write', () => {
+  const LW = L.split(' ')[0]
+  const MK = `all:\\n\\t${L}\\n`
+  const RECV_DENY: Record<string, string> = {
+    'printf | make -f - (Viktor truth-ln)': `printf '${MK}' | make -f -`,
+    'printf | make -f /dev/stdin': `printf '${MK}' | make -f /dev/stdin`,
+    'make -f - < <(printf ...)': `make -f - < <(printf '${MK}')`,
+    'make -f <(printf ...)': `make -f <(printf '${MK}')`,
+    'make --file=<(printf ...)': `make --file=<(printf '${MK}')`,
+    'make -f /dev/fd/3 3< <(printf ...)': `make -f /dev/fd/3 3< <(printf '${MK}')`,
+    'ln -sf /dev/fd/3 Makefile; make 3< <(printf ...)': `ln -sf /dev/fd/3 Makefile; make 3< <(printf '${MK}')`,
+    'a group\'s output: { printf; } | make -f -': `{ printf '${MK}'; } | make -f -`,
+    'a subshell\'s output: ( printf ) | make -f -': `( printf '${MK}' ) | make -f -`,
+    'a loop\'s output: for ...; do printf; done | make -f -': `for i in 1; do printf '${MK}'; done | make -f -`,
+    'down the pipeline: printf | cat | make -f -': `printf '${MK}' | cat | make -f -`,
+    'any emitter, not only echo/printf: jq -rn | make -f -': `jq -rn '"${MK}"' | make -f -`,
+    'any emitter: date +FORMAT | make -f -': `date '+${MK}' | make -f -`,
+    'a substitution in the emitter: echo "$(printf)" | make -f -': `echo "$(printf '${MK}')" | make -f -`,
+    'a data host, then a pipe: cat <(printf) | make -f -': `cat <(printf '${MK}') | make -f -`,
+    'printf | just --justfile /dev/stdin': `printf 'default:\\n\\t${L}\\n' | just --justfile /dev/stdin`,
+    'with the word in the call, a >(...) receiver must be a data owner (fail-closed: other rules deny the direct forms)': `echo hi > >(make -f -); printf '${LW} print' | wc -c`,
+    'read is not a consumer (zsh runs it in the shell, the variable reaches an eval)': `printf '${L}' | read x; eval "$x"`,
+    'sort is not a consumer (--compress-program runs a program)': `printf '${L}' | sort --compress-program=sh -S 1 -T /tmp`,
+    'a writer fed the text, then a runner (INLINEWRITER1212): cp <(printf ...) Makefile; make': `cp <(printf '${MK}') Makefile; make`,
+    'a source inside >(...) (fail-closed, as hostsAreData for a heredoc body): echo x > >(printf ... | wc -c)': `echo x > >(printf '${L}' | wc -c)`,
+    'a substitution host that is not data: n=$(grep -n ... f | head -1) (fail-closed, as for a heredoc body)': `n=$(grep -n '${LW}' f | head -1)`,
+  }
+  for (const [name, c] of Object.entries(RECV_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  const RECV_ALLOW: Record<string, string> = {
+    'echo ... list | grep x (Viktor control)': `echo '${LW} list' | grep x`,
+    'cat <(printf ...) (Viktor control)': `cat <(printf '${LW} list')`,
+    'printf ... | wc -c': `printf '${LW} print' | wc -c`,
+    'grep -rn ... scripts | head': `grep -rn '${LW}' scripts | head -5`,
+    'the word in a file name after a substitution (E1)': `npx vitest run $(cat t.txt) src/__tests__/self-pace-${LW}-spellings.test.ts > /tmp/x.log 2>&1`,
+    'the read subcommand itself as the source: ... list | grep': `${LW} list | grep com.x`,
+    'a recipe without the word: printf | make -f -': `printf 'all:\\n\\techo hi\\n' | make -f -`,
+    'a source does not reach past the end of its pipeline: printf ... | wc -c; echo all: | make -n -f -': `printf '${LW} print' | wc -c; echo 'all:' | make -n -f -`,
+    'a writer fed the text, nothing run after it (INLINEWRITER1212 judges a writer): cp <(printf ...) Makefile; cat Makefile': `cp <(printf '${MK}') Makefile; cat Makefile`,
+    'a writer on the pipe, nothing run after it: printf ... | uniq - out.txt; wc -l out.txt': `printf '${MK}' | uniq - out.txt; wc -l out.txt`,
+    'man ... 2>/dev/null | col -b -l 64 | head (the E1 form)': `man ${LW} 2>/dev/null | col -b -l 64 | grep -n user | head -60`,
+  }
+  for (const [name, c] of Object.entries(RECV_ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+  it('linear: 1500 emitters piped into 1500 data receivers (about 52 KB, under the size cap) within 1 s', () => {
+    const c = Array.from({ length: 1500 }, () => `printf '${LW} print' | wc -c`).join('; ')
+    const t0 = Date.now()
+    expect(deny(c)).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
+
+// COMPOUNDRECV1213 (Viktor 64982, 64990): a compound pipe receiver hands the stdin to every command inside it, its
+// word lists and conditions included: the text handed to one is a deny (fail-closed)
+describe('COMPOUNDRECV1213: the text handed to a compound pipe receiver is a deny', () => {
+  const MK = `all:\\n\\t${L}\\n`
+  const HD = `cat <<'EOF'\nall:\n\t${L}\nEOF`
+  const GRP_DENY: Record<string, string> = {
+    '| { true; make -f -; } (Viktor truth-grp)': `printf '${MK}' | { true; make -f -; }`,
+    '| ( true; make -f - )': `printf '${MK}' | ( true; make -f - )`,
+    '| { head -c 0; make -f -; }': `printf '${MK}' | { head -c 0; make -f -; }`,
+    '| { cat >/dev/null <&3; make -f -; } 3</dev/null': `printf '${MK}' | { cat >/dev/null <&3; make -f -; } 3</dev/null`,
+    '| { ln -sf /dev/stdin Makefile; make; }': `printf '${MK}' | { ln -sf /dev/stdin Makefile; make; }`,
+    '| while true; do make -f -; break; done': `printf '${MK}' | while true; do make -f -; break; done`,
+    '| until false; do make -f -; break; done': `printf '${MK}' | until false; do make -f -; break; done`,
+    '| for i in 1; do make -f -; done': `printf '${MK}' | for i in 1; do make -f -; done`,
+    '| if true; then make -f -; fi': `printf '${MK}' | if true; then make -f -; fi`,
+    '| if false; then :; else make -f -; fi': `printf '${MK}' | if false; then :; else make -f -; fi`,
+    'nested: | { { true; }; make -f -; }': `printf '${MK}' | { { true; }; make -f -; }`,
+    'a substitution inside does not close it early: | { echo $(true); make -f -; }': `printf '${MK}' | { echo $(true); make -f -; }`,
+    'a writer inside, then a runner after it: | { true; cp /dev/stdin Makefile; }; make': `printf '${MK}' | { true; cp /dev/stdin Makefile; }; make`,
+    'never closed: | { true; make -f -': `printf '${MK}' | { true; make -f -`,
+    'never closed, data readers only: | { head -1': `printf '${MK}' | { head -1`,
+    'jq as the source: jq -rn | { true; make -f -; }': `jq -rn '"${MK}"' | { true; make -f -; }`,
+    'heredoc carrier: cat <<EOF | { true; make -f -; }': `${HD.replace("<<'EOF'", "<<'EOF' | { true; make -f -; }")}`,
+    'heredoc carrier: cat <<EOF | ( true; make -f - )': `${HD.replace("<<'EOF'", "<<'EOF' | ( true; make -f - )")}`,
+    'heredoc carrier: cat <<EOF | while true; do make -f -; break; done': `${HD.replace("<<'EOF'", "<<'EOF' | while true; do make -f -; break; done")}`,
+    'heredoc carrier: cat <<EOF | if true; then make -f -; fi': `${HD.replace("<<'EOF'", "<<'EOF' | if true; then make -f -; fi")}`,
+    'heredoc carrier, a substitution inside: cat <<EOF | { echo $(true); make -f -; }': `${HD.replace("<<'EOF'", "<<'EOF' | { echo $(true); make -f -; }")}`,
+    // Viktor 64990: the glued subshell, a writer inside the compound, the word lists, and the heredoc for-list regression
+    'glued subshell first: | { (true); make -f -; }': `printf '${MK}' | { (true); make -f -; }`,
+    'glued subshell, spaced separators: | { (true) ; make -f - ; }': `printf '${MK}' | { (true) ; make -f - ; }`,
+    'spaced subshell: | { ( true ); make -f -; }': `printf '${MK}' | { ( true ); make -f -; }`,
+    'subshell in a subshell: | ( (true); make -f - )': `printf '${MK}' | ( (true); make -f - )`,
+    'a glued receiver: |(true; make -f -)': `printf '${MK}' |(true; make -f -)`,
+    'a glued group receiver: |{ true; make -f -; }': `printf '${MK}' |{ true; make -f -; }`,
+    'a subshell inside: | { true; (make -f -); }': `printf '${MK}' | { true; (make -f -); }`,
+    '! before the group: | ! { true; make -f -; }': `printf '${MK}' | ! { true; make -f -; }`,
+    'time before the subshell: | time ( true; make -f - )': `printf '${MK}' | time ( true; make -f - )`,
+    'an arithmetic opener: | (( 1 )) && make -f -': `printf '${MK}' | (( 1 )) && make -f -`,
+    'select: | select x in a; do make -f -; break; done': `printf '${MK}' | select x in a; do make -f -; break; done`,
+    'case: | case x in x) make -f - ;; esac': `printf '${MK}' | case x in x) make -f - ;; esac`,
+    'case, (x) pattern: | case x in (x) make -f - ;; esac': `printf '${MK}' | case x in (x) make -f - ;; esac`,
+    'zsh repeat: | repeat 1 do make -f -; done': `printf '${MK}' | repeat 1 do make -f -; done`,
+    'zsh foreach: | foreach x (a) make -f -; end': `printf '${MK}' | foreach x (a) make -f -; end`,
+    'a writer in the group, make after it: | { true; cat >Makefile; }; make': `printf '${MK}' | { true; cat >Makefile; }; make`,
+    'a writer first in the group: | { cat >Makefile; }; make': `printf '${MK}' | { cat >Makefile; }; make`,
+    'a writer, make inside: | { true; cat >Makefile; make; }': `printf '${MK}' | { true; cat >Makefile; make; }`,
+    'tee in the group: | { true; tee Makefile >/dev/null; }; make': `printf '${MK}' | { true; tee Makefile >/dev/null; }; make`,
+    'sort -o in the group: | { true; sort -o Makefile; }; make -f Makefile': `printf '${MK}' | { true; sort -o Makefile; }; make -f Makefile`,
+    'dd of= in the group: | { true; dd of=Makefile; }; make': `printf '${MK}' | { true; dd of=Makefile; }; make`,
+    'mv in the group: | { cat >f; mv f Makefile; }; make': `printf '${MK}' | { cat >f; mv f Makefile; }; make`,
+    '>> in the group: | { true; cat >>Makefile; }; make': `printf '${MK}' | { true; cat >>Makefile; }; make`,
+    '>| in the group: | { true; cat >|Makefile; }; make': `printf '${MK}' | { true; cat >|Makefile; }; make`,
+    'a writer in the group, source after it: | { true; cat >f.sh; }; source f.sh': `printf '${L}' | { true; cat >f.sh; }; source f.sh`,
+    'a writer in a subshell: | ( true; cat >Makefile ); make': `printf '${MK}' | ( true; cat >Makefile ); make`,
+    'the for word list writes: | for x in $(cat >Makefile); do :; done; make': `printf '${MK}' | for x in $(cat >Makefile); do :; done; make`,
+    'the for word list runs: | for x in $(make -f -); do :; done': `printf '${MK}' | for x in $(make -f -); do :; done`,
+    'the case word runs: | case $(make -f -) in *) ;; esac': `printf '${MK}' | case $(make -f -) in *) ;; esac`,
+    'the while condition runs: | while make -f -; do break; done': `printf '${MK}' | while make -f -; do break; done`,
+    'the if condition runs: | if make -f -; then :; fi': `printf '${MK}' | if make -f -; then :; fi`,
+    'heredoc carrier, the for word list writes (the 62cc8e5e regression)': `${HD.replace("<<'EOF'", "<<'EOF' | for x in $(cat >Makefile); do :; done; make")}`,
+    'heredoc carrier, a glued subshell: { (true); make -f -; }': `${HD.replace("<<'EOF'", "<<'EOF' | { (true); make -f -; }")}`,
+    'heredoc carrier, a writer in the group: { true; cat >Makefile; }; make': `${HD.replace("<<'EOF'", "<<'EOF' | { true; cat >Makefile; }; make")}`,
+    'heredoc carrier, tee in a subshell: ( true; tee Makefile >/dev/null ); make': `${HD.replace("<<'EOF'", "<<'EOF' | ( true; tee Makefile >/dev/null ); make")}`,
+    'heredoc carrier, case: case x in x) make -f - ;; esac': `${HD.replace("<<'EOF'", "<<'EOF' | case x in x) make -f - ;; esac")}`,
+    'zsh: a redirection before the group: | <&0 { true; make -f -; }': `printf '${MK}' | <&0 { true; make -f -; }`,
+    'zsh: | 2>/dev/null { true; make -f -; }': `printf '${MK}' | 2>/dev/null { true; make -f -; }`,
+    'heredoc carrier, zsh: <&0 { true; make -f -; }': `${HD.replace("<<'EOF'", "<<'EOF' | <&0 { true; make -f -; }")}`,
+    'fail-closed, a compound of data readers: | { head -1; wc -c; }': `printf '${L.split(' ')[0]} print' | { head -1; wc -c; }`,
+    'fail-closed, a for loop of data readers: | for i in 1; do head -1; done': `printf '${L.split(' ')[0]} print' | for i in 1; do head -1; done`,
+  }
+  for (const [name, c] of Object.entries(GRP_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  const GRP_ALLOW: Record<string, string> = {
+    'printf ... | grep -c all (Viktor control)': `printf '${MK}' | grep -c all`,
+    'printf ... | true && make -f - (make does not take the pipe; Viktor control)': `printf '${MK}' | true && make -f -`,
+    'a compound without the word: printf x | { true; make -f -; }': `printf 'all:\\n\\techo hi\\n' | { true; make -f -; }`,
+    'a compound after the pipeline, no receiver: printf ... print | grep x; { true; make -n; }': `printf '${L.split(' ')[0]} print' | grep x; { true; make -n; }`,
+    'a compound after &&: printf ... print | head -1 && ( true )': `printf '${L.split(' ')[0]} print' | head -1 && ( true )`,
+    'a compound as the source: { printf ... print; } | grep -c x': `{ printf '${L.split(' ')[0]} print'; } | grep -c x`,
+  }
+  for (const [name, c] of Object.entries(GRP_ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+  it('linear: a heredoc carrier piped into 4000 nested compound receivers (about 44 KB, under the size cap) within 1 s', () => {
+    const c = `cat <<'EOF'` + ' | { cat'.repeat(4000) + '; }'.repeat(4000) + `\n${L}\nEOF`
+    const t0 = Date.now()
+    expect(deny(c)).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+  it('linear: emitted text piped into 5500 nested compound receivers (about 60 KB, under the size cap) within 1 s', () => {
+    const c = `printf '${L.split(' ')[0]} print' |` + ' { cat |'.repeat(5500) + ' cat' + '; }'.repeat(5500)
+    const t0 = Date.now()
+    expect(deny(c)).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+  it('linear: a 60 KB run of ! and time prefixes before a group within 1 s', () => {
+    const c = `printf '${MK}' | ` + '! time '.repeat(7000) + '{ true; make -f -; }'
+    const t0 = Date.now()
+    expect(deny(c)).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
+
+// PIPENL1213 (round 3, found beside Viktor 64990, on main too): a pipe continues over a newline, so the next line's
+// command is the receiver; truth: work/spg-mkps-bf5d/truth-r3.sh, harmless recipe, bash and zsh: RAN
+describe('PIPENL1213: a pipe continued over a newline hands the text to the next line', () => {
+  const MK = `all:\\n\\t${L}\\n`
+  const HDN = (after: string) => `cat <<'EOF' |\nall:\n\t${L}\nEOF\n${after}`
+  const DENY: Record<string, string> = {
+    'printf ... |<nl>make -f -': `printf '${MK}' |\nmake -f -`,
+    'printf ... | cat |<nl>make -f -': `printf '${MK}' | cat |\nmake -f -`,
+    'printf ... |<nl>{ true; make -f -; }': `printf '${MK}' |\n{ true; make -f -; }`,
+    'printf ... | # comment<nl>make -f -': `printf '${MK}' | # c\nmake -f -`,
+    'printf ... |<crlf>make -f -': `printf '${MK}' |\r\nmake -f -`,
+    'printf ... | <blank lines> make -f -': `printf '${MK}' |  \n\n  \nmake -f -`,
+    'printf ... |&<nl>make -f -': `printf '${MK}' |&\nmake -f -`,
+    'heredoc carrier |<nl>body<nl>EOF<nl>make -f -': HDN('make -f -'),
+    'heredoc carrier |<nl>body<nl>EOF<nl>{ true; make -f -; }': HDN('{ true; make -f -; }'),
+    'a heredoc marker named like a data tool: cat <<cat |<nl>body<nl>cat<nl>make -f -': `cat <<cat |\nall:\n\t${L}\ncat\nmake -f -`,
+  }
+  for (const [name, c] of Object.entries(DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  const ALLOW: Record<string, string> = {
+    'printf ... |<nl>grep -c all': `printf '${MK}' |\ngrep -c all`,
+    'printf ... ||<nl>make -f - (make takes no stdin)': `printf '${MK}' ||\nmake -n`,
+    'a quoted | before a newline is no pipe: printf "a|<nl>b" ... print': `printf 'a|\nb ${L.split(' ')[0]} print'\ngrep -c x f`,
+    'heredoc carrier |<nl>body<nl>EOF<nl>wc -l': HDN('wc -l'),
+    'a group inside the body runs nothing (no receiver: a syntax error, truth: no)': `cat <<'EOF' |\n{ true; make -f -; }\nall:\n\t${L}\nEOF`,
+  }
+  for (const [name, c] of Object.entries(ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+  it('linear: 60 KB of pipes and newlines within 1 s', () => {
+    const c = `printf '${L.split(' ')[0]} print'` + ' |\n'.repeat(20000) + 'wc -l'
+    const t0 = Date.now()
+    deny(c)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
+
+// INLINEKNOWN1213 and HSGLUED1213 (round 3, a code-blind probe beside Viktor 64990, on main too; truth: RAN in bash and
+// zsh): xargs counted as "inline code" took the text, and a here-string glued to <<< fed a shell its code
+describe('INLINEKNOWN1213 / HSGLUED1213: xargs is no inline-code consumer, a glued here-string feeds its shell', () => {
+  const W = L.split(' ')[0]
+  const DENY: Record<string, string> = {
+    'printf ... | xargs -I{} env {} kickstart': `printf '${W}\\n' | xargs -I{} env {} kickstart -k gui/501/x`,
+    'printf ... | xargs -I{} env {} print': `printf '${W}\\n' | xargs -I{} env {} print`,
+    'heredoc carrier | xargs -I{} env {} print': `cat <<'EOF' | xargs -I{} env {} print\n${W}\nEOF`,
+    'heredoc carrier | xargs env (open on main)': `cat <<'EOF' | xargs env\n${L}\nEOF`,
+    'heredoc carrier | xargs echo (xargs runs a program; fail-closed)': `cat <<'EOF' | xargs echo\n${W} print\nEOF`,
+    "bash <<<'...'": `bash <<<'${L}'`,
+    'bash <<<"..."': `bash <<<"${L}"`,
+    "sh<<<'...'": `sh<<<'${L}'`,
+    "zsh <<<'...'": `zsh <<<'${L}'`,
+    "bash -s <<<'...'": `bash -s <<<'${L}'`,
+    "source /dev/stdin <<<'...'": `source /dev/stdin <<<'${L}'`,
+    'sh <<<word': `sh <<<${W}`,
+  }
+  for (const [name, c] of Object.entries(DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  const ALLOW: Record<string, string> = {
+    "cat <<<'... print'": `cat <<<'${W} print'`,
+    "grep -c x <<<'... print'": `grep -c x <<<'${W} print'`,
+    "a spaced here-string to a shell, a read-only subcommand (the word check judges it; Viktor INFO row): bash <<< '... print gui/501'": `bash <<< '${W} print gui/501'`,
+    'printf ... print | python3 -c (known inline code; STDINCONSUMER1212 judges it)': `printf '${W} print' | python3 -c 'import sys; print(len(sys.stdin.read()))'`,
+    "a glued here-string to known inline code (STDINCONSUMER1212 judges it): python3 -c '...' <<<'...'": `python3 -c 'import sys; print(len(sys.stdin.read()))' <<<'${L}'`,
+    "sh -c 'wc -c' <<<'... print'": `sh -c 'wc -c' <<<'${W} print'`,
+  }
+  for (const [name, c] of Object.entries(ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+})
