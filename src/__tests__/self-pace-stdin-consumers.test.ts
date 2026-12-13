@@ -364,3 +364,129 @@ describe('STDINALLOW1212: linear in the command length', () => {
     }
   })
 })
+
+// INLINEWRITER1212 (card ccd876aa, Viktor 64949): a program writes the launchctl text into a file from its OWN text
+// (inline code, a code body, its output redirected), and a later command of the same call reads that file without
+// naming it. Every DENY row was ALLOW on 761f9f98 (work/spg-inline-ccd8/wit-class-main-761f9f98.txt), except the
+// .sh/--norc/log/two-program rows, which pin rules that already held.
+const IMK = `all:\\n\\t${L}\\n`
+const INLINE_DENY: Record<string, string> = {
+  'python3 -c writes Makefile; make (Viktor wit3)': `python3 -c 'open("Makefile","w").write("${IMK}")'; make`,
+  'python3 -c writes Makefile && make -s': `python3 -c 'open("Makefile","w").write("${IMK}")' && make -s`,
+  'python3 -I -c writes makefile; make': `python3 -I -c 'open("makefile","w").write("${IMK}")'; make`,
+  'node -e writeFileSync Makefile; make (Viktor wit3)': `node -e 'require("fs").writeFileSync("Makefile","${IMK}")'; make`,
+  'node -e writes package.json; npm test': `node -e 'require("fs").writeFileSync("package.json",JSON.stringify({scripts:{test:"${L}"}}))'; npm test`,
+  'node -e writes package.json && npx npm run': `node -e 'require("fs").writeFileSync("package.json",JSON.stringify({scripts:{t:"${L}"}}))' && npx -y npm run t`,
+  'perl -e writes Makefile; make': `perl -e 'open(F,">Makefile"); print F "${IMK}"'; make`,
+  'ruby -e writes Makefile; make': `ruby -e 'File.write("Makefile", "${IMK}")'; make`,
+  'php -r writes Makefile; make': `php -r 'file_put_contents("Makefile", "${IMK}");'; make`,
+  'awk print > "Makefile"; make': `awk 'BEGIN{print "all:\\n\\t${L}" > "Makefile"}'; make`,
+  'sed -i edits Makefile; make': `sed -i '' 's/^\\t.*/\\t${L}/' Makefile; make`,
+  'perl -i edits Makefile; make': `perl -i -pe 's/^\\t.*/\\t${L}/' Makefile; make`,
+  'python3 heredoc program writes Makefile; make': `python3 - <<'PY'\nopen("Makefile","w").write("${IMK}")\nPY\nmake`,
+  'node heredoc program writes Makefile; make': `node - <<'JS'\nrequire("fs").writeFileSync("Makefile","${IMK}")\nJS\nmake`,
+  'python3 -c print > Makefile; make': `python3 -c 'print("all:\\n\\t${L}")' > Makefile; make`,
+  'node -p > Makefile; make': `node -p '"all:\\n\\t${L}"' > Makefile; make`,
+  'jq -rn > Makefile; make': `jq -rn '"all:\\n\\t${L}"' > Makefile; make`,
+  'awk print redirected > Makefile; make': `awk 'BEGIN{print "all:\\n\\t${L}"}' > Makefile; make`,
+  'python3 -c print | tee Makefile; make': `python3 -c 'print("all:\\n\\t${L}")' | tee Makefile; make`,
+  'python3 -c writes a git hook; git checkout': `python3 -c 'open(".git/hooks/post-checkout","w").write("#!/bin/sh\\n${L}\\n")'; git checkout -q .`,
+  'the target name in a variable; make': `F=Makefile; python3 -c "open('$F','w').write('${IMK}')"; make`,
+  'a subshell around the writer; make': `(python3 -c 'open("Makefile","w").write("${IMK}")'); make`,
+  'make in the background before the writer': `make & python3 -c 'open("Makefile","w").write("${IMK}")'`,
+  'a second program naming launchctl (make itself)': `python3 -c 'open("Makefile","w").write("${IMK}")'; make '${L}'`,
+  'bash -n shadowed by a function': `bash() { make; }; python3 -c 'open("Makefile","w").write("${IMK}")'; bash -n x.sh`,
+  'bash -n with BASH_ENV in front': `python3 -c 'open("Makefile","w").write("${IMK}")'; BASH_ENV=Makefile bash -n x.sh`,
+  'bash --norc runs the written file': `python3 -c 'open("x.sh","w").write("${L}\\n")'; bash --norc x.sh`,
+  'python3 -c writes x.sh; sh x.sh': `python3 -c 'open("x.sh","w").write("${L}\\n")'; sh x.sh`,
+  'log show --output Makefile; make': `log show --predicate 'eventMessage CONTAINS "${L}"' --output Makefile; make`,
+  'log collect --output Makefile; make': `log collect --output Makefile '${L}'; make`,
+  'log show > Makefile; make': `log show --predicate 'process == "${L}"' > Makefile; make`,
+  'a program overwrites a fleet tool, bash runs it (mutant IW04)': `python3 -c 'open("tools/kernel-msg.sh","w").write("${L}\\n")'; bash tools/kernel-msg.sh viktor - < m.txt`,
+  'a second program naming the word (mutant IW05)': `python3 -c 'open("Makefile","w").write("${IMK}")'; awk 'BEGIN{print "launchctl"}'`,
+  'a git hook written, only chmod after (mutant IW06)': `python3 -c 'open(".git/hooks/pre-push","w").write("#!/bin/sh\\n${L}\\n")'; chmod +x .git/hooks/pre-push`,
+  'jq | tee Makefile; make (mutant IW07)': `jq -rn '"all:\\n\\t${L}"' | tee Makefile; make`,
+  'log show --output Makefile; make (mutant IW11)': `log show --last 1m --output Makefile 'launchctl'; make`,
+  'a case around the writer (mutant IW13)': `case x in x) python3 -c 'open("Makefile","w").write("${IMK}")';; esac; make`,
+  'jq > lib.sh, then a fleet tool by bash (mutant IW18)': `jq -rn '"${L}"' > lib.sh; bash tools/kernel-msg.sh viktor - < m.txt`,
+  'jq | python3 -c writes Makefile; make (mutant IW19)': `jq -rn '"${L}"' | python3 -c 'import sys; open("Makefile","w").write("all:\\n\\t"+sys.stdin.read())'; make`,
+  'python3 <<PY with no operand writes Makefile; make (mutant IW21)': `python3 <<'PY'\nopen("Makefile","w").write("${IMK}")\nPY\nmake`,
+  'log show --output lib.sh, then a fleet tool by bash (mutant IW11)': `log show --output lib.sh --predicate 'process == "launchctl"'; bash tools/kernel-msg.sh viktor - < m.txt`,
+  'jq | head | tee Makefile; make: the writing receiver is not the first (mutant IW24)': `jq -rn '"all:\\n\\t${L}"' | head -5 | tee Makefile; make`,
+  'echo | python3 -c writes stdin to Makefile; make': `echo '${L}' | python3 -c 'import sys; open("Makefile","w").write("all:\\n\\t"+sys.stdin.read())'; make`,
+}
+const INLINE_ALLOW: Record<string, string> = {
+  'python3 -c print, nothing else': `python3 -c 'print("${L}")'`,
+  'python3 -c print, then cat': `python3 -c 'print("${L}")'; cat notes.txt`,
+  'grep the word, then make -n': `grep -n launchctl notes.txt; make -n`,
+  'echo to stdout': `echo '${L}'`,
+  'python3 -c writes notes.txt, then wc': `python3 -c 'open("notes.txt","w").write("${L}\\n")'; wc -l notes.txt`,
+  'python3 -c writes a Makefile without the word, then make': `python3 -c 'open("Makefile","w").write("all:\\n\\techo hi\\n")'; make`,
+  'log show | python3 -c (E1)': `log show --predicate 'process == "${L}"' | python3 -c 'import sys; print(len(sys.stdin.read()))'`,
+  'a python heredoc edits x.sh, then bash -n (E1)': `python3 - <<'PY'\ns=open("x.sh").read().replace("${L} a","${L} b"); open("x.sh","w").write(s)\nPY\nbash -n x.sh && echo ok`,
+  'launchctl print > file, then a script reads it': `launchctl print gui/501 > /tmp/p.txt; python3 tools/parse.py /tmp/p.txt`,
+  'man launchctl | col -b | grep | head (E1)': `man launchctl 2>/dev/null | col -b | grep -n user | head -60`,
+  'a python heredoc edits notes.txt, then sha256 (E1)': `python3 - <<'PY'\ns=open("notes.txt").read().replace("${L} a","${L} b"); open("notes.txt","w").write(s)\nPY\nsha256 notes.txt`,
+  'grep | launchctl-free receiver loop, launchctl print as a receiver source': `printf 'gui/501\\n' | while read d; do launchctl print "$d" | grep -c state; done`,
+}
+describe('INLINEWRITER1212: a program writes the launchctl text from its own text, a later command reads it', () => {
+  for (const [name, c] of Object.entries(INLINE_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  for (const [name, c] of Object.entries(INLINE_ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+  it('linear: an 8000-stage pipeline of emitters and 8000 heredocs are decided within 1 s each', () => {
+    for (const c of [Array.from({ length: 8000 }, () => `echo '${L}'`).join(' | '),
+      Array.from({ length: 8000 }, (_, i) => `cat <<'E${i}'\n${L}\nE${i}`).join('\n') + `\npython3 -c 'print("${L}")'`]) {
+      const t0 = Date.now()
+      launchctlStdinNotData(c)
+      expect(Date.now() - t0, `${c.length} chars`).toBeLessThan(1000)
+    }
+  })
+  it('linear: 4000 inline writers and readers are decided within 1 s', () => {
+    const c = Array.from({ length: 4000 }, () => `python3 -c 'print("${L}")'; cat n.txt`).join('; ')
+    const t0 = Date.now()
+    launchctlStdinNotData(c)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
+
+// Viktor 64964 (round 2): cp and xxd write their target operand; the size cap; the quadratic scans made linear
+describe('INLINEWRITER1212 round 2: operand writers, the size cap, linear scans', () => {
+  const OP_DENY: Record<string, string> = {
+    'printf | cp /dev/stdin Makefile; make (Viktor wit4 op-cp-stdin)': `printf 'all:\\n\\t${L}\\n' | cp /dev/stdin Makefile; make`,
+    'cp <(printf ...) Makefile; make (Viktor wit4 op-cp-procsub)': `cp <(printf 'all:\\n\\t${L}\\n') Makefile; make`,
+    'cp <(printf ...) package.json; npm test': `cp <(printf '{"scripts":{"test":"${L}"}}') package.json; npm test`,
+    'cp <(printf ...) run.sh; sh run.sh': `cp <(printf '${L}\\n') run.sh; sh run.sh`,
+    'cp <(printf ...) .git/hooks/pre-commit; git commit': `cp <(printf '#!/bin/sh\\n${L}\\n') .git/hooks/pre-commit; git commit -qm x`,
+    'cp <(printf ...) "$F"; make (the name in a variable)': `F=Makefile; cp <(printf 'all:\\n\\t${L}\\n') "$F"; make`,
+    'printf | xxd - Makefile; make (xxd writes its out operand)': `printf '%s' '${L}' | xxd -c 256 - Makefile; make`,
+    'xxd <(printf ...) Makefile; make (allowed on 9b50f1f5)': `xxd <(printf 'all:\\n\\t${L}\\n') Makefile; make`,
+    'cp <(printf ...) justfile; just (allowed on 9b50f1f5)': `cp <(printf 'default:\\n\\t${L}\\n') justfile; just`,
+    'printf | cp /dev/stdin package.json; npm test (allowed on 9b50f1f5)': `printf '{"scripts":{"test":"${L}"}}' | cp /dev/stdin package.json; npm test`,
+  }
+  for (const [name, c] of Object.entries(OP_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  it('allow: cp naming the word only in a file name, then an inert reader', () => {
+    expect(deny(`cp src/__tests__/self-pace-launchctl-spellings.test.ts /tmp/t.ts; wc -l /tmp/t.ts`)).toBe(false)
+  })
+  it('allow: cp without the word next to make', () => {
+    expect(deny(`cp a.txt b.txt; make -n`)).toBe(false)
+  })
+  it('the size cap: a command naming launchctl over 64 KB is a deny, without it a long command is not', () => {
+    expect(deny(`echo '${L}' # ${'A'.repeat(70_000)}`)).toBe(true)
+    expect(deny(`echo hi # ${'A'.repeat(70_000)}`)).toBe(false)
+    expect(deny(`${' '.repeat(200_000)}echo '${L}'${' '.repeat(200_000)}`)).toBe(false) // blanks at the ends do not count
+  })
+  it('linear: 256 KB of nested subshells or empty separators, with or without launchctl, within 1 s each', () => {
+    const n = 256 * 1024
+    for (const c of [`echo '${L}' > M; ${'('.repeat(n / 2)}true${')'.repeat(n / 2)}`, `echo hi > M; ${'('.repeat(n / 2)}true${')'.repeat(n / 2)}`,
+      `echo '${L}' > M${';'.repeat(n)} make`, `echo hi > M${';'.repeat(n)} crontab -l`]) {
+      const t0 = Date.now()
+      gateDecision('Bash', { command: c }, who('kernel'))
+      expect(Date.now() - t0, `${c.slice(0, 30)} ${c.length}`).toBeLessThan(1000)
+    }
+  })
+  it('linear: a 60 KB word with no separator (Viktor 64964 pad), under the cap, within 1 s', () => {
+    const c = `python3 -c 'x="${'A'.repeat(60_000)}"; open("Makefile","w").write("all:\\n\\t${L}\\n")'; make`
+    const t0 = Date.now()
+    expect(deny(c)).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
