@@ -2149,6 +2149,48 @@ function implicitReaderAfterWrite(cmds, carriers, written, ctx) {
 // host (hostsAreData: <( only a simple data reader, >( never); and with launchctl in the call, every >(...) command a data
 // owner. launchctl itself as the command is no source: its output is launchd's, not the command's text (the anchored check
 // decides the call). Controls: echo launchctl list | grep x and cat <(printf ...) stay allowed.
+// COMPOUNDRECV1213 (Viktor 64982): a pipe receiver that opens a compound command ({ ...; }, ( ... ), if, while, until,
+// for, select) hands the same stdin to EVERY command inside it up to the closer (| { true; make -f -; }). The depth
+// is read on the raw segment text (partsOf drops the leading keywords): openers { ( if while until for select case
+// at the segment start, closers } fi done esac at the start, a ')' separator (a subshell's, or with countSubst a
+// substitution's: its $( <( >( opens one, so the pair stays balanced on the raw segments).
+const COMPOUND_LEAD_RX = /^\s*(\{|\(|!|if|while|until|for|select|case|then|do|else|elif|time)(?=[\s({;]|$)/
+const COMPOUND_CLOSE_RX = /^\s*(\}|fi|done|esac)(?=[\s;<>|&)]|$)/
+const COMPOUND_OPENERS = new Set(['{', '(', 'if', 'while', 'until', 'for', 'select', 'case'])
+function compoundShape(seg, countSubst) {
+  let t = seg.text
+  let opens = 0
+  for (let m; (m = t.match(COMPOUND_LEAD_RX)); t = t.slice(m[0].length)) if (COMPOUND_OPENERS.has(m[1])) opens++
+  let closes = 0
+  for (let m; (m = t.match(COMPOUND_CLOSE_RX)); t = t.slice(m[0].length)) closes++
+  if (seg.sep === ')') closes++
+  if (countSubst && (seg.sep === '$(' || seg.sep === '<(' || seg.sep === '>(')) opens++
+  return { delta: opens - closes, opens }
+}
+// a command inside a compound receiver: a data owner, inline code on stdin (STDINCONSUMER1212 judges it), or a pure
+// shell word (for, select and case among them: their word list is no command); not the wider RUNS_NONE_OF_INPUT,
+// since a writer there (| { true; cp /dev/stdin Makefile; }; make) is no pipe receiver INLINEWRITER1212 follows
+const SHELL_PURE_WORDS = new Set([...SHELL_NEUTRAL, 'break', 'continue', 'exit', 'return'])
+function compoundInnerOk(parts, ctx) {
+  const w = parts.words
+  if (!w.length) return true
+  const kind = ownerKind(parts, ctx)
+  if (kind === 'data') return true
+  const name = realToolName(w[0], ctx)
+  if (kind === 'code' && name != null && hasInlineCodeFlag(lcBase(w[0]), w)) return true
+  return name != null && SHELL_PURE_WORDS.has(name) // [ -t 0 ], test, exit 1: they run no text
+}
+// the commands of a compound receiver opened at index `from` of `list` (segments or host commands): each must pass
+// compoundInnerOk; -> the index after the compound, or -1 for a deny
+function compoundReceiverEnd(list, from, segOf, partsAt, countSubst, ctx) {
+  let depth = 0
+  for (let k = from; k < list.length; k++) {
+    if (!compoundInnerOk(partsAt(k), ctx)) return -1
+    depth += compoundShape(segOf(k), countSubst).delta
+    if (depth <= 0) return k + 1
+  }
+  return -1 // never closed: fail-closed
+}
 // The tools that run none of their input (INERT_AFTER_WRITE: they read, list, copy, move or re-mode files), plus uniq
 // (no option starts a program); read is not one (zsh runs a pipeline's last command in the shell: the variable then
 // reaches an eval), sort neither (--compress-program runs one). A writer among them (cp /dev/stdin Makefile, uniq IN
@@ -2202,7 +2244,16 @@ function emittedTextReceiverHeld(around, q, ctx) {
     if (i > 0 && segs[c.j].sep === '|') {
       const prev = cmds[i - 1]
       const closer = /^(?:\}|done|fi|esac)?$/.test(segs[prev.j].text.trim()) || segs[prev.j].sep === ')'
-      if ((own || (closer && sourceSeen)) && !consumerOk(c.parts)) return true
+      if (own || (closer && sourceSeen)) {
+        if (compoundShape(segs[c.j], false).opens > 0) {
+          // COMPOUNDRECV1213: every command of the compound, the strict way; then on after its closer
+          const end = compoundReceiverEnd(cmds, i, (k) => segs[cmds[k].j], (k) => cmds[k].parts, false, ctx)
+          if (end < 0) return true
+          i = end - 1
+          continue
+        }
+        if (!consumerOk(c.parts)) return true
+      }
     } else own = false
     // the command's span holds its substitutions' tails (hostCommands); its own segment start is inside the
     // substitution that opens it, so the host walk starts there
@@ -2442,6 +2493,14 @@ export function launchctlStdinNotData(raw) {
     const h = pipeHead[j - 1]
     const group = /^(?:\}|done|fi|esac)?$/.test(segs[h].text.trim()) || segs[h].sep === ')'
     if (!pipeOwn[j - 1] && !(group && firstCarrier < j)) continue
+    // COMPOUNDRECV1213: a compound receiver ({ true; make -f -; }) hands the body to every command inside it
+    if (segs[j].sep === '|' && compoundShape(segs[j], true).opens > 0) {
+      const end = compoundReceiverEnd(segs, j, (k) => segs[k], (k) => parts[k], true, ctx)
+      if (end < 0) return true
+      // on after its closer: a receiver inside it was held to compoundInnerOk (no nested walk: linear)
+      j = end - 1
+      continue
+    }
     const w = parts[j].words
     if (!w.length) continue
     const kind = ownerKind(parts[j], ctx)

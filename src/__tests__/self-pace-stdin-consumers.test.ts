@@ -542,3 +542,67 @@ describe('EMITRECV1213: a command naming launchctl hands its text to a consumer 
     expect(Date.now() - t0).toBeLessThan(1000)
   })
 })
+
+// COMPOUNDRECV1213 (Viktor 64982): a compound pipe receiver hands the stdin to every command inside it
+describe('COMPOUNDRECV1213: every command of a compound pipe receiver must be a data consumer', () => {
+  const MK = `all:\\n\\t${L}\\n`
+  const HD = `cat <<'EOF'\nall:\n\t${L}\nEOF`
+  const GRP_DENY: Record<string, string> = {
+    '| { true; make -f -; } (Viktor truth-grp)': `printf '${MK}' | { true; make -f -; }`,
+    '| ( true; make -f - )': `printf '${MK}' | ( true; make -f - )`,
+    '| { head -c 0; make -f -; }': `printf '${MK}' | { head -c 0; make -f -; }`,
+    '| { cat >/dev/null <&3; make -f -; } 3</dev/null': `printf '${MK}' | { cat >/dev/null <&3; make -f -; } 3</dev/null`,
+    '| { ln -sf /dev/stdin Makefile; make; }': `printf '${MK}' | { ln -sf /dev/stdin Makefile; make; }`,
+    '| while true; do make -f -; break; done': `printf '${MK}' | while true; do make -f -; break; done`,
+    '| until false; do make -f -; break; done': `printf '${MK}' | until false; do make -f -; break; done`,
+    '| for i in 1; do make -f -; done': `printf '${MK}' | for i in 1; do make -f -; done`,
+    '| if true; then make -f -; fi': `printf '${MK}' | if true; then make -f -; fi`,
+    '| if false; then :; else make -f -; fi': `printf '${MK}' | if false; then :; else make -f -; fi`,
+    'nested: | { { true; }; make -f -; }': `printf '${MK}' | { { true; }; make -f -; }`,
+    'a substitution inside does not close it early: | { echo $(true); make -f -; }': `printf '${MK}' | { echo $(true); make -f -; }`,
+    'a writer inside, then a runner after it: | { true; cp /dev/stdin Makefile; }; make': `printf '${MK}' | { true; cp /dev/stdin Makefile; }; make`,
+    'never closed: | { true; make -f -': `printf '${MK}' | { true; make -f -`,
+    'never closed, data readers only (the depth cannot be proven: fail-closed): | { head -1': `printf '${MK}' | { head -1`,
+    'jq as the source: jq -rn | { true; make -f -; }': `jq -rn '"${MK}"' | { true; make -f -; }`,
+    'heredoc carrier: cat <<EOF | { true; make -f -; }': `${HD.replace("<<'EOF'", "<<'EOF' | { true; make -f -; }")}`,
+    'heredoc carrier: cat <<EOF | ( true; make -f - )': `${HD.replace("<<'EOF'", "<<'EOF' | ( true; make -f - )")}`,
+    'heredoc carrier: cat <<EOF | while true; do make -f -; break; done': `${HD.replace("<<'EOF'", "<<'EOF' | while true; do make -f -; break; done")}`,
+    'heredoc carrier: cat <<EOF | if true; then make -f -; fi': `${HD.replace("<<'EOF'", "<<'EOF' | if true; then make -f -; fi")}`,
+    'heredoc carrier, a substitution inside: cat <<EOF | { echo $(true); make -f -; }': `${HD.replace("<<'EOF'", "<<'EOF' | { echo $(true); make -f -; }")}`,
+  }
+  for (const [name, c] of Object.entries(GRP_DENY)) it(`deny: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(true))
+  const GRP_ALLOW: Record<string, string> = {
+    'printf ... | grep -c all (Viktor control)': `printf '${MK}' | grep -c all`,
+    'printf ... | true && make -f - (make does not take the pipe; Viktor control)': `printf '${MK}' | true && make -f -`,
+    'a compound of data readers: printf ... print | { head -1; wc -c; }': `printf '${L.split(' ')[0]} print' | { head -1; wc -c; }`,
+    'after the compound closes: printf ... print | { cat; }; make -n': `printf '${L.split(' ')[0]} print' | { cat; }; make -n`,
+    'a for loop\'s list is no command: printf ... print | for i in 1; do head -1; done': `printf '${L.split(' ')[0]} print' | for i in 1; do head -1; done`,
+    'a subshell of data readers closes at its )': `printf '${L.split(' ')[0]} print' | ( head -1; wc -c )`,
+    'a pure shell word with arguments: printf ... print | { [ -t 0 ] || head -1; }': `printf '${L.split(' ')[0]} print' | { [ -t 0 ] || head -1; }`,
+    'a compound without the word: printf x | { true; make -f -; }': `printf 'all:\\n\\techo hi\\n' | { true; make -f -; }`,
+  }
+  for (const [name, c] of Object.entries(GRP_ALLOW)) it(`allow: ${name}`, () => expect(deny(c), JSON.stringify(c)).toBe(false))
+  it('linear: a heredoc carrier piped into 4000 nested compound receivers (about 44 KB, under the size cap) within 1 s', () => {
+    const c = `cat <<'EOF'` + ' | { cat'.repeat(4000) + '; }'.repeat(4000) + `\n${L}\nEOF`
+    const t0 = Date.now()
+    deny(c)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+  it('linear: emitted text piped into 5500 nested compound receivers (about 60 KB, under the size cap) within 500 ms', () => {
+    // a walk that does not skip past a judged compound re-walks every nested one (measured 12-13: 1.6 s, 38 ms skipping)
+    const c = `printf '${L.split(' ')[0]} print' |` + ' { cat |'.repeat(5500) + ' cat' + '; }'.repeat(5500)
+    const t0 = Date.now()
+    expect(deny(c)).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(500)
+  })
+  it('a for, select or case word list is no command: for make in -f -; do head -1; done', () => {
+    expect(deny(`printf '${MK}' | for make in -f -; do head -1; done`)).toBe(false)
+    expect(deny(`printf '${MK}' | select sh in a; do head -1; break; done`)).toBe(false)
+  })
+  it('linear: 1000 compound receivers of data readers (about 50 KB) within 1 s', () => {
+    const c = Array.from({ length: 1000 }, () => `printf '${L.split(' ')[0]} print' | { head -1; wc -c; }`).join('; ')
+    const t0 = Date.now()
+    expect(deny(c)).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+})
