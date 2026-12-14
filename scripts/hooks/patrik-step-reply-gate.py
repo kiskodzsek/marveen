@@ -34,6 +34,15 @@ Card c4f0b5bb (Viktor 7c4bd122 HOLE-OLD): a step also when up to three words sta
 már végre be", "jelentkezz már be"), in the conditional ("Lépnél be újra?"), in English ("Please log in again") and
 for "engedélyezd". Known limit (Viktor 48114 I2): a quoted or negated FAIL_OWN phrase ("nincs not logged in", 29552)
 still reads as a failure in the mark and the queue-row check; kept on purpose (a quality gate, not a security border).
+Card 793ef49d (hibanapló 2026-12-14, Patrik TG 7586: "a jövöben pontosan feltunteted hogy mit és hol és ha van spec
+oka h adott dolgot miért az adott eszközön akkor kifejted"; an iPhone probe, TG 7576, and a sign-in on the mini,
+TG 7582, went out without where and why): a step message also needs a "Hol:" line in its own text (Patrik reads it),
+with at least a few characters after the colon (the device or page). When that line names a device (iPhone, iPad,
+telefon, mobil, mini / Mac mini, MacBook, laptop, gép / számítógép, Android) it needs a "mert" and the reason after
+it, unless it says any device will do ("bármelyik", "akármelyik", "bárhol"). The step itself ("nyomd meg ...") is the
+"what". The Hol line is checked on the raw text (a "Hol:" inside quotes counts too: Patrik reads it there as well).
+Known limits: the device list is a word list (a device named another way, "a Mac", "a kis gép", needs no reason), and
+the reason is not judged, only that "mert" has at least a few words after it.
 The owner's chats unknown (no MARVEEN_OWNER_CHATS, store/projektek.json unreadable or of another shape): the gate
 passes and says so on stderr, once per call (Viktor 41257 MEDIUM).
 Passes: a negated sentence ("nem kell nyomnod", "ne töltsd fel"), past tense ("megnyomtad", "feltöltöttük": no
@@ -112,6 +121,33 @@ FAIL_NEGATED = re.compile(r'(?:(?<![a-z])(?:nem|not|no|sem|nincs|never|without)\
 FAIL_POSTNEG = re.compile(r'^(?:-?[a-z]{0,4})?\s+(?:nelkul|megszunt\w*|elmult|sem|nem\s+(?:jott|kaptunk|kaptam|kapott|adott|volt'
                           r'|dobott|jelzett))(?![a-z])')
 EXISTING = re.compile(r'(?<![a-z])(?:meglev\w*|mostani\w*|jelenlegi\w*|existing|current|flotta\w*|fleet)(?![a-z])')
+
+
+# Card 793ef49d (Patrik TG 7586): where the step is done. Raw text, line by line; "Hol:" may be bold (*Hol:*,
+# MarkdownV2) or a list item. On folded text (no accents, lower).
+HOL_LINE = re.compile(r'^\s*(?:[-*•>]\s*)*[*_]{0,2}hol[*_]{0,2}\s*:[*_]{0,2}\s*(.*)$')
+HOL_MIN_CHARS = 3
+DEVICE = re.compile(r'(?<![a-z])(?:iphone\w*|ipad\w*|telefon(?:od|on|ra|rol|ja|jan|odon|odra|t|nal)?|mobil(?:od|on|ra|rol|ja|odon)?|mac\s*mini\w*|'
+                    r'mini(?:n|re|rol|t|nel|d|den)?|macbook\w*|laptop\w*|(?:szamito)?gep(?:en|ed|eden|re|rol|nel)?|'
+                    r'android\w*)(?![a-z])')
+ANY_DEVICE = re.compile(r'(?<![a-z])(?:barmely\w*|akarmely\w*|barhol|akarhol)(?![a-z])')
+BECAUSE = re.compile(r'(?<![a-z])mert(?![a-z])\s*[,:]?\s*(\S+(?:\s+\S+){2,})')
+
+
+def hol_problem(text):
+    """Why a step message lacks the where (card 793ef49d), or None: no "Hol:" line with HOL_MIN_CHARS+ characters,
+    or a Hol line naming a device without "mert" + at least three words (unless any device will do)."""
+    t = INVISIBLE.sub('', unicodedata.normalize('NFKC', str(text or '')))
+    lines = [m.group(1).strip() for m in (HOL_LINE.match(fold(x)) for x in t.splitlines()) if m]
+    lines = [x for x in lines if len(re.sub(r'[\s*_?.\-]', '', x)) >= HOL_MIN_CHARS]
+    if not lines:
+        return ('nincs benne "Hol:" sor (melyik eszközön vagy oldalon csinálja, pl. "Hol: a dashboardon, bármelyik '
+                'eszközön")')
+    for x in lines:
+        if DEVICE.search(x) and not ANY_DEVICE.search(x) and not BECAUSE.search(x):
+            return ('a "Hol:" sor eszközt nevez meg (' + DEVICE.search(x).group(0) + '), de nincs mögötte "mert" és az '
+                    'ok (pl. "Hol: a minin, mert a Codex-belépés csak ott él"); ha mindegy, írd: "bármelyik eszközön"')
+    return None
 
 
 def has_failure(text_folded):
@@ -284,12 +320,17 @@ def main():
            'python3 -I scripts/reply-mark.py PATRIK-LEPES --chat <privat|csoport> "<ki mérte> <msg_id>: <miért nincs '
            'belső út>" (a msg_id a csapattag 7 napon belüli üzenete az üzenetsorban). Belépésről szóló lépésnél a jel és a '
            'hivatkozott üzenet is mondja ki, hogy a MEGLÉVŐ belépéssel mért próba elbukott (TG 6174). Ha nem neki szól, írd át („mi feltöltjük”); vevőnek szóló szöveg (poszt, hirdetés) „...” közé.')
+    hol = hol_problem(ti.get('text', ''))
+    hol_msg = (f'A szöveg {hol} (Patrik TG 7586: mit, hol, és ha eszközhöz kötött, miért ott). ') if hol else ''
     if value is None:
-        print(head + how, file=sys.stderr)
+        print(head + hol_msg + how, file=sys.stderr)
         return 2
     problem = value_problem(value, agent_names(), agent, login=login_topic(ti.get('text', '')))
     if problem:
-        print(head + f'A PATRIK-LEPES jel {problem}. ' + how, file=sys.stderr)
+        print(head + f'A PATRIK-LEPES jel {problem}. ' + hol_msg + how, file=sys.stderr)
+        return 2
+    if hol:
+        print(head + hol_msg + 'A jel rendben van, és megmarad: írd be a sort, és küldd újra.', file=sys.stderr)
         return 2
     if not reply_marks.spend_pending():
         print('LÉPÉS-KAPU: a PATRIK-LEPES jel közben elfogyott (egy jel = egy üzenet); jelölj újra.', file=sys.stderr)
