@@ -41,8 +41,13 @@ with at least a few characters after the colon (the device or page). When that l
 telefon, mobil, mini / Mac mini, MacBook, laptop, gép / számítógép, Android) it needs a "mert" and the reason after
 it, unless it says any device will do ("bármelyik", "akármelyik", "bárhol"). The step itself ("nyomd meg ...") is the
 "what". The Hol line is checked on the raw text (a "Hol:" inside quotes counts too: Patrik reads it there as well).
-Known limits: the device list is a word list (a device named another way, "a Mac", "a kis gép", needs no reason), and
-the reason is not judged, only that "mert" has at least a few words after it.
+Viktor 66098: a device is a word starting with one of the stems (iphone, ipad, telefon, mobil, macbook, laptop,
+android, számítógép, gép, mini) with any suffix ("telefonodban", "gépemen", "géppel"), minus a short list of words
+that only share the stem (gépel..., gépi, gépies, gépesít..., gépjármű, gépkocsi, minimum, minimál..., miniszter,
+miniatűr, telefonszám, telefonál...); "bármelyik" excuses the reason only when no "nem / ne / se / sem" stands right
+before it. Known limits: a device named without one of the stems ("a Mac", "a kis gép" is caught by "gép", but "a
+Mac" or "az asztali" is not) needs no reason, and the reason is not judged, only that "mert" has at least three words
+after it.
 The owner's chats unknown (no MARVEEN_OWNER_CHATS, store/projektek.json unreadable or of another shape): the gate
 passes and says so on stderr, once per call (Viktor 41257 MEDIUM).
 Passes: a negated sentence ("nem kell nyomnod", "ne töltsd fel"), past tense ("megnyomtad", "feltöltöttük": no
@@ -127,10 +132,21 @@ EXISTING = re.compile(r'(?<![a-z])(?:meglev\w*|mostani\w*|jelenlegi\w*|existing|
 # MarkdownV2) or a list item. On folded text (no accents, lower).
 HOL_LINE = re.compile(r'^\s*(?:[-*•>]\s*)*[*_]{0,2}hol[*_]{0,2}\s*:[*_]{0,2}\s*(.*)$')
 HOL_MIN_CHARS = 3
-DEVICE = re.compile(r'(?<![a-z])(?:iphone\w*|ipad\w*|telefon(?:od|on|ra|rol|ja|jan|odon|odra|t|nal)?|mobil(?:od|on|ra|rol|ja|odon)?|mac\s*mini\w*|'
-                    r'mini(?:n|re|rol|t|nel|d|den)?|macbook\w*|laptop\w*|(?:szamito)?gep(?:en|ed|eden|re|rol|nel)?|'
-                    r'android\w*)(?![a-z])')
+# Viktor 66098 (LOW class): a device stem with ANY suffix ("telefonodban", "gépemen", "géppel", "minin"), not a
+# listed few; the words that only share the stem are taken out by a short exception list.
+DEVICE_NOT = (r'gepel|gepi(?![a-z])|gepies|gepesit|gepjarmu|gepkocsi|minimum|minimal|miniszter|miniatur|telefonszam'
+              r'|telefonal')
+DEVICE = re.compile(r'(?<![a-z])(?!(?:' + DEVICE_NOT + r'))'
+                    r'(?:iphone|ipad|telefon|mobil|macbook|laptop|android|szamitogep|gep|mini)[a-z]*(?![a-z])')
 ANY_DEVICE = re.compile(r'(?<![a-z])(?:barmely\w*|akarmely\w*|barhol|akarhol)(?![a-z])')
+ANY_NEGATED = re.compile(r'(?<![a-z])(?:nem|ne|se|sem)\s+(?:\S+\s+)?$')
+
+
+def any_device(x):
+    # "bármelyik eszközön" excuses the reason; "nem bármelyik gépen" does not (Viktor 66098)
+    return any(not ANY_NEGATED.search(x[max(0, m.start() - 24):m.start()]) for m in ANY_DEVICE.finditer(x))
+
+
 BECAUSE = re.compile(r'(?<![a-z])mert(?![a-z])\s*[,:]?\s*(\S+(?:\s+\S+){2,})')
 
 
@@ -144,7 +160,7 @@ def hol_problem(text):
         return ('nincs benne "Hol:" sor (melyik eszközön vagy oldalon csinálja, pl. "Hol: a dashboardon, bármelyik '
                 'eszközön")')
     for x in lines:
-        if DEVICE.search(x) and not ANY_DEVICE.search(x) and not BECAUSE.search(x):
+        if DEVICE.search(x) and not any_device(x) and not BECAUSE.search(x):
             return ('a "Hol:" sor eszközt nevez meg (' + DEVICE.search(x).group(0) + '), de nincs mögötte "mert" és az '
                     'ok (pl. "Hol: a minin, mert a Codex-belépés csak ott él"); ha mindegy, írd: "bármelyik eszközön"')
     return None

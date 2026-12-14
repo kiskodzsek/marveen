@@ -100,6 +100,23 @@ class HolLine(unittest.TestCase):
                      'Nyomd meg.\nHol: a telefonszám-mezőben, a Stripe-oldalon'):
             self.assertIsNone(gate.hol_problem(text), text)
 
+    def test_neg_inflected_device_viktor_66098(self):   # FAIL-OPEN on 2f6b96fc: listed suffixes only
+        for where in ('a telefonodban', 'a telefonomon', 'a gépben', 'a gépemen', 'géppel', 'a mobilodban',
+                      'a minisen', 'az iPhone-odon', 'a MacBookomon', 'a laptopodon', 'a számítógépeden'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+
+    def test_neg_negated_any_device_viktor_66098(self):
+        for where in ('nem bármelyik gépen', 'ne bármelyik telefonon', 'nem akármelyik gépen', 'sem bárhol a minin'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: bármelyik gépen, nem kell a mini'))
+
+    def test_words_sharing_a_stem_are_no_device(self):   # the exception list; admin and minimum stay right
+        for where in ('a gépelés mezőben, a Vercel konzolon', 'a gépi fordítás fülön, a Stripe-ban',
+                      'a minimum keret mezőben', 'a miniszteri oldal linkjén', 'a minimál nézetben',
+                      'a miniatűr képeknél, a Metricoolban', 'a telefonszám mezőben, a Billingóban',
+                      'az admin felületen', 'a gépjármű rovatban, a NAV-oldalon'):
+            self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: ' + where), where)
+
     def test_hidden_characters_and_accents(self):
         self.assertIsNone(gate.hol_problem('Nyomd meg.\nH​ol: a Vercel konzolon'))
         self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: a számítógépen'))
