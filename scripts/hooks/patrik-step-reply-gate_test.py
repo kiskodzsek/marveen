@@ -167,6 +167,15 @@ class HolLine(unittest.TestCase):
                       'az okosgépeden'):
             self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
 
+    def test_neg_segment_rule_viktor_66511_mutants(self):   # N12, N18, N19, N10, N04, N05, N16
+        for where in ('a dashboardon; hol: az iPhone-on',                                  # every "hol:" is read
+                      'az iPhone-on, aztán hol: a minin, mert ott a Codex-belépés él',   # a later reason: fail-closed
+                      'az iPhone-on, hol: bármelyik böngészőben',                         # a later "any": fail-closed
+                      'a minin, `nem` bármelyik gépen', 'a minin, "nem" bármelyik gépen'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol : az iPhone-on') or 'PASSED')
+        self.assertIn('nincs benne', gate.hol_problem('Nyomd meg.\nHol: ab') or 'PASSED')
+
     def test_because_is_linear_viktor_66109(self):   # the old BECAUSE regex was quadratic on a repeated "mert,"
         for body in ('mert,' * 13000, 'mert' * 16000, 'mert, ' * 11000):   # each about 64 KB; no space is the slow one
             t0 = time.time()

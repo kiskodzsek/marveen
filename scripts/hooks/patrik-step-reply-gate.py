@@ -64,6 +64,14 @@ up to the next "hol:" (a reason after a later one does not excuse an earlier dev
 needs a Hol line of the list shape with at least three letters or digits (dashes alone are no place). Known limits
 (C): a Hol entry continued on the next line ("Hol: a Meta Business Suite-ban," then "az iPhone-odon") is not read as
 one, and one "mert" on a line excuses every device on it ("az iPhone-on, mert ott a Face ID, aztán a minin").
+Viktor 66511 (Klodel 66510, C): the place is not judged, only that three letters or digits stand after the colon
+(a template like <eszköz> or (kitöltendő), a bare number, or another field on the same line counts); a device named
+before the Hol: label on the same line is not read. More over-blocks (fail-closed): mobil előnézet, telefonos
+előnézet, Minikönyv, mobiltelefonszám, mobilbarát, a file name with underscores (mobil_preview.tsx,
+mac_mini_setup.sh), "bárhonnan" (not an any-device word), a "hol:" inside the reason ("mert ott (hol: a store
+mappa) fut": the segment closes there), and a Hol line not of the list shape (###, a dash, an arrow, an emoji,
+"a)", mid-line) when it is the only one; a MarkdownV2-escaped list dash or number dot before "Hol:" (a backslash
+in front) is no Hol line either.
 The owner's chats unknown (no MARVEEN_OWNER_CHATS, store/projektek.json unreadable or of another shape): the gate
 passes and says so on stderr, once per call (Viktor 41257 MEDIUM).
 Passes: a negated sentence ("nem kell nyomnod", "ne töltsd fel"), past tense ("megnyomtad", "feltöltöttük": no
