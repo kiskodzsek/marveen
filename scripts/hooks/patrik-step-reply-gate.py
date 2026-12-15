@@ -34,6 +34,44 @@ Card c4f0b5bb (Viktor 7c4bd122 HOLE-OLD): a step also when up to three words sta
 már végre be", "jelentkezz már be"), in the conditional ("Lépnél be újra?"), in English ("Please log in again") and
 for "engedélyezd". Known limit (Viktor 48114 I2): a quoted or negated FAIL_OWN phrase ("nincs not logged in", 29552)
 still reads as a failure in the mark and the queue-row check; kept on purpose (a quality gate, not a security border).
+Card 793ef49d (hibanapló 2026-12-14, Patrik TG 7586: "a jövöben pontosan feltunteted hogy mit és hol és ha van spec
+oka h adott dolgot miért az adott eszközön akkor kifejted"; an iPhone probe, TG 7576, and a sign-in on the mini,
+TG 7582, went out without where and why): a step message also needs a "Hol:" line in its own text (Patrik reads it),
+with at least a few characters after the colon (the device or page). When that line names a device (iPhone, iPad,
+telefon, mobil, mini / Mac mini, MacBook, laptop, gép / számítógép, Android) it needs a "mert" and the reason after
+it, unless it says any device will do ("bármelyik", "akármelyik", "bárhol"). The step itself ("nyomd meg ...") is the
+"what". The Hol line is checked on the raw text (a "Hol:" inside quotes counts too: Patrik reads it there as well).
+Viktor 66098: a device is a word starting with one of the stems (iphone, ipad, telefon, mobil, macbook, laptop,
+android, számítógép, gép, mini) with any suffix ("telefonodban", "gépemen", "géppel"), minus a short list of words
+that only share the stem (gépel..., gépi, gépies, gépesít..., gépjármű, gépkocsi, minimum, minimál..., miniszter,
+miniatűr, telefonszám, telefonál...); "bármelyik" excuses the reason only when no "nem / ne / se / sem" stands right
+before it. Known limits: a device named without one of the stems ("a Mac", "a kis gép" is caught by "gép", but "a
+Mac" or "az asztali" is not) needs no reason, and the reason is not judged, only that "mert" has at least three words
+after it.
+Viktor 66109: the unambiguous stems also count inside a compound ("okostelefonodon", "céglaptopon"); "gép" and "mini"
+only after a listed prefix (mac, okos, asztali, tábla, munka, fejlesztő, kliens, cég, teszt, ügyfél, irodai,
+virtuális), since a free prefix would catch "megépít" and "adminisztrátor". "mert" is looked for on the accented
+lower-case line ("mért" is not a reason), its words counted with split() (no backtracking), and a numbered item
+("1. Hol:", "2) Hol:") is a Hol line. More known limits: "bármelyik" anywhere on the line excuses it ("a minin,
+bármelyik böngészőben"); the negation is only nem/ne/se/sem with at most one word between, spaces only (a comma,
+"nincs", "tilos" or a negation after it is not seen); an invisible variation mark inside a word (U+FE0F, U+034F)
+is not removed (our own agents write the text). Over-blocks (fail-closed): gépház, minisorozat, mobilitás,
+telefonkönyv, gépírás, minibár, géppark, automobil, immobilizer, mobilszám, "Telegram mini app", "merthogy",
+"mindegy melyiken", "bármilyen telefonon".
+Viktor 66500 (A + C, Klodel 66503): the marks and quotes (* _ ` " and the typographic quotes) are spaces before any
+check; the device check runs after every "hol:" in a line (not right after a letter, so "ahol:" is none), each read
+up to the next "hol:" (a reason after a later one does not excuse an earlier device: fail-closed); the presence
+needs a Hol line of the list shape with at least three letters or digits (dashes alone are no place). Known limits
+(C): a Hol entry continued on the next line ("Hol: a Meta Business Suite-ban," then "az iPhone-odon") is not read as
+one, and one "mert" on a line excuses every device on it ("az iPhone-on, mert ott a Face ID, aztán a minin").
+Viktor 66511 (Klodel 66510, C): the place is not judged, only that three letters or digits stand after the colon
+(a template or placeholder like <eszköz> or (kitöltendő), a bare number, or another field on the same line counts); a device named
+before the Hol: label on the same line is not read. More over-blocks (fail-closed): mobil előnézet, telefonos
+előnézet, Minikönyv, mobiltelefonszám, mobilbarát, a file name with underscores (mobil_preview.tsx,
+mac_mini_setup.sh), "bárhonnan" (not an any-device word), a "hol:" inside the reason ("mert ott (hol: a store
+mappa) fut": the segment closes there), and a Hol line not of the list shape (###, a dash, an arrow, an emoji,
+"a)", mid-line) when it is the only one; a MarkdownV2-escaped list dash or number dot before "Hol:" (a backslash
+in front) is no Hol line either.
 The owner's chats unknown (no MARVEEN_OWNER_CHATS, store/projektek.json unreadable or of another shape): the gate
 passes and says so on stderr, once per call (Viktor 41257 MEDIUM).
 Passes: a negated sentence ("nem kell nyomnod", "ne töltsd fel"), past tense ("megnyomtad", "feltöltöttük": no
@@ -112,6 +150,70 @@ FAIL_NEGATED = re.compile(r'(?:(?<![a-z])(?:nem|not|no|sem|nincs|never|without)\
 FAIL_POSTNEG = re.compile(r'^(?:-?[a-z]{0,4})?\s+(?:nelkul|megszunt\w*|elmult|sem|nem\s+(?:jott|kaptunk|kaptam|kapott|adott|volt'
                           r'|dobott|jelzett))(?![a-z])')
 EXISTING = re.compile(r'(?<![a-z])(?:meglev\w*|mostani\w*|jelenlegi\w*|existing|current|flotta\w*|fleet)(?![a-z])')
+
+
+# Card 793ef49d (Patrik TG 7586): where the step is done. Raw text, line by line; "Hol:" may be bold (*Hol:*,
+# MarkdownV2) or a list item. On folded text (no accents, lower).
+HOL_LINE = re.compile(r'^\s*(?:(?:[-*•>]|\d+[.)])\s*)*[*_]{0,2}hol[*_]{0,2}\s*:[*_]{0,2}\s*(.*)$')   # Viktor 66109 (4): 1. / 2)
+HOL_MIN_CHARS = 3   # letters or digits after the colon (Viktor 66500 (3))
+# Viktor 66500 (2): the marks and quotes around a word are spaces before any check ("*nem* bármelyik", "**Hol:**").
+MARKS = re.compile(r'[*_`"\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a\u2018\u2019]')
+HOL_ANY = re.compile(r'(?<![^\W\d_])hol\s*:')   # "hol:" not right after a letter ("ahol:" is no Hol)
+# Viktor 66098 (LOW class): a device stem with ANY suffix ("telefonodban", "gépemen", "géppel", "minin"), not a
+# listed few; the words that only share the stem are taken out by a short exception list.
+DEVICE_NOT = (r'gepel|gepi(?![a-z])|gepies|gepesit|gepjarmu|gepkocsi|minimum|minimal|miniszter|miniatur|telefonszam'
+              r'|telefonal(?!kalmaz)')   # Viktor 66109 (3): "telefonalkalmazásban" is a device
+# Viktor 66109 (1): a compound names the device too ("okostelefonodon", "céglaptopon", "macminin", "táblagépen"). The
+# unambiguous stems may stand after any letters; "gép" and "mini" only after a listed prefix, since a free prefix
+# would catch "megépít" and "adminisztrátor". The exception lookahead stands after the prefix, at the stem.
+DEVICE = re.compile(r'(?!(?:' + DEVICE_NOT + r'))(?:telefon|mobil|laptop|iphone|ipad|macbook|android|szamitogep)[a-z]*'
+                    r'(?![a-z])'
+                    r'|(?<![a-z])(?:mac|okos|asztali|tabla|munka|fejleszto|kliens|ceg|teszt|ugyfel|irodai|virtualis)?'
+                    r'(?!(?:' + DEVICE_NOT + r'))(?:gep|mini)[a-z]*(?![a-z])')
+ANY_DEVICE = re.compile(r'(?<![a-z])(?:barmely\w*|akarmely\w*|barhol|akarhol)(?![a-z])')
+ANY_NEGATED = re.compile(r'(?<![a-z])(?:nem|ne|se|sem)\s+(?:\S+\s+)?$')
+
+
+def any_device(x):
+    # "bármelyik eszközön" excuses the reason; "nem bármelyik gépen" does not (Viktor 66098)
+    return any(not ANY_NEGATED.search(x[max(0, m.start() - 24):m.start()]) for m in ANY_DEVICE.finditer(x))
+
+
+BECAUSE = re.compile(r'(?<!\w)mert(?!\w)')   # on the accented lower-case line: "mért" is not "mert" (66109 (2))
+
+
+def has_reason(line_lower):
+    # the first "mert", then at least three words after it, counted with split() (Viktor 66109 (5): the old
+    # regex was quadratic on a repeated "mert,"); a word has at least one letter or digit ("mert . . ." has none)
+    m = BECAUSE.search(line_lower)
+    return bool(m) and sum(1 for w in line_lower[m.end():].split() if any(c.isalnum() for c in w)) >= 3
+
+
+def hol_problem(text):
+    """Why a step message lacks the where (card 793ef49d), or None: no "Hol:" line with HOL_MIN_CHARS+ letters or
+    digits, or a "hol:" anywhere in a line followed by a device without "mert" + at least three words (unless any
+    device will do)."""
+    t = INVISIBLE.sub('', unicodedata.normalize('NFKC', str(text or '')))
+    rows = [MARKS.sub(' ', x).lower() for x in t.splitlines()]   # Viktor 66500 (2): no mark or quote hides a word
+    present = [m.group(1) for m in (HOL_LINE.match(x) for x in rows) if m]
+    present = [x for x in present if sum(c.isalnum() for c in x) >= HOL_MIN_CHARS]   # 66500 (3): dashes are no place
+    if not present:
+        return ('nincs benne "Hol:" sor (melyik eszközön vagy oldalon csinálja, pl. "Hol: a dashboardon, bármelyik '
+                'eszközön")')
+    # Viktor 66500 (1): the device check runs after EVERY "hol:", whatever stands before it (a dash, "a)", an emoji,
+    # "2. lépés -"); only the presence above needs a Hol line of the list shape. Each "hol:" is read up to the next
+    # one (or the line end), so a line of many "hol:" stays linear (to the line end it took 9 s on 32 KB); a reason
+    # after a later "hol:" does not excuse an earlier device (fail-closed).
+    for row in rows:
+        ms = list(HOL_ANY.finditer(row))
+        for i, m in enumerate(ms):
+            seg = row[m.end():ms[i + 1].start() if i + 1 < len(ms) else len(row)]
+            x = fold(seg)
+            if DEVICE.search(x) and not any_device(x) and not has_reason(seg):
+                return ('a "Hol:" sor eszközt nevez meg (' + DEVICE.search(x).group(0) + '), de nincs mögötte "mert" és '
+                        'az ok (pl. "Hol: a minin, mert a Codex-belépés csak ott él"); ha mindegy, írd: "bármelyik '
+                        'eszközön"')
+    return None
 
 
 def has_failure(text_folded):
@@ -284,12 +386,17 @@ def main():
            'python3 -I scripts/reply-mark.py PATRIK-LEPES --chat <privat|csoport> "<ki mérte> <msg_id>: <miért nincs '
            'belső út>" (a msg_id a csapattag 7 napon belüli üzenete az üzenetsorban). Belépésről szóló lépésnél a jel és a '
            'hivatkozott üzenet is mondja ki, hogy a MEGLÉVŐ belépéssel mért próba elbukott (TG 6174). Ha nem neki szól, írd át („mi feltöltjük”); vevőnek szóló szöveg (poszt, hirdetés) „...” közé.')
+    hol = hol_problem(ti.get('text', ''))
+    hol_msg = (f'A szöveg {hol} (Patrik TG 7586: mit, hol, és ha eszközhöz kötött, miért ott). ') if hol else ''
     if value is None:
-        print(head + how, file=sys.stderr)
+        print(head + hol_msg + how, file=sys.stderr)
         return 2
     problem = value_problem(value, agent_names(), agent, login=login_topic(ti.get('text', '')))
     if problem:
-        print(head + f'A PATRIK-LEPES jel {problem}. ' + how, file=sys.stderr)
+        print(head + f'A PATRIK-LEPES jel {problem}. ' + hol_msg + how, file=sys.stderr)
+        return 2
+    if hol:
+        print(head + hol_msg + 'A jel rendben van, és megmarad: írd be a sort, és küldd újra.', file=sys.stderr)
         return 2
     if not reply_marks.spend_pending():
         print('LÉPÉS-KAPU: a PATRIK-LEPES jel közben elfogyott (egy jel = egy üzenet); jelölj újra.', file=sys.stderr)

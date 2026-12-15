@@ -64,6 +64,129 @@ class StepPhrase(unittest.TestCase):
         self.assertIsNotNone(gate.step_phrase('Ezt nem kell. Nyomd meg a gombot.'))
 
 
+class HolLine(unittest.TestCase):
+    """Card 793ef49d (Patrik TG 7586): a step message says where, and why there when it is tied to a device."""
+    def test_the_two_messages_behind_tg_7586(self):
+        # TG 7576 (an iPhone probe) and TG 7582 (a sign-in on the mini) went out without where and why
+        self.assertIn('nincs benne "Hol:"', gate.hol_problem('Nyisd meg iPhone-on a linket, és nyomd meg a gombot.'))
+        self.assertIn('eszközt', gate.hol_problem('Lépj be a Codexbe.\nHol: a minin'))
+        self.assertIn('eszközt', gate.hol_problem('Próbáld ki.\nHol: iPhone-on, Safariban'))
+
+    def test_where_lines_that_pass(self):
+        for text in ('Nyomd meg.\nHol: a dashboardon (bubek.tail1e217c.ts.net), bármelyik eszközön',
+                     'Nyomd meg.\nHol: a minin, mert a Codex-belépés csak ott él',
+                     'Nyomd meg.\n*Hol:* iPhone-on, mert a hiba csak mobil Safariban jön elő',
+                     'Nyomd meg.\n- Hol: a Meta Ads Managerben',
+                     'Nyomd meg.\nhol: Vercel konzol, Settings > Domains',
+                     'Nyomd meg.\nHOL: telefonon vagy gépen, akármelyiken',
+                     'Nyomd meg.\nHol: a MacBookon, mert, a nyomtató csak arra van telepítve'):
+            self.assertIsNone(gate.hol_problem(text), text)
+
+    def test_neg_where_lines_that_block(self):
+        for text, want in (('Nyomd meg.', 'nincs benne'), ('Nyomd meg.\nHol:', 'nincs benne'),
+                           ('Nyomd meg.\nHol: -', 'nincs benne'), ('Nyomd meg.\nHol: ?', 'nincs benne'),
+                           ('Nyomd meg. Hol: a minin', 'nincs benne'),       # not at the start of a line
+                           ('Nyomd meg.\nHol: a Mac minin', 'eszközt'), ('Nyomd meg.\nHol: telefonon', 'eszközt'),
+                           ('Nyomd meg.\nHol: a gépeden', 'eszközt'), ('Nyomd meg.\nHol: az iPaden', 'eszközt'),
+                           ('Nyomd meg.\nHol: a laptopon', 'eszközt'), ('Nyomd meg.\nHol: Androidon', 'eszközt'),
+                           ('Nyomd meg.\nHol: a minin, mert', 'eszközt'),        # "mert" with no reason
+                           ('Nyomd meg.\nHol: a minin, mert kell', 'eszközt'),   # under three words
+                           ('Nyomd meg.\nHol: a dashboardon\nHol: utána a minin', 'eszközt')):   # every Hol line
+            self.assertIn(want, gate.hol_problem(text) or 'PASSED', text)
+
+    def test_device_words_are_words(self):
+        for text in ('Nyomd meg.\nHol: a minimum keretnél, az Ads Managerben',
+                     'Nyomd meg.\nHol: a gépelési mezőben, a Vercel konzolon',
+                     'Nyomd meg.\nHol: a telefonszám-mezőben, a Stripe-oldalon'):
+            self.assertIsNone(gate.hol_problem(text), text)
+
+    def test_neg_inflected_device_viktor_66098(self):   # FAIL-OPEN on 2f6b96fc: listed suffixes only
+        for where in ('a telefonodban', 'a telefonomon', 'a gépben', 'a gépemen', 'géppel', 'a mobilodban',
+                      'a minisen', 'az iPhone-odon', 'a MacBookomon', 'a laptopodon', 'a számítógépeden'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+
+    def test_neg_negated_any_device_viktor_66098(self):
+        for where in ('nem bármelyik gépen', 'ne bármelyik telefonon', 'nem akármelyik gépen', 'sem bárhol a minin'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: bármelyik gépen, nem kell a mini'))
+
+    def test_words_sharing_a_stem_are_no_device(self):   # the exception list; admin and minimum stay right
+        for where in ('a gépelés mezőben, a Vercel konzolon', 'a gépi fordítás fülön, a Stripe-ban',
+                      'a minimum keret mezőben', 'a miniszteri oldal linkjén', 'a minimál nézetben',
+                      'a miniatűr képeknél, a Metricoolban', 'a telefonszám mezőben, a Billingóban',
+                      'az admin felületen', 'a gépjármű rovatban, a NAV-oldalon'):
+            self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: ' + where), where)
+
+    def test_hidden_characters_and_accents(self):
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nH​ol: a Vercel konzolon'))
+        self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: a számítógépen'))
+
+    def test_neg_viktor_66109_axes(self):   # FAIL-OPEN on 97c55a2f, one row set per assumption
+        # (a) a letter before the stem: a compound names the device too (the macminin row is the regression)
+        for where in ('a macminin', 'az okostelefonodon', 'a táblagépen', 'a munkagépemen', 'a fejlesztőgépen',
+                      'a kliensgépen', 'a céglaptopon', 'a teszttelefonon', 'az ügyfélgépen', 'a virtuális gépen'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        for where in ('a megépített dashboardon', 'az adminisztrátori felületen', 'a Supabase adminban'):
+            self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: ' + where), where)   # a free prefix stays out
+        # (b) folding must not change the meaning: "mért" is not "mert"; a real accented reason still counts
+        for where in ('a telefonon, a mért értékek alapján jó', 'a minin, mért adatok szerint az a jobb'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a minin, mert a Codex-belépés csak ott él'))
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a gépeden, MERT a böngésződ már be van lépve'))
+        # (c) a numbered list item is a Hol line too
+        for text in ('Nyomd meg.\nHol: a dashboardon\n1. Hol: a minin', 'Nyomd meg.\nHol: a dashboardon\n2) Hol: a minin',
+                     'Nyomd meg.\n10. Hol: a telefonodon'):
+            self.assertIn('eszközt', gate.hol_problem(text) or 'PASSED', text)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\n1. Hol: a Vercel konzolon'))
+        # (d) an exception stem must not cover a real device compound
+        self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: a telefonalkalmazásban') or 'PASSED')
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a dashboardon, telefonálj, ha elakadsz'))
+
+    def test_neg_viktor_66500_any_hol_any_mark(self):   # FAIL-OPEN on 799d6c91 next to a good Hol line
+        good = 'Nyomd meg.\nHol: a dashboardon\n'
+        # (1) whatever stands before "Hol:" in the line, the device after it needs a reason
+        for line in ('– Hol: a minin', '—Hol: a minin', 'a) Hol: a minin', '(1) Hol: a minin', 'iv. Hol: a minin',
+                     '· Hol: a minin', '◦ Hol: a minin', '▪ Hol: a minin', '→ Hol: a minin', '» Hol: a minin',
+                     '📌 Hol: a minin', '✅ Hol: a minin', '# Hol: a minin', '### Hol: a minin', '+ Hol: a minin',
+                     '- [ ] Hol: a minin', '***Hol:*** a minin', '**_Hol:_** a minin', '`Hol:` a minin',
+                     '2. lépés – Hol: az iPhone-on'):
+            self.assertIn('eszközt', gate.hol_problem(good + line) or 'PASSED', line)
+        for line in ('– Hol: a Vercel konzolon', 'Megnézzük ott, ahol: a minin is fut'):   # no device / "ahol" is no Hol
+            self.assertIsNone(gate.hol_problem(good + line), line)
+        # (2) a mark or quote around the negation or the "any" word hides nothing
+        for where in ('*nem* bármelyik gépen', '**nem** bármelyik gépen', '_nem_ bármelyik gépen',
+                      'nem *bármelyik* gépen', 'nem „bármelyik” gépen'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a minin, mert a _Codex_ belépés csak ott él'))
+        # (3) dashes alone are no place
+        for where in ('———', '– – –'):
+            self.assertIn('nincs benne', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+
+    def test_neg_reason_shapes_viktor_66500_mutants(self):   # M13, M14, M15/M20, M07
+        for where in ('a minin, mert ott van', 'a minin, mert . . . -', 'a minin, mertek szerint ez a jobb hely',
+                      'az okosgépeden'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+
+    def test_neg_segment_rule_viktor_66511_mutants(self):   # N12, N18, N19, N10, N04, N05, N16
+        for where in ('a dashboardon; hol: az iPhone-on',                                  # every "hol:" is read
+                      'az iPhone-on, aztán hol: a minin, mert ott a Codex-belépés él',   # a later reason: fail-closed
+                      'az iPhone-on, hol: bármelyik böngészőben',                         # a later "any": fail-closed
+                      'a minin, `nem` bármelyik gépen', 'a minin, "nem" bármelyik gépen'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol : az iPhone-on') or 'PASSED')
+        self.assertIn('nincs benne', gate.hol_problem('Nyomd meg.\nHol: ab') or 'PASSED')
+
+    def test_because_is_linear_viktor_66109(self):   # the old BECAUSE regex was quadratic on a repeated "mert,"
+        for body in ('mert,' * 13000, 'mert' * 16000, 'mert, ' * 11000):   # each about 64 KB; no space is the slow one
+            t0 = time.time()
+            gate.hol_problem('Nyomd meg.\nHol: a telefonon ' + body)
+            self.assertLess(time.time() - t0, 0.5, body[:12])
+        for tail in (' a dashboardon', ' a minin, bármelyik gépen'):   # every "hol:" is read only to the next one
+            t0 = time.time()
+            gate.hol_problem('Nyomd meg.\nHol: a dashboardon\n' + 'hol:' * 16000 + tail)
+            self.assertLess(time.time() - t0, 0.5, tail)
+
+
 class Hook(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -102,7 +225,10 @@ class Hook(unittest.TestCase):
     def mark(self, chat=GROUP, value=GOOD, agent='main', kind='PATRIK-LEPES'):
         reply_marks.add(kind, chat, agent, value)
 
-    def run_gate(self, chat, text, agent='main', tool=TOOL, call=None, raw=None, owner_env=True, root=None):
+    def run_gate(self, chat, text, agent='main', tool=TOOL, call=None, raw=None, owner_env=True, root=None, hol=True):
+        # hol=True: the older tests measure the mark logic; a neutral where-line (card 793ef49d) keeps them about that
+        if hol:
+            text = text + '\nHol: a Meta Ads Managerben, bármelyik eszközön.'
         env = dict(os.environ, MAIN_AGENT_ID='main', MARVEEN_AGENT_ID=agent, MARVEEN_OWNER_CHATS=f'{PRIV},{GROUP}',
                    REPLY_MARKS_PATH=self.marks, MARVEEN_AGENTS_DIR=self.agents, LEDGER_DB_PATH=self.db,
                    CLAUDE_PROJECT_DIR=root or self.tmp)
@@ -125,6 +251,33 @@ class Hook(unittest.TestCase):
     def test_step_with_mark_passes(self):
         self.mark()
         self.assertEqual(self.run_gate(GROUP, 'Nyomd meg a Kiemelés gombot.')[0], 0)
+
+    def test_neg_step_with_mark_without_hol_blocks_and_keeps_the_mark(self):   # card 793ef49d
+        self.mark()
+        rc, err = self.run_gate(GROUP, 'Nyomd meg a Kiemelés gombot.', hol=False)
+        self.assertEqual(rc, 2)
+        self.assertIn('Hol:', err)
+        self.assertIn('7586', err)
+        self.assertIn('megmarad', err)
+        # the same mark, the line added: passes without a new mark
+        self.assertEqual(self.run_gate(GROUP, 'Nyomd meg a Kiemelés gombot.\nHol: az Ads Managerben, bárhol.',
+                                       hol=False)[0], 0)
+
+    def test_neg_device_without_reason_blocks_end_to_end(self):
+        self.mark()
+        rc, err = self.run_gate(PRIV, 'Lépj be a Codexbe.\nHol: a minin', hol=False)
+        self.assertEqual(rc, 2)
+        self.assertIn('mert', err)
+
+    def test_neg_no_mark_no_hol_names_both(self):   # one round tells both problems
+        rc, err = self.run_gate(GROUP, 'Nyomd meg a gombot.', hol=False)
+        self.assertEqual(rc, 2)
+        self.assertIn('Hol:', err)
+        self.assertIn('PATRIK-LEPES', err)
+
+    def test_non_step_needs_no_hol(self):
+        self.assertEqual(self.run_gate(GROUP, 'Kész, kiment az élesre.', hol=False)[0], 0)
+        self.assertEqual(self.run_gate(GROUP, 'Nem kell nyomnod semmit.', hol=False)[0], 0)
 
     def test_negated_step_passes_without_mark(self):
         self.assertEqual(self.run_gate(GROUP, 'Nem kell nyomnod semmit, mi intézzük.')[0], 0)

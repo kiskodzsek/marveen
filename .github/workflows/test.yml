@@ -176,6 +176,9 @@ jobs:
       # The capacity gate (card 13909285, retro 2026-11-20 R6, TG 6198/6199): no paid AI capacity offered to Patrik
       # before a teammate measured the existing quotas. Hermetic: temp marks ledger, agents dir and queue DB.
       - run: python3 -I scripts/hooks/patrik-capacity-reply-gate_test.py
+      # The step gate (Klodel 41154, Patrik TG 6049; card 793ef49d, TG 7586): a step put on Patrik needs a PATRIK-LEPES
+      # mark and a "Hol:" line (with "mert" when tied to a device). Hermetic: temp marks ledger, agents dir, queue DB.
+      - run: python3 -I scripts/hooks/patrik-step-reply-gate_test.py
       # PRKERDES1111 (hibanapló 2026-11-11, Klodel 37320): no "PR #<n> mehet?" to Patrik without the PR's full
       # file list and a picture or a reason per file. Hermetic: throwaway CLAUDE_PROJECT_DIR, fake GitHub.
       - run: python3 -I scripts/hooks/pr-kerdes-gate_test.py
