@@ -121,6 +121,33 @@ class HolLine(unittest.TestCase):
         self.assertIsNone(gate.hol_problem('Nyomd meg.\nH​ol: a Vercel konzolon'))
         self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: a számítógépen'))
 
+    def test_neg_viktor_66109_axes(self):   # FAIL-OPEN on 97c55a2f, one row set per assumption
+        # (a) a letter before the stem: a compound names the device too (the macminin row is the regression)
+        for where in ('a macminin', 'az okostelefonodon', 'a táblagépen', 'a munkagépemen', 'a fejlesztőgépen',
+                      'a kliensgépen', 'a céglaptopon', 'a teszttelefonon', 'az ügyfélgépen', 'a virtuális gépen'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        for where in ('a megépített dashboardon', 'az adminisztrátori felületen', 'a Supabase adminban'):
+            self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: ' + where), where)   # a free prefix stays out
+        # (b) folding must not change the meaning: "mért" is not "mert"; a real accented reason still counts
+        for where in ('a telefonon, a mért értékek alapján jó', 'a minin, mért adatok szerint az a jobb'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a minin, mert a Codex-belépés csak ott él'))
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a gépeden, MERT a böngésződ már be van lépve'))
+        # (c) a numbered list item is a Hol line too
+        for text in ('Nyomd meg.\nHol: a dashboardon\n1. Hol: a minin', 'Nyomd meg.\nHol: a dashboardon\n2) Hol: a minin',
+                     'Nyomd meg.\n10. Hol: a telefonodon'):
+            self.assertIn('eszközt', gate.hol_problem(text) or 'PASSED', text)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\n1. Hol: a Vercel konzolon'))
+        # (d) an exception stem must not cover a real device compound
+        self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: a telefonalkalmazásban') or 'PASSED')
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a dashboardon, telefonálj, ha elakadsz'))
+
+    def test_because_is_linear_viktor_66109(self):   # the old BECAUSE regex was quadratic on a repeated "mert,"
+        for body in ('mert,' * 13000, 'mert' * 16000, 'mert, ' * 11000):   # each about 64 KB; no space is the slow one
+            t0 = time.time()
+            gate.hol_problem('Nyomd meg.\nHol: a telefonon ' + body)
+            self.assertLess(time.time() - t0, 0.5, body[:12])
+
 
 class Hook(unittest.TestCase):
     def setUp(self):
