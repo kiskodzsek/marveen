@@ -56,7 +56,14 @@ lower-case line ("mért" is not a reason), its words counted with split() (no ba
 bármelyik böngészőben"); the negation is only nem/ne/se/sem with at most one word between, spaces only (a comma,
 "nincs", "tilos" or a negation after it is not seen); an invisible variation mark inside a word (U+FE0F, U+034F)
 is not removed (our own agents write the text). Over-blocks (fail-closed): gépház, minisorozat, mobilitás,
-telefonkönyv, gépírás, minibár, géppark, "merthogy", "mindegy melyiken".
+telefonkönyv, gépírás, minibár, géppark, automobil, immobilizer, mobilszám, "Telegram mini app", "merthogy",
+"mindegy melyiken", "bármilyen telefonon".
+Viktor 66500 (A + C, Klodel 66503): the marks and quotes (* _ ` " and the typographic quotes) are spaces before any
+check; the device check runs after every "hol:" in a line (not right after a letter, so "ahol:" is none), each read
+up to the next "hol:" (a reason after a later one does not excuse an earlier device: fail-closed); the presence
+needs a Hol line of the list shape with at least three letters or digits (dashes alone are no place). Known limits
+(C): a Hol entry continued on the next line ("Hol: a Meta Business Suite-ban," then "az iPhone-odon") is not read as
+one, and one "mert" on a line excuses every device on it ("az iPhone-on, mert ott a Face ID, aztán a minin").
 The owner's chats unknown (no MARVEEN_OWNER_CHATS, store/projektek.json unreadable or of another shape): the gate
 passes and says so on stderr, once per call (Viktor 41257 MEDIUM).
 Passes: a negated sentence ("nem kell nyomnod", "ne töltsd fel"), past tense ("megnyomtad", "feltöltöttük": no
@@ -140,7 +147,10 @@ EXISTING = re.compile(r'(?<![a-z])(?:meglev\w*|mostani\w*|jelenlegi\w*|existing|
 # Card 793ef49d (Patrik TG 7586): where the step is done. Raw text, line by line; "Hol:" may be bold (*Hol:*,
 # MarkdownV2) or a list item. On folded text (no accents, lower).
 HOL_LINE = re.compile(r'^\s*(?:(?:[-*•>]|\d+[.)])\s*)*[*_]{0,2}hol[*_]{0,2}\s*:[*_]{0,2}\s*(.*)$')   # Viktor 66109 (4): 1. / 2)
-HOL_MIN_CHARS = 3
+HOL_MIN_CHARS = 3   # letters or digits after the colon (Viktor 66500 (3))
+# Viktor 66500 (2): the marks and quotes around a word are spaces before any check ("*nem* bármelyik", "**Hol:**").
+MARKS = re.compile(r'[*_`"\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a\u2018\u2019]')
+HOL_ANY = re.compile(r'(?<![^\W\d_])hol\s*:')   # "hol:" not right after a letter ("ahol:" is no Hol)
 # Viktor 66098 (LOW class): a device stem with ANY suffix ("telefonodban", "gépemen", "géppel", "minin"), not a
 # listed few; the words that only share the stem are taken out by a short exception list.
 DEVICE_NOT = (r'gepel|gepi(?![a-z])|gepies|gepesit|gepjarmu|gepkocsi|minimum|minimal|miniszter|miniatur|telefonszam'
@@ -172,19 +182,29 @@ def has_reason(line_lower):
 
 
 def hol_problem(text):
-    """Why a step message lacks the where (card 793ef49d), or None: no "Hol:" line with HOL_MIN_CHARS+ characters,
-    or a Hol line naming a device without "mert" + at least three words (unless any device will do)."""
+    """Why a step message lacks the where (card 793ef49d), or None: no "Hol:" line with HOL_MIN_CHARS+ letters or
+    digits, or a "hol:" anywhere in a line followed by a device without "mert" + at least three words (unless any
+    device will do)."""
     t = INVISIBLE.sub('', unicodedata.normalize('NFKC', str(text or '')))
-    lines = [m.group(1).strip() for m in (HOL_LINE.match(x.lower()) for x in t.splitlines()) if m]
-    lines = [x for x in lines if len(re.sub(r'[\s*_?.\-]', '', x)) >= HOL_MIN_CHARS]
-    if not lines:
+    rows = [MARKS.sub(' ', x).lower() for x in t.splitlines()]   # Viktor 66500 (2): no mark or quote hides a word
+    present = [m.group(1) for m in (HOL_LINE.match(x) for x in rows) if m]
+    present = [x for x in present if sum(c.isalnum() for c in x) >= HOL_MIN_CHARS]   # 66500 (3): dashes are no place
+    if not present:
         return ('nincs benne "Hol:" sor (melyik eszközön vagy oldalon csinálja, pl. "Hol: a dashboardon, bármelyik '
                 'eszközön")')
-    for raw in lines:
-        x = fold(raw)
-        if DEVICE.search(x) and not any_device(x) and not has_reason(raw):
-            return ('a "Hol:" sor eszközt nevez meg (' + DEVICE.search(x).group(0) + '), de nincs mögötte "mert" és az '
-                    'ok (pl. "Hol: a minin, mert a Codex-belépés csak ott él"); ha mindegy, írd: "bármelyik eszközön"')
+    # Viktor 66500 (1): the device check runs after EVERY "hol:", whatever stands before it (a dash, "a)", an emoji,
+    # "2. lépés -"); only the presence above needs a Hol line of the list shape. Each "hol:" is read up to the next
+    # one (or the line end), so a line of many "hol:" stays linear (to the line end it took 9 s on 32 KB); a reason
+    # after a later "hol:" does not excuse an earlier device (fail-closed).
+    for row in rows:
+        ms = list(HOL_ANY.finditer(row))
+        for i, m in enumerate(ms):
+            seg = row[m.end():ms[i + 1].start() if i + 1 < len(ms) else len(row)]
+            x = fold(seg)
+            if DEVICE.search(x) and not any_device(x) and not has_reason(seg):
+                return ('a "Hol:" sor eszközt nevez meg (' + DEVICE.search(x).group(0) + '), de nincs mögötte "mert" és '
+                        'az ok (pl. "Hol: a minin, mert a Codex-belépés csak ott él"); ha mindegy, írd: "bármelyik '
+                        'eszközön"')
     return None
 
 

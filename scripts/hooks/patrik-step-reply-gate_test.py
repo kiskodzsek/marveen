@@ -142,11 +142,40 @@ class HolLine(unittest.TestCase):
         self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: a telefonalkalmazásban') or 'PASSED')
         self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a dashboardon, telefonálj, ha elakadsz'))
 
+    def test_neg_viktor_66500_any_hol_any_mark(self):   # FAIL-OPEN on 799d6c91 next to a good Hol line
+        good = 'Nyomd meg.\nHol: a dashboardon\n'
+        # (1) whatever stands before "Hol:" in the line, the device after it needs a reason
+        for line in ('– Hol: a minin', '—Hol: a minin', 'a) Hol: a minin', '(1) Hol: a minin', 'iv. Hol: a minin',
+                     '· Hol: a minin', '◦ Hol: a minin', '▪ Hol: a minin', '→ Hol: a minin', '» Hol: a minin',
+                     '📌 Hol: a minin', '✅ Hol: a minin', '# Hol: a minin', '### Hol: a minin', '+ Hol: a minin',
+                     '- [ ] Hol: a minin', '***Hol:*** a minin', '**_Hol:_** a minin', '`Hol:` a minin',
+                     '2. lépés – Hol: az iPhone-on'):
+            self.assertIn('eszközt', gate.hol_problem(good + line) or 'PASSED', line)
+        for line in ('– Hol: a Vercel konzolon', 'Megnézzük ott, ahol: a minin is fut'):   # no device / "ahol" is no Hol
+            self.assertIsNone(gate.hol_problem(good + line), line)
+        # (2) a mark or quote around the negation or the "any" word hides nothing
+        for where in ('*nem* bármelyik gépen', '**nem** bármelyik gépen', '_nem_ bármelyik gépen',
+                      'nem *bármelyik* gépen', 'nem „bármelyik” gépen'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+        self.assertIsNone(gate.hol_problem('Nyomd meg.\nHol: a minin, mert a _Codex_ belépés csak ott él'))
+        # (3) dashes alone are no place
+        for where in ('———', '– – –'):
+            self.assertIn('nincs benne', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+
+    def test_neg_reason_shapes_viktor_66500_mutants(self):   # M13, M14, M15/M20, M07
+        for where in ('a minin, mert ott van', 'a minin, mert . . . -', 'a minin, mertek szerint ez a jobb hely',
+                      'az okosgépeden'):
+            self.assertIn('eszközt', gate.hol_problem('Nyomd meg.\nHol: ' + where) or 'PASSED', where)
+
     def test_because_is_linear_viktor_66109(self):   # the old BECAUSE regex was quadratic on a repeated "mert,"
         for body in ('mert,' * 13000, 'mert' * 16000, 'mert, ' * 11000):   # each about 64 KB; no space is the slow one
             t0 = time.time()
             gate.hol_problem('Nyomd meg.\nHol: a telefonon ' + body)
             self.assertLess(time.time() - t0, 0.5, body[:12])
+        for tail in (' a dashboardon', ' a minin, bármelyik gépen'):   # every "hol:" is read only to the next one
+            t0 = time.time()
+            gate.hol_problem('Nyomd meg.\nHol: a dashboardon\n' + 'hol:' * 16000 + tail)
+            self.assertLess(time.time() - t0, 0.5, tail)
 
 
 class Hook(unittest.TestCase):
