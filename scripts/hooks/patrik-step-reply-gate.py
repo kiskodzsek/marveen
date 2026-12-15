@@ -65,7 +65,7 @@ needs a Hol line of the list shape with at least three letters or digits (dashes
 (C): a Hol entry continued on the next line ("Hol: a Meta Business Suite-ban," then "az iPhone-odon") is not read as
 one, and one "mert" on a line excuses every device on it ("az iPhone-on, mert ott a Face ID, aztán a minin").
 Viktor 66511 (Klodel 66510, C): the place is not judged, only that three letters or digits stand after the colon
-(a template like <eszköz> or (kitöltendő), a bare number, or another field on the same line counts); a device named
+(a template or placeholder like <eszköz> or (kitöltendő), a bare number, or another field on the same line counts); a device named
 before the Hol: label on the same line is not read. More over-blocks (fail-closed): mobil előnézet, telefonos
 előnézet, Minikönyv, mobiltelefonszám, mobilbarát, a file name with underscores (mobil_preview.tsx,
 mac_mini_setup.sh), "bárhonnan" (not an any-device word), a "hol:" inside the reason ("mert ott (hol: a store
