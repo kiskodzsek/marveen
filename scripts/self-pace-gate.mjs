@@ -159,7 +159,7 @@ const SCHEDULER_READ_RX = new RegExp(String.raw`(^|${SCHED_BOUNDARY}\s*)${SCHED_
 // boundary is a separate uid (H1).
 export const LAUNCHD_OPS_AGENTS = new Set(['pulzus'])
 export const LAUNCHD_KICKSTART_LABELS = new Set(['com.klodel.dashboard', 'hu.myshp.szamla.worker', 'hu.myshp.marabel-watchdog', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato'])
-export const LAUNCHD_BOOT_LABELS = new Set(['hu.myshp.szamla.worker', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato', 'hu.myshp.vesz-kapcsolo', 'com.marveen.host-restart-watchdog', 'com.marveen.host-monitor', 'com.marveen.daily-cleanup', 'com.marveen.mem-relief', 'com.marveen.konyveles-hydrate', 'local.bubek', 'local.bubek.health'])
+export const LAUNCHD_BOOT_LABELS = new Set(['hu.myshp.szamla.worker', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato', 'hu.myshp.vesz-kapcsolo', 'com.marveen.host-restart-watchdog', 'com.marveen.host-monitor', 'com.marveen.daily-cleanup', 'com.marveen.mem-relief', 'com.marveen.konyveles-hydrate', 'local.bubek', 'local.bubek.health', 'local.bubek.engine'])
 export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // K1 (Viktor 3423, card ad7d3eaa): the worker runs under sandbox-exec denying writes under
   // ~/Library/CloudStorage, plus the ~/Library and ~ directory nodes so a parent rename cannot
@@ -207,14 +207,29 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // RunAtLoad + KeepAlive; bootstrap and bootout only, nothing kickstarts it. Before the bootstrap Pulzus checks that
   // the written plist's sha256 equals this one and the dry run's. A new release (another tree or Node.js) changes
   // the plist, so it needs a new hash here; the 67e40495 release's hash (a9db2508) is no longer approved.
-  'local.bubek': new Set(['2480d72e8fe8502a449be5a6956d1680542775ebccadbbce2a619d7c24ac300b']),
+  // Re-pinned 2026-12-16 (Klodel 67280): the core plist of the app tree a5e9bdb84651 (bubek main 1e1926d8, #243),
+  // placed 12-15 19:00 by Klodel's core_health_install.zsh run (67082) from Pulzus's package core-health-1e1926d8,
+  // SHA256SUMS c764fa84 (Viktor MEHET + HASH-OK 67075, card comment 33342); Pulzus's after-check 19:00:33 measured the
+  // placed plist = the package (card comment 33343). The c88ea126 tree's hash (2480d72e) is no longer approved.
+  'local.bubek': new Set(['d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe']),
   // Card 46c66de0 (V1 M4/E5c; Klodel 63114 decision (b), Dave 63116): the core's health watcher, the LaunchAgent that
   // ops/health-watch/health-watch.ts --print-plist writes (README "Install") for the installed app app-6f5458116767
   // (tree 6f545811, Node.js 22.23.5 darwin-arm64, user klodel, port 8460, core plist sha256 f683e4bf). StartInterval
   // 60, RunAtLoad, no KeepAlive; bootstrap and bootout only, nothing kickstarts it. Before the bootstrap Pulzus checks
   // that the placed plist's sha256 is this one (README: set -C copy, hash, bootstrap). Another app tree, Node.js, port
   // or core plist changes the text, so it needs a new hash here.
-  'local.bubek.health': new Set(['045941171c07e75c457df51b7c4082fe912536723152da4252e9cb9c683f68e2']),
+  // Re-pinned 2026-12-16 (Klodel 67280), the same package and run as local.bubek above: the watcher of the app tree
+  // a5e9bdb84651, pinning the core plist d23a7fa2. The 6f545811 tree's hash (04594117) is no longer approved.
+  'local.bubek.health': new Set(['c7c63338d086f59c0a47d7f4799a8cd153c9e8fb688d1b8ae117e7f04facc9b4']),
+  // Card 46c66de0 (Klodel 67269; Pulzus 67210/67252: every engine restart waited on Klodel by hand): the BubekAI
+  // engine, the LaunchAgent placed 2026-12-15 18:35 (mode 0444) by Klodel's INSTALL STEP 1-7 run from Pulzus's package
+  // engine-2c-1e1926d8, SHA256SUMS 6a240552 (Viktor MEHET + HASH-OK 67043, card comment 33334; Pulzus post-check PASS,
+  // card comment 33335), byte-identical to the package's local.bubek.engine.plist.new: the bundled Node.js 22.23.5 darwin-arm64 runs ops/engine-env/run-engine.ts of the engine run
+  // tree engine-run-1e1926d8 with the token FILE path and engine-config.json as arguments (no value in the plist, no
+  // EnvironmentVariables). RunAtLoad + KeepAlive; bootstrap and bootout only, nothing kickstarts it. Unlike local.bubek
+  // the program is a run tree, not a read-only app copy: this hash pins the plist text, not the files it runs. Another
+  // run tree, Node.js, token or config path changes the text, so it needs a new hash here.
+  'local.bubek.engine': new Set(['ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
