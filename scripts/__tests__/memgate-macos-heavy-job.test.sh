@@ -80,10 +80,14 @@ echo "== heavy-job.sh"
 hj() { OUT="$(env HEAVY_JOB_STORE="$SB/store" HEAVY_JOB_POLL=1 MEMGATE_PROC_MEMINFO="$SB/no-such-meminfo" MEMGATE_SYSCTL="$SB/sysctl" \
       HEAVY_JOB_DF_KB="${DF_KB:-99999999}" bash "$HJ" "$@" 2>&1)"; RC=$?; }
 LOCK="$SB/store/.heavy-job.lock"
+# The flock probe: 0 = the kernel lock on $LOCK/flock is free (taken and dropped at once), 1 = held.
+FLOCK_TRY='use Fcntl qw(:flock); open(my $fh, ">&=", 9) or exit 2; flock($fh, LOCK_EX|LOCK_NB) or exit 1; exit 0'
+export FLOCK_TRY_T="$FLOCK_TRY"
+lock_free() { mkdir -p "$LOCK" && /bin/bash -c 'exec 9>>"$1"; /usr/bin/perl -e "$2"' _ "$LOCK/flock" "$FLOCK_TRY"; }
 
 level 70; hj --name t1 -- bash -c 'echo ran > "$0"; exit 3' "$SB/ran1"
 check "runs the job and passes its exit code through (3)" "$(ok "$RC" = 3 -a -f "$SB/ran1")" "rc=$RC $OUT"
-check "the lock is released after the job" "$(ok ! -e "$LOCK")"
+check "the lock is free after the job, no holder line left" "$(ok -n "$(lock_free && echo free)" -a ! -e "$LOCK/holder")"
 check "START and END are logged" "$(ok -n "$(grep 'START free=70%' "$SB/store/heavy-job.log")" -a -n "$(grep 'END rc=3' "$SB/store/heavy-job.log")")"
 
 level 30; hj --wait 0 -- touch "$SB/ran2"
@@ -103,125 +107,152 @@ level 70; DF_KB=$((4 * GIB + GIB / 2)) hj --wait 0 --min-disk-gb 3 -- touch "$SB
 check "--min-disk-gb 3 still lets a job start at 4.5 GiB" "$(ok "$RC" = 0 -a -e "$SB/ran4d")" "rc=$RC $OUT"
 check "a disk test hook leaves a WARN in heavy-job.log" "$(ok -n "$(grep 'WARN test hook HEAVY_JOB_DF_KB overrides the disk reading' "$SB/store/heavy-job.log")")"
 
-sleep 60 & LIVE=$!
-mkdir "$LOCK"; echo "$LIVE other $(date +%s)" > "$LOCK/owner"
-hj --wait 1 -- touch "$SB/ran5"
-check "lock held by a live job -> not started (75), says who holds it" "$(ok "$RC" = 75 -a ! -e "$SB/ran5" -a -n "$(echo "$OUT" | grep 'lock held by: '"$LIVE"' other')")" "rc=$RC $OUT"
-check "a refused start leaves the other job's lock alone" "$(ok -n "$(grep "^$LIVE " "$LOCK/owner" 2>/dev/null)")"
-kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
-hj --wait 2 -- touch "$SB/ran6"
-check "stale lock (owner pid dead) is taken over and the job runs" "$(ok "$RC" = 0 -a -f "$SB/ran6" -a ! -e "$LOCK")" "rc=$RC $OUT"
-
-# L1 (Viktor 9013): pid reuse, ownerless locks, the takeover mutex, the race.
+# --- the lock (card b1ef18f0): a kernel lock, flock(2) on $LOCK/flock through fd 9; the job inherits it ---
+# Every case below states a behaviour, so the same file is the red-first for the owner-file and mkdir designs.
 true & DEAD=$!; wait "$DEAD"
-clean() { chflags nouappnd "$SB/store" 2>/dev/null; rm -rf "$LOCK" "$LOCK.takeover"; }
-clean; sleep 60 & LIVE=$!
-mkdir "$LOCK"; echo "$LIVE other 1000" > "$LOCK/owner"
-hj --wait 2 -- touch "$SB/ran7"
-check "owner pid alive but started after the lock (reused pid) -> taken over" "$(ok "$RC" = 0 -a -f "$SB/ran7")" "rc=$RC $OUT"
-kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+clean() { chflags nouappnd "$SB/store" 2>/dev/null; rm -rf "$LOCK" "$LOCK.takeover" "$SB/held"; }
+wait_for() { local i; for i in $(seq 1 100); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1; }
+# A plain process holding the flock on $LOCK/flock until killed (exec sleep keeps fd 9: the pid IS the holder).
+hold_lock() {
+  mkdir -p "$LOCK"; rm -f "$SB/held"
+  /bin/bash -c 'exec 9>>"$1"; /usr/bin/perl -e "$2" || exit 9; echo held > "$3"; exec sleep "$4"' _ "$LOCK/flock" "$FLOCK_TRY" "$SB/held" "${1:-60}" &
+  HOLDER=$!; wait_for "$SB/held"
+}
 
-# FAIL-OPEN (Viktor 67903): kill -0 on a live pid the caller may not signal (pid 1; a signal-blocking sandbox; another
-# uid) fails with EPERM, and the old owner_is_stale read ANY kill -0 failure as death, so it took a live owner's lock
-# and two heavy jobs ran at once. Only ESRCH is death; the owner line must stay byte for byte.
+clean; : > "$SB/seq1"
+( hj --name holdjob --wait 0 -- bash -c 'echo S >> "$0"; sleep 4; echo E >> "$0"' "$SB/seq1" ) & BG=$!
+wait_for "$SB/seq1"
+hj --wait 1 -- touch "$SB/ran5"
+check "lock held by a live job -> not started (75), says who holds it" "$(ok "$RC" = 75 -a ! -e "$SB/ran5" -a -n "$(echo "$OUT" | grep 'lock held by: [0-9]* holdjob ')")" "rc=$RC $OUT"
+wait "$BG"
+check "...after that job's END the lock is free again" "$(ok -n "$(lock_free && echo free)")"
+
+clean; hold_lock
+hj --wait 1 -- touch "$SB/ran5b"
+check "a live process holding the kernel lock -> not started (75)" "$(ok "$RC" = 75 -a ! -e "$SB/ran5b")" "rc=$RC $OUT"
+kill -9 "$HOLDER"; wait "$HOLDER" 2>/dev/null
+hj --wait 0 -- touch "$SB/ran6"
+check "its holder killed with -9 -> the lock is free at once, the job runs (no stale rule, no wait)" "$(ok "$RC" = 0 -a -f "$SB/ran6")" "rc=$RC $OUT"
+
+# (2) of eed30a93: kill -9 of the supervisor leaves its job running (own process group). The lock must stay held
+# until that orphaned job ends; the owner-file design read the dead supervisor as a stale owner and overlapped it.
+clean; : > "$SB/orph"
+env HEAVY_JOB_STORE="$SB/store" HEAVY_JOB_POLL=1 MEMGATE_PROC_MEMINFO="$SB/no-such-meminfo" MEMGATE_SYSCTL="$SB/sysctl" \
+    HEAVY_JOB_DF_KB=99999999 bash "$HJ" --attached --name orphan --wait 0 -- bash -c 'echo S >> "$0"; sleep 4; echo E >> "$0"' "$SB/orph" >/dev/null 2>&1 &
+SUP=$!
+wait_for "$SB/orph"; kill -9 "$SUP"; wait "$SUP" 2>/dev/null
+hj --wait 15 -- bash -c 'echo N >> "$0"' "$SB/orph"
+check "(2) supervisor killed with -9: its orphaned job keeps the lock, the next job starts only after it (SEN)" "$(ok "$(tr -d '\n' < "$SB/orph")" = SEN -a "$RC" = 0)" "sequence=$(tr -d '\n' < "$SB/orph") rc=$RC"
+
+# (1) of eed30a93: a second waiter B gets the lock while A is in the middle of acquiring it. A must neither get it
+# too nor undo B's hold. Driven deterministically on the lock functions sourced from the script ("--- lock:" up to
+# "child=0"): flock design -> B takes the flock between A's open and A's flock; owner-file design -> B replaces the
+# aged takeover mutex with its fresh one between A's age check and A's remove.
+LOCKFNS="$SB/lockfns.sh"
+sed -n '/^# --- lock: /,/^child=0$/p' "$HJ" | sed '$d' > "$LOCKFNS"
+check "the lock functions were extracted from heavy-job.sh" "$(ok -n "$(grep '^try_lock()' "$LOCKFNS")")"
+R="$( rm -rf "$SB/tl.lock" "$SB/tl-held"; mkdir "$SB/tl.lock"
+  ( LOCK="$SB/tl.lock"; NAME=tlA; log() { :; }; . "$LOCKFNS"
+    if declare -F flock_try >/dev/null; then
+      eval "real_$(declare -f flock_try)"
+      flock_try() {
+        /bin/bash -c 'exec 9>>"$1"; /usr/bin/perl -e "$2" || exit 9; echo held > "$3"; exec sleep 5' _ "$LOCK/flock" "$FLOCK_TRY_T" "$SB/tl-held" &
+        echo $! > "$SB/tl-b"; while [ ! -s "$SB/tl-held" ]; do sleep 0.05; done
+        real_flock_try
+      }
+      try_lock; a=$?
+      if /bin/bash -c 'exec 9>>"$1"; /usr/bin/perl -e "$2"' _ "$LOCK/flock" "$FLOCK_TRY_T"; then b=undone; else b=kept; fi
+      kill "$(cat "$SB/tl-b")" 2>/dev/null
+    else
+      echo "$DEAD gone 1000" > "$LOCK/owner"; : > "$LOCK/takeover"; touch -t 202001010000 "$LOCK/takeover"
+      eval "real_$(declare -f mtime)"
+      mtime() { local t; t="$(real_mtime "$@")"; if [ "$1" = "$LOCK/takeover" ]; then rm -f "$LOCK/takeover"; echo B > "$LOCK/takeover"; fi; echo "$t"; }
+      try_lock; a=$?
+      [ "$(cat "$LOCK/takeover" 2>/dev/null)" = B ] && b=kept || b=undone
+    fi
+    echo "$a $have_lock $b" ) )"
+check "(1) B gets the lock while A is mid-acquire: A gets 1, holds nothing, and B's hold stays" "$(ok "$R" = "1 0 kept")" "$R"
+# The lock file is swapped (removed and created again) between A's open and A's flock: A's flock lands on a file no
+# longer at that path, so A must not count it as the lock (two holders on two inodes otherwise).
+R="$( rm -rf "$SB/tl.lock"; mkdir "$SB/tl.lock"
+  ( LOCK="$SB/tl.lock"; NAME=tlA; log() { :; }; . "$LOCKFNS"
+    if declare -F flock_try >/dev/null; then
+      eval "real_$(declare -f flock_try)"
+      flock_try() { rm -f "$LOCK/flock"; : > "$LOCK/flock"; real_flock_try; }
+      try_lock; echo "$? $have_lock"
+    else
+      echo "no flock_try"
+    fi ) )"
+check "the lock file swapped between open and flock -> not taken (1, nothing held)" "$(ok "$R" = "1 0")" "$R"
+
+# Transition (Viktor 67903): an "owner" line is the pre-flock lock. A live owner is honoured even when kill -0
+# answers EPERM (pid 1); the file stays byte for byte. Only a pid that is gone (ESRCH) frees it.
 clean; mkdir "$LOCK"; echo "1 other $(date +%s)" > "$LOCK/owner"; cp "$LOCK/owner" "$SB/owner-eperm.before"
 hj --wait 2 -- touch "$SB/ran7b"
-check "live owner that kill -0 answers with EPERM (pid 1) -> not taken over (75), job did not run" "$(ok "$RC" = 75 -a ! -e "$SB/ran7b")" "rc=$RC $OUT"
+check "live pre-flock owner that kill -0 answers with EPERM (pid 1) -> not taken over (75), job did not run" "$(ok "$RC" = 75 -a ! -e "$SB/ran7b")" "rc=$RC $OUT"
 check "...and its owner file is unchanged, byte for byte" "$(ok -n "$(cmp -s "$LOCK/owner" "$SB/owner-eperm.before" && echo same)")"
+clean; mkdir "$LOCK"; echo "$DEAD gone 1000" > "$LOCK/owner"
+hj --wait 2 -- touch "$SB/ran7c"
+check "a pre-flock owner whose pid is gone (ESRCH) is removed and the job runs" "$(ok "$RC" = 0 -a -f "$SB/ran7c" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
 
-# The lock is the owner FILE, not the folder (card b1ef18f0, 2026-12-16): the kc-v5 sandbox refuses rmdir below
-# store/ (src/web/sandbox/kc-v5-template.ts:33-37), so a sandboxed release leaves an empty folder behind. An empty
-# folder is a free lock; an owner file with no line yet is the "being written / died while writing" case.
-clean; mkdir "$LOCK"
+# Left-overs of the older designs block nothing: the empty folder a sandboxed mkdir-era release left (b1ef18f0: 14:24,
+# 15:03, 15:52), its .takeover folder, a takeover file.
+clean; mkdir "$LOCK" "$LOCK.takeover"; : > "$LOCK/takeover"
 hj --wait 0 -- touch "$SB/ran8"
-check "an empty lock folder (left by a sandboxed release) is free: the job runs at once" "$(ok "$RC" = 0 -a -f "$SB/ran8")" "rc=$RC $OUT"
-clean; mkdir "$LOCK"; : > "$LOCK/owner"
-hj --wait 1 -- touch "$SB/ran8b"
-check "an empty owner file younger than 60 s is left alone (75)" "$(ok "$RC" = 75 -a ! -e "$SB/ran8b" -a -f "$LOCK/owner")" "rc=$RC $OUT"
-touch -t 202001010000 "$LOCK/owner"
-hj --wait 2 -- touch "$SB/ran9"
-check "an empty owner file older than 60 s is taken over" "$(ok "$RC" = 0 -a -f "$SB/ran9" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
+check "an empty mkdir-era lock folder, its .takeover folder and a takeover file are free: the job runs at once" "$(ok "$RC" = 0 -a -f "$SB/ran8")" "rc=$RC $OUT"
 
-clean; mkdir "$LOCK"; : > "$LOCK/takeover"; echo "$DEAD gone 1000" > "$LOCK/owner"
-hj --wait 1 -- touch "$SB/ran10"
-check "a fresh takeover mutex blocks the takeover; the stale lock stays" "$(ok "$RC" = 75 -a ! -e "$SB/ran10" -a -n "$(grep "^$DEAD gone" "$LOCK/owner" 2>/dev/null)")" "rc=$RC $OUT"
-touch -t 202001010000 "$LOCK/takeover"
-hj --wait 3 -- touch "$SB/ran11"
-check "a takeover mutex older than 60 s is cleared, then the job runs" "$(ok "$RC" = 0 -a -f "$SB/ran11" -a ! -e "$LOCK/owner" -a ! -e "$LOCK/takeover")" "rc=$RC $OUT"
+# The lock file must be the regular file it names (Viktor 67903 follow-up 2): a symlink is never followed and its
+# target is not created; a FIFO does not hang the open (it would block for ever).
+clean; mkdir "$LOCK"; ln -s "$SB/elsewhere" "$LOCK/flock"
+hj --wait 1 -- touch "$SB/ran9"
+check "a symlink at the lock file -> not started (75), its target not created" "$(ok "$RC" = 75 -a ! -e "$SB/ran9" -a ! -e "$SB/elsewhere")" "rc=$RC $OUT"
+clean; mkdir "$LOCK"; mkfifo "$LOCK/flock"
+( hj --wait 1 -- touch "$SB/ran9b"; echo "$RC" > "$SB/fifo.rc" ) & FB=$!
+for _ in $(seq 1 80); do [ -s "$SB/fifo.rc" ] && break; sleep 0.1; done
+[ -s "$SB/fifo.rc" ] || { kill -9 "$FB" 2>/dev/null; pkill -9 -f "$SB/ran9b" 2>/dev/null; }
+check "a FIFO at the lock file -> not started (75) within seconds, no hang" "$(ok "$(cat "$SB/fifo.rc" 2>/dev/null)" = 75 -a ! -e "$SB/ran9b")" "rc=$(cat "$SB/fifo.rc" 2>/dev/null || echo HUNG)"
+wait "$FB" 2>/dev/null
 
-# The pre-12-16 mutex was a folder next to the lock; one left by a sandboxed takeover must not block anything.
-clean; mkdir "$LOCK.takeover"
-hj --wait 0 -- touch "$SB/ran11b"
-check "an old-style takeover folder does not block a free lock" "$(ok "$RC" = 0 -a -f "$SB/ran11b")" "rc=$RC $OUT"
-clean; mkdir "$LOCK" "$LOCK.takeover"; echo "$DEAD gone 1000" > "$LOCK/owner"
-hj --wait 2 -- touch "$SB/ran11c"
-check "an old-style takeover folder does not block a stale-lock takeover" "$(ok "$RC" = 0 -a -f "$SB/ran11c")" "rc=$RC $OUT"
+# A process the job leaves behind keeps the lock (it still uses the machine), except a VM start's daemon (2b rule).
+clean; rm -f "$SB/bgpid"
+hj --name leaves --wait 0 -- bash -c 'sleep 30 >/dev/null 2>&1 & echo $! > "$0"' "$SB/bgpid"
+check "a job that leaves a background process: the lock stays held while it runs" "$(ok "$RC" = 0 -a -z "$(lock_free && echo free)")" "rc=$RC"
+kill "$(cat "$SB/bgpid")" 2>/dev/null; sleep 0.3
+check "...and is free once it is gone" "$(ok -n "$(lock_free && echo free)")"
 
-# Six waiters see the same stale owner at once; the jobs must never overlap.
-clean; mkdir "$LOCK"; echo "$DEAD gone 1000" > "$LOCK/owner"; : > "$SB/race"
+# Six waiters on one held lock; the holder is killed: they run one after another, never two at once.
+clean; hold_lock; : > "$SB/race"
 for i in 1 2 3 4 5 6; do
   ( env HEAVY_JOB_STORE="$SB/store" HEAVY_JOB_POLL=1 MEMGATE_PROC_MEMINFO="$SB/no-such-meminfo" MEMGATE_SYSCTL="$SB/sysctl" \
       HEAVY_JOB_DF_KB=99999999 bash "$HJ" --wait 30 -- bash -c 'echo S >> "$0"; sleep 0.3; echo E >> "$0"' "$SB/race" >/dev/null 2>&1 ) &
 done
+sleep 1.5; kill -9 "$HOLDER"
 wait
 RACE="$(tr -d '\n' < "$SB/race")"
-check "six waiters on one stale lock: all six ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
-check "no lock or takeover mutex is left behind" "$(ok ! -e "$LOCK/owner" -a ! -e "$LOCK/takeover")"
+check "six waiters on a lock whose holder is killed: all six ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
+check "the lock is free afterwards, no holder line left" "$(ok -n "$(lock_free && echo free)" -a ! -e "$LOCK/holder")"
 
-# M08 / M12 (Viktor 67903): two takeover branches the race above never reaches (its window is milliseconds), driven
-# deterministically on the lock functions alone, sourced from the script (the "--- lock:" block up to "child=0").
-# excl_create is wrapped so a live owner line appears at the exact step under test:
-#   reread: right after this caller wins the takeover mutex -> the owner re-read must see it and keep it (9013 L1);
-#   late:   right before the takeover's own take_lock -> try_lock must report the lock as not taken.
-LOCKFNS="$SB/lockfns.sh"
-sed -n '/^# --- lock: the OWNER FILE/,/^child=0$/p' "$HJ" | sed '$d' > "$LOCKFNS"
-check "the lock functions were extracted from heavy-job.sh" "$(ok -n "$(grep '^try_lock()' "$LOCKFNS")" -a -n "$(grep '^owner_is_stale()' "$LOCKFNS")")"
-tl() {  # $1: none | reread | late. Prints "<try_lock rc> <have_lock> <owner line>".
-  rm -rf "$SB/tl.lock"; mkdir "$SB/tl.lock"; echo "$DEAD gone 1000" > "$SB/tl.lock/owner"
-  ( MODE="$1"; LOCK="$SB/tl.lock"; NAME=tl; log() { :; }
-    . "$LOCKFNS"
-    eval "real_$(declare -f excl_create)"
-    excl_create() {
-      if [ "$MODE" = late ] && [ "$1" = "$LOCK/owner" ] && [ ! -e "$LOCK/owner" ]; then printf '%s\n' "$LIVELINE" > "$LOCK/owner"; fi
-      real_excl_create "$@" || return 1
-      if [ "$MODE" = reread ] && [ "$1" = "$LOCK/takeover" ]; then printf '%s\n' "$LIVELINE" > "$LOCK/owner"; fi
-      return 0
-    }
-    try_lock; echo "$? $have_lock $(cat "$LOCK/owner" 2>/dev/null)" )
-}
-LIVELINE="$$ live $(date +%s)"; export LIVELINE
-R="$(tl none)"
-check "takeover harness: a dead owner is taken over (rc 0, have_lock 1)" "$(ok "${R%% *}" = 0 -a -n "$(echo "$R" | grep '^0 1 [0-9]* tl ')")" "$R"
-R="$(tl reread)"
-check "M08: a live owner written while the mutex is held is re-read and kept; try_lock 1" "$(ok "$R" = "1 0 $LIVELINE" -a ! -e "$SB/tl.lock/takeover")" "$R"
-R="$(tl late)"
-check "M12: an owner created just before the takeover's take_lock -> try_lock 1, no lock held" "$(ok "$R" = "1 0 $LIVELINE" -a ! -e "$SB/tl.lock/takeover")" "$R"
-R="$( ( LOCK="$SB/tl.lock"; NAME=tl; log() { :; }; . "$LOCKFNS"; owner_is_stale "1 other $(date +%s)"; echo $? ) )"
-check "owner_is_stale: pid 1 (kill -0 EPERM) with a fresh epoch is not stale" "$(ok "$R" = 1)" "rc=$R"
-R="$( ( LOCK="$SB/tl.lock"; NAME=tl; log() { :; }; . "$LOCKFNS"; owner_is_stale "$DEAD gone $(date +%s)"; echo $? ) )"
-check "owner_is_stale: a pid that is gone (ESRCH) is stale" "$(ok "$R" = 0)" "rc=$R"
-
-# The sandbox itself (b1ef18f0): macOS uappnd on store/ refuses rmdir of a folder in it but lets the files inside the
-# lock folder go, which is exactly the kc-v5 rule. Measured 2026-12-16: 14:24, 15:03 and 15:52 each start waited on
-# the empty folder the previous sandboxed run left, until Klodel removed it by hand.
+# The sandbox itself (b1ef18f0): macOS uappnd on store/ refuses rmdir of a folder in it, the kc-v5 rule. The flock
+# design deletes no folder, so nothing is left to wait on.
 if [ "$(uname)" = Darwin ]; then
   clean
   chflags uappnd "$SB/store"
   hj --name sb1 --wait 0 -- touch "$SB/ran-sb1"
-  check "sandbox: a job runs, and its release leaves at most an empty folder" "$(ok "$RC" = 0 -a -f "$SB/ran-sb1" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
+  check "sandbox: a job runs, and the lock is free after it" "$(ok "$RC" = 0 -a -f "$SB/ran-sb1" -a -n "$(lock_free && echo free)")" "rc=$RC $OUT"
   hj --name sb2 --wait 0 -- touch "$SB/ran-sb2"
-  check "sandbox: the next job starts at once (no wait on the left-over folder)" "$(ok "$RC" = 0 -a -f "$SB/ran-sb2")" "rc=$RC $OUT"
-  mkdir -p "$LOCK"; echo "$DEAD gone 1000" > "$LOCK/owner"
-  hj --name sb3 --wait 2 -- touch "$SB/ran-sb3"
-  check "sandbox: a stale owner is taken over, no takeover mutex left" "$(ok "$RC" = 0 -a -f "$SB/ran-sb3" -a ! -e "$LOCK/takeover" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
-  echo "$DEAD gone 1000" > "$LOCK/owner"; : > "$SB/race-sb"
+  check "sandbox: the next job starts at once" "$(ok "$RC" = 0 -a -f "$SB/ran-sb2")" "rc=$RC $OUT"
+  hold_lock; kill -9 "$HOLDER"; wait "$HOLDER" 2>/dev/null
+  hj --name sb3 --wait 0 -- touch "$SB/ran-sb3"
+  check "sandbox: a holder killed with -9 leaves a free lock" "$(ok "$RC" = 0 -a -f "$SB/ran-sb3")" "rc=$RC $OUT"
+  hold_lock; : > "$SB/race-sb"
   for i in 1 2 3 4 5 6; do
     ( env HEAVY_JOB_STORE="$SB/store" HEAVY_JOB_POLL=1 MEMGATE_PROC_MEMINFO="$SB/no-such-meminfo" MEMGATE_SYSCTL="$SB/sysctl" \
         HEAVY_JOB_DF_KB=99999999 bash "$HJ" --wait 30 -- bash -c 'echo S >> "$0"; sleep 0.3; echo E >> "$0"' "$SB/race-sb" >/dev/null 2>&1 ) &
   done
+  sleep 1.5; kill -9 "$HOLDER"
   wait
   RACE="$(tr -d '\n' < "$SB/race-sb")"
-  check "sandbox: six waiters on one stale lock, all ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
+  check "sandbox: six waiters, holder killed, all ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
   chflags nouappnd "$SB/store"
 fi
 
@@ -244,7 +275,7 @@ GC_ALIVE=no; [ -n "$GC" ] && kill -0 "$GC" 2>/dev/null && GC_ALIVE=yes
 check "the grandchild (whole process group) is gone" "$(ok -n "$GC" -a "$GC_ALIVE" = no)" "gc=$GC alive=$GC_ALIVE"
 [ "$GC_ALIVE" = yes ] && kill "$GC"
 check "WATCHDOG STOP is logged" "$(ok -n "$(grep 'WATCHDOG STOP: free memory 10% < 25%' "$SB/store/heavy-job.log")")"
-check "the lock is released after a watchdog stop" "$(ok ! -e "$LOCK")"
+check "the lock is free after a watchdog stop" "$(ok -n "$(lock_free && echo free)" -a ! -e "$LOCK/holder")"
 
 # Disk watchdog: started at 5.5 GiB; dropping to 4 GiB (below the start floor, above the
 # 3 GiB kill floor) must NOT stop the job; dropping to 2 GiB must (024b8ac4).
@@ -271,7 +302,7 @@ clean; level 70
 HEAVY_JOB_VM_PID=4242 hj --name mflux --wait 1 -- bash -c 'echo ran > "$0"' "$SB/vm1"
 check "VM running -> another heavy job is not started (75) and does not run" "$(ok "$RC" = 75 -a ! -e "$SB/vm1")" "rc=$RC $OUT"
 check "...says it is the VM, with its pid and the way out" "$(ok -n "$(echo "$OUT" | grep 'a Colima VM is running (limactl pid 4242): it holds its memory until colima stop')")" "$OUT"
-check "...and takes no lock" "$(ok ! -e "$LOCK")"
+check "...and takes no lock" "$(ok -n "$(lock_free && echo free)" -a ! -e "$LOCK/holder")"
 check "the test hook leaves a WARN in heavy-job.log (Viktor I1)" "$(ok -n "$(grep "WARN test hook HEAVY_JOB_VM_PID='4242'" "$SB/store/heavy-job.log")")"
 HEAVY_JOB_VM_PID=4242 hj --name colima --allow-vm --wait 1 -- bash -c 'echo ran > "$0"' "$SB/vm2"
 check "--allow-vm (the VM's own start, the cleanup) runs past a running VM" "$(ok "$RC" = 0 -a -f "$SB/vm2")" "rc=$RC $OUT"
@@ -298,6 +329,13 @@ check "--allow-vm for a non-VM job (the cleanup) is not held by the swap rule" "
 HEAVY_JOB_VM_PID= HEAVY_JOB_SWAP_PCT=99 DF_KB=$(( 10 * 1048576 )) hj --name colima --vm-max-swap-pct 100 --vm-min-disk-gb 10 --wait 1 -- "$SB/vmbin/colima" start
 check "--vm-max-swap-pct 100 lifts the swap rule" "$(ok "$RC" = 0 -a -e "$SB/colima.ran")" "rc=$RC $OUT"
 rm -f "$SB/colima.ran"
+# colima start leaves its VM daemon running: started with fd 9 closed, the daemon must not hold the lock (its own
+# colima stop would wait for ever); the running VM is the 2b rule's business.
+printf '#!/usr/bin/env bash\nsleep 30 >/dev/null 2>&1 &\necho $! > "%s/vmd.pid"\n' "$SB" > "$SB/vmbin/colima"; chmod +x "$SB/vmbin/colima"
+clean; rm -f "$SB/vmd.pid"
+HEAVY_JOB_VM_PID= HEAVY_JOB_SWAP_PCT=40 DF_KB=$(( 10 * 1048576 )) hj --name colima --allow-vm --wait 1 -- "$SB/vmbin/colima" start
+check "colima start leaves a daemon: the job ends and the lock is free while the daemon runs" "$(ok "$RC" = 0 -a -s "$SB/vmd.pid" -a -n "$(lock_free && echo free)")" "rc=$RC $OUT"
+kill "$(cat "$SB/vmd.pid" 2>/dev/null)" 2>/dev/null
 echo "total = 3072.00M  used = 2764.80M  free = 307.20M  (encrypted)" > "$SB/swapusage"  # sysctl -n form
 OUT="$(env -u HEAVY_JOB_SWAP_PCT HEAVY_JOB_VM_PID= HEAVY_JOB_STORE="$SB/store" HEAVY_JOB_POLL=1 MEMGATE_PROC_MEMINFO="$SB/no-such-meminfo" MEMGATE_SYSCTL="$SB/sysctl" \
     HEAVY_JOB_DF_KB=99999999 bash "$HJ" --name colima --wait 0 -- "$SB/vmbin/colima" start 2>&1)"; RC=$?
@@ -361,7 +399,7 @@ for _ in $(seq 1 67); do
   [ -e "$SB/d2" ] && [ -n "$r2" ] && [ -e "$r2/rc" ] && break; sleep 0.3
 done
 check "detached: the caller is killed mid-run, the job still finishes" "$(ok -e "$SB/d2" -a "$(cat "$r2/rc" 2>/dev/null)" = 0)" "rc=$(cat "$r2/rc" 2>/dev/null) $(tail -3 "$SB/store/heavy-job.log")"
-check "detached: the lock is released after it" "$(ok ! -e "$SB/store/.heavy-job.lock")"
+check "detached: the lock is free after it, no holder line left" "$(ok -n "$(lock_free && echo free)" -a ! -e "$LOCK/holder")"
 
 # --stop: the deliberate stop (the old Ctrl-C)
 rm -f "$SB/d3"
