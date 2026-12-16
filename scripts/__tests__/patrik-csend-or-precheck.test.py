@@ -61,5 +61,19 @@ rc, out = run('import sys\nprint("\\n".join("L%d" % i for i in range(20)))\nsys.
 check('a long error: at most 5 lines reach the round', rc == 0 and len(out.split('\n')) == 5 and 'SKIP' not in out,
       repr((rc, out)))
 
+# Viktor 67693: a guard that fails (rc 1, 2) but prints "SKIP" must never give the scheduler's exact SKIP
+# (src/web/schedule-runner.ts trims stdout and compares it to 'SKIP'); the first line is a fixed prefix.
+PREFIX = 'precheck patrik-csend-or: guard exit '
+for code, src, label in (
+        (1, 'print("SKIP")', 'SKIP on stdout'),
+        (2, 'sys.stderr.write("SKIP\\n")', 'SKIP on stderr'),
+        (2, 'sys.stdout.write("SKIP\\r\\n")', 'SKIP with a CR'),
+        (2, 'print("SKIP\\n\\n\\n\\n\\nERROR real line 6")', 'SKIP, blank lines, the real error on line 6')):
+    rc, out = run('import sys\n%s\nsys.exit(%d)\n' % (src, code))
+    check('guard exit %d with %s: not SKIP, the prefix first' % (code, label),
+          rc == 0 and out.strip() != 'SKIP' and out.split('\n')[0] == PREFIX + str(code), repr((rc, out)))
+rc, out = run('import sys\nprint("ERROR patrik-csend-or: boom")\nsys.exit(2)\n')
+check('the guard line follows the prefix unchanged', out.split('\n')[1:2] == ['ERROR patrik-csend-or: boom'], repr(out))
+
 print('%d FAIL' % len(FAILS))
 sys.exit(1 if FAILS else 0)
