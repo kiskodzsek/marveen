@@ -343,9 +343,19 @@ vm_start_block() {
 [[ -n "${HEAVY_JOB_VM_PID+x}" ]] && log "WARN test hook HEAVY_JOB_VM_PID='${HEAVY_JOB_VM_PID}' overrides the VM check"
 [[ -n "${HEAVY_JOB_DF_KB_FILE:-}${HEAVY_JOB_DF_KB:-}" ]] && log "WARN test hook HEAVY_JOB_DF_KB${HEAVY_JOB_DF_KB_FILE:+_FILE} overrides the disk reading"
 
-# --- lock: mkdir is atomic on every filesystem we run on; flock is not on macOS ---
+# --- lock: the OWNER FILE is the lock, created with O_EXCL (bash noclobber); the folder is only its home ---
+# Until 2026-12-16 the lock was the folder (mkdir/rm -rf). The kc-v5 sandbox refuses rmdir of any folder below
+# store/ (src/web/sandbox/kc-v5-template.ts:33-37, the database-exfiltration rule), so every sandboxed run left an
+# empty folder that the next start waited on until someone removed it by hand (card b1ef18f0: 14:24, 15:03, 15:52).
+# Files inside a store/ folder can still be created and removed there, so the lock lives in a file: an empty or
+# missing folder is a free lock, and releasing never needs rmdir (it is still tried, for a tidy store/).
 have_lock=0
-release() { (( have_lock )) && rm -rf "$LOCK" 2>/dev/null; have_lock=0; }
+# One O_EXCL create: exactly one of any number of concurrent callers gets the file.
+excl_create() { ( set -o noclobber; printf '%s\n' "$2" >"$1" ) 2>/dev/null; }
+release() {
+  (( have_lock )) || return 0
+  rm -f "$LOCK/owner" 2>/dev/null; rmdir "$LOCK" 2>/dev/null; have_lock=0
+}
 
 # Seconds since pid $1 started (ps etime is [[dd-]hh:]mm:ss on macOS and Linux).
 proc_age() {
@@ -375,38 +385,39 @@ owner_is_stale() {
 
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 
+take_lock() {
+  mkdir -p "$LOCK" 2>/dev/null
+  excl_create "$LOCK/owner" "$$ $NAME $(date +%s)" && have_lock=1
+}
+
 try_lock() {
-  if mkdir "$LOCK" 2>/dev/null; then
-    echo "$$ $NAME $(date +%s)" >"$LOCK/owner"; have_lock=1; return 0
-  fi
+  take_lock && return 0
   local seen t; seen="$(cat "$LOCK/owner" 2>/dev/null)"
   if [[ -z "$seen" ]]; then
-    # No owner line: either it is being written right now, or the owner died
-    # between mkdir and the write. Only the second leaves it there for 60 s.
-    t="$(mtime "$LOCK")"
+    # An owner file with no line: either it is being written right now, or the owner died
+    # between the create and the write. Only the second leaves it there for 60 s.
+    t="$(mtime "$LOCK/owner")"
     [[ "$t" =~ ^[0-9]+$ ]] && (( $(date +%s) - t > 60 )) || return 1
   else
     owner_is_stale "$seen" || return 1
   fi
-  # Takeover goes through its own mkdir mutex, and the owner is re-read inside
+  # Takeover goes through its own O_EXCL mutex file, and the owner is re-read inside
   # it: two waiters that both saw the same stale owner cannot both win, and the
   # loser cannot delete the winner's fresh lock (Viktor 9013 L1). Holding the
   # mutex takes milliseconds, so one older than 60 s is left by a killed
-  # process and is cleared.
-  local tk="$LOCK.takeover"
-  if ! mkdir "$tk" 2>/dev/null; then
+  # process and is cleared. (The pre-12-16 mutex folder "$LOCK.takeover" is no longer used.)
+  local tk="$LOCK/takeover"
+  if ! excl_create "$tk" "$$"; then
     t="$(mtime "$tk")"
-    [[ "$t" =~ ^[0-9]+$ ]] && (( $(date +%s) - t > 60 )) && rmdir "$tk" 2>/dev/null
+    [[ "$t" =~ ^[0-9]+$ ]] && (( $(date +%s) - t > 60 )) && rm -f "$tk" 2>/dev/null
     return 1
   fi
   if [[ "$(cat "$LOCK/owner" 2>/dev/null)" == "$seen" ]]; then
     log "stale lock (owner: ${seen:-none}) removed"
-    rm -rf "$LOCK" 2>/dev/null
+    rm -f "$LOCK/owner" 2>/dev/null
   fi
-  if mkdir "$LOCK" 2>/dev/null; then
-    echo "$$ $NAME $(date +%s)" >"$LOCK/owner"; have_lock=1
-  fi
-  rmdir "$tk" 2>/dev/null
+  take_lock
+  rm -f "$tk" 2>/dev/null
   (( have_lock ))
 }
 

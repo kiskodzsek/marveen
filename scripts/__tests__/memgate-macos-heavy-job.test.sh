@@ -29,7 +29,7 @@ check() { DONE=$((DONE+1)); if [ "$2" = "0" ]; then echo "PASS  $1"; else echo "
 ok() { [ "$@" ] && echo 0 || echo 1; }
 
 SB="$(mktemp -d "${TMPDIR:-/tmp}/memgatemac.XXXXXX")"
-trap 'rm -rf "$SB"' EXIT
+trap 'chflags nouappnd "$SB/store" 2>/dev/null; rm -rf "$SB"' EXIT
 mkdir -p "$SB/store" "$SB/bin"
 printf '#!/usr/bin/env bash\necho %s\n' "'{\"ok\":true,\"result\":{\"message_id\":1}}'" > "$SB/bin/curl"
 # sysctl stand-in: 16 GiB, free percentage from $SB/level ("bad" -> garbage).
@@ -114,26 +114,40 @@ check "stale lock (owner pid dead) is taken over and the job runs" "$(ok "$RC" =
 
 # L1 (Viktor 9013): pid reuse, ownerless locks, the takeover mutex, the race.
 true & DEAD=$!; wait "$DEAD"
-clean() { rm -rf "$LOCK" "$LOCK.takeover"; }
+clean() { chflags nouappnd "$SB/store" 2>/dev/null; rm -rf "$LOCK" "$LOCK.takeover"; }
 clean; sleep 60 & LIVE=$!
 mkdir "$LOCK"; echo "$LIVE other 1000" > "$LOCK/owner"
 hj --wait 2 -- touch "$SB/ran7"
 check "owner pid alive but started after the lock (reused pid) -> taken over" "$(ok "$RC" = 0 -a -f "$SB/ran7")" "rc=$RC $OUT"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 
+# The lock is the owner FILE, not the folder (card b1ef18f0, 2026-12-16): the kc-v5 sandbox refuses rmdir below
+# store/ (src/web/sandbox/kc-v5-template.ts:33-37), so a sandboxed release leaves an empty folder behind. An empty
+# folder is a free lock; an owner file with no line yet is the "being written / died while writing" case.
 clean; mkdir "$LOCK"
-hj --wait 1 -- touch "$SB/ran8"
-check "ownerless lock younger than 60 s is left alone (75)" "$(ok "$RC" = 75 -a ! -e "$SB/ran8" -a -d "$LOCK")" "rc=$RC $OUT"
-touch -t 202001010000 "$LOCK"
+hj --wait 0 -- touch "$SB/ran8"
+check "an empty lock folder (left by a sandboxed release) is free: the job runs at once" "$(ok "$RC" = 0 -a -f "$SB/ran8")" "rc=$RC $OUT"
+clean; mkdir "$LOCK"; : > "$LOCK/owner"
+hj --wait 1 -- touch "$SB/ran8b"
+check "an empty owner file younger than 60 s is left alone (75)" "$(ok "$RC" = 75 -a ! -e "$SB/ran8b" -a -f "$LOCK/owner")" "rc=$RC $OUT"
+touch -t 202001010000 "$LOCK/owner"
 hj --wait 2 -- touch "$SB/ran9"
-check "ownerless lock older than 60 s is taken over" "$(ok "$RC" = 0 -a -f "$SB/ran9" -a ! -e "$LOCK")" "rc=$RC $OUT"
+check "an empty owner file older than 60 s is taken over" "$(ok "$RC" = 0 -a -f "$SB/ran9" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
 
-clean; mkdir "$LOCK" "$LOCK.takeover"; echo "$DEAD gone 1000" > "$LOCK/owner"
+clean; mkdir "$LOCK"; : > "$LOCK/takeover"; echo "$DEAD gone 1000" > "$LOCK/owner"
 hj --wait 1 -- touch "$SB/ran10"
 check "a fresh takeover mutex blocks the takeover; the stale lock stays" "$(ok "$RC" = 75 -a ! -e "$SB/ran10" -a -n "$(grep "^$DEAD gone" "$LOCK/owner" 2>/dev/null)")" "rc=$RC $OUT"
-touch -t 202001010000 "$LOCK.takeover"
+touch -t 202001010000 "$LOCK/takeover"
 hj --wait 3 -- touch "$SB/ran11"
-check "a takeover mutex older than 60 s is cleared, then the job runs" "$(ok "$RC" = 0 -a -f "$SB/ran11" -a ! -e "$LOCK" -a ! -e "$LOCK.takeover")" "rc=$RC $OUT"
+check "a takeover mutex older than 60 s is cleared, then the job runs" "$(ok "$RC" = 0 -a -f "$SB/ran11" -a ! -e "$LOCK/owner" -a ! -e "$LOCK/takeover")" "rc=$RC $OUT"
+
+# The pre-12-16 mutex was a folder next to the lock; one left by a sandboxed takeover must not block anything.
+clean; mkdir "$LOCK.takeover"
+hj --wait 0 -- touch "$SB/ran11b"
+check "an old-style takeover folder does not block a free lock" "$(ok "$RC" = 0 -a -f "$SB/ran11b")" "rc=$RC $OUT"
+clean; mkdir "$LOCK" "$LOCK.takeover"; echo "$DEAD gone 1000" > "$LOCK/owner"
+hj --wait 2 -- touch "$SB/ran11c"
+check "an old-style takeover folder does not block a stale-lock takeover" "$(ok "$RC" = 0 -a -f "$SB/ran11c")" "rc=$RC $OUT"
 
 # Six waiters see the same stale owner at once; the jobs must never overlap.
 clean; mkdir "$LOCK"; echo "$DEAD gone 1000" > "$LOCK/owner"; : > "$SB/race"
@@ -144,7 +158,31 @@ done
 wait
 RACE="$(tr -d '\n' < "$SB/race")"
 check "six waiters on one stale lock: all six ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
-check "no lock or takeover mutex is left behind" "$(ok ! -e "$LOCK" -a ! -e "$LOCK.takeover")"
+check "no lock or takeover mutex is left behind" "$(ok ! -e "$LOCK/owner" -a ! -e "$LOCK/takeover")"
+
+# The sandbox itself (b1ef18f0): macOS uappnd on store/ refuses rmdir of a folder in it but lets the files inside the
+# lock folder go, which is exactly the kc-v5 rule. Measured 2026-12-16: 14:24, 15:03 and 15:52 each start waited on
+# the empty folder the previous sandboxed run left, until Klodel removed it by hand.
+if [ "$(uname)" = Darwin ]; then
+  clean
+  chflags uappnd "$SB/store"
+  hj --name sb1 --wait 0 -- touch "$SB/ran-sb1"
+  check "sandbox: a job runs, and its release leaves at most an empty folder" "$(ok "$RC" = 0 -a -f "$SB/ran-sb1" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
+  hj --name sb2 --wait 0 -- touch "$SB/ran-sb2"
+  check "sandbox: the next job starts at once (no wait on the left-over folder)" "$(ok "$RC" = 0 -a -f "$SB/ran-sb2")" "rc=$RC $OUT"
+  mkdir -p "$LOCK"; echo "$DEAD gone 1000" > "$LOCK/owner"
+  hj --name sb3 --wait 2 -- touch "$SB/ran-sb3"
+  check "sandbox: a stale owner is taken over, no takeover mutex left" "$(ok "$RC" = 0 -a -f "$SB/ran-sb3" -a ! -e "$LOCK/takeover" -a ! -e "$LOCK/owner")" "rc=$RC $OUT"
+  echo "$DEAD gone 1000" > "$LOCK/owner"; : > "$SB/race-sb"
+  for i in 1 2 3 4 5 6; do
+    ( env HEAVY_JOB_STORE="$SB/store" HEAVY_JOB_POLL=1 MEMGATE_PROC_MEMINFO="$SB/no-such-meminfo" MEMGATE_SYSCTL="$SB/sysctl" \
+        HEAVY_JOB_DF_KB=99999999 bash "$HJ" --wait 30 -- bash -c 'echo S >> "$0"; sleep 0.3; echo E >> "$0"' "$SB/race-sb" >/dev/null 2>&1 ) &
+  done
+  wait
+  RACE="$(tr -d '\n' < "$SB/race-sb")"
+  check "sandbox: six waiters on one stale lock, all ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
+  chflags nouappnd "$SB/store"
+fi
 
 # I1 (Viktor 9013): the log keeps the command name, not its arguments.
 clean; SECRET="customer-$$.wav"
