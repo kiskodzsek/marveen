@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, lstatSync, symlinkSync, rmSync, realpathSync, renameSync, statSync, chmodSync, mkdtempSync, unlinkSync } from 'node:fs'
 import { AGENT_PANE_SIZE_ARGS } from './agent-pane-size.js'
 import { encodeClaudeProjectDir } from '../claude-project-dir.js'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { AGENT_LOCAL_BASE_URL } from '../config.js'
@@ -1248,6 +1248,25 @@ export function ensureSharedClaudeOnboarded(dotClaudePath: string = join(homedir
 // symlinked homes) since Claude Code keys trust by the resolved path. Write is
 // atomic and only performed on actual change, so a live Claude Code process
 // racing us never sees a torn file and an already-stamped launch is a no-op.
+// The git repository that holds `dir`: the nearest ancestor, `dir` itself included, with a `.git` entry (a
+// directory in a main clone, a file in a linked worktree); null if there is none up to the filesystem root.
+// Claude Code now asks the folder-trust question for the WHOLE repository ("This folder is part of the
+// repository at: /Users/klodel/marveen. Saying yes trusts that whole repository") and keys the answer on the
+// repository root, so a trusted agents/<name> entry alone no longer clears the dialog. Measured 2026-12-16
+// (Klodel 67435/67442): Dave and Kernel parked on it after a context-guard restart because their
+// projects["/Users/klodel/marveen"].hasTrustDialogAccepted was false while agents/<name> was true; the eight
+// agents with a true root entry restarted cleanly.
+export function gitRepoRootFor(dir: string): string | null {
+  let cur = dir
+  for (let i = 0; i < 256; i++) {
+    if (existsSync(join(cur, '.git'))) return cur
+    const up = dirname(cur)
+    if (up === cur) return null
+    cur = up
+  }
+  return null
+}
+
 export function stampProjectTrustForDir(dotClaudePath: string, projectDir: string): boolean {
   try {
     let data: Record<string, unknown> = {}
@@ -1278,10 +1297,28 @@ export function stampProjectTrustForDir(dotClaudePath: string, projectDir: strin
       }
       changed = true
     }
+    // The repository root (see gitRepoRootFor): only the trust answer, the same single flag the interactive
+    // "Yes, I trust" writes there; the dir's own onboarding flags stay on the dir entries above.
+    const roots = new Set<string>()
+    for (const dir of dirs) {
+      const root = gitRepoRootFor(dir)
+      if (root === null || dirs.has(root)) continue
+      roots.add(root)
+      try { roots.add(realpathSync(root)) } catch { /* keep the unresolved key */ }
+    }
+    for (const root of roots) {
+      if (dirs.has(root)) continue
+      const base = (projects[root] && typeof projects[root] === 'object')
+        ? projects[root] as Record<string, unknown>
+        : {}
+      if (base.hasTrustDialogAccepted === true) continue
+      projects[root] = { ...base, hasTrustDialogAccepted: true }
+      changed = true
+    }
     if (!changed) return false
     data.projects = projects
     atomicWriteFileSync(dotClaudePath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-    logger.info({ dotClaudePath, projectDir }, 'project-trust: stamped folder-trust consent for agent dir')
+    logger.info({ dotClaudePath, projectDir, repoRoots: [...roots] }, 'project-trust: stamped folder-trust consent for agent dir')
     return true
   } catch (err) {
     // Unparseable/unwritable file: leave it to Claude Code (same policy as
