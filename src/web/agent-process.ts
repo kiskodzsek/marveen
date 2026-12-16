@@ -1248,16 +1248,20 @@ export function ensureSharedClaudeOnboarded(dotClaudePath: string = join(homedir
 // symlinked homes) since Claude Code keys trust by the resolved path. Write is
 // atomic and only performed on actual change, so a live Claude Code process
 // racing us never sees a torn file and an already-stamped launch is a no-op.
-// The git repository that holds `dir`: the nearest ancestor, `dir` itself included, with a `.git` entry (a
-// directory in a main clone, a file in a linked worktree); null if there is none up to the filesystem root.
-// Claude Code now asks the folder-trust question for the WHOLE repository ("This folder is part of the
-// repository at: /Users/klodel/marveen. Saying yes trusts that whole repository") and keys the answer on the
-// repository root, so a trusted agents/<name> entry alone no longer clears the dialog. Measured 2026-12-16
+// The git repository that PHYSICALLY holds `dir`: `dir` is resolved first (realpathSync.native: symlinks, "..",
+// and the on-disk letter case), then the nearest ancestor of that physical path, the path itself included, with a
+// `.git` entry (a directory in a main clone, a file in a linked worktree) is returned, as a resolved path; null if
+// `dir` does not resolve or no ancestor has one. Walking the unresolved text instead (Viktor 67464) let a symlinked
+// agent dir inside an outer repository, or a ".." path out of one, name the wrong repository.
+// Why the root matters: Claude Code now asks the folder-trust question for the WHOLE repository ("This folder is
+// part of the repository at: /Users/klodel/marveen. Saying yes trusts that whole repository") and keys the answer
+// on the repository root, so a trusted agents/<name> entry alone no longer clears the dialog. Measured 2026-12-16
 // (Klodel 67435/67442): Dave and Kernel parked on it after a context-guard restart because their
 // projects["/Users/klodel/marveen"].hasTrustDialogAccepted was false while agents/<name> was true; the eight
 // agents with a true root entry restarted cleanly.
 export function gitRepoRootFor(dir: string): string | null {
-  let cur = dir
+  let cur: string
+  try { cur = realpathSync.native(dir) } catch { return null }
   for (let i = 0; i < 256; i++) {
     if (existsSync(join(cur, '.git'))) return cur
     const up = dirname(cur)
@@ -1267,7 +1271,7 @@ export function gitRepoRootFor(dir: string): string | null {
   return null
 }
 
-export function stampProjectTrustForDir(dotClaudePath: string, projectDir: string): boolean {
+export function stampProjectTrustForDir(dotClaudePath: string, projectDir: string, installRoot: string = PROJECT_ROOT): boolean {
   try {
     let data: Record<string, unknown> = {}
     if (existsSync(dotClaudePath)) {
@@ -1297,28 +1301,32 @@ export function stampProjectTrustForDir(dotClaudePath: string, projectDir: strin
       }
       changed = true
     }
-    // The repository root (see gitRepoRootFor): only the trust answer, the same single flag the interactive
-    // "Yes, I trust" writes there; the dir's own onboarding flags stay on the dir entries above.
-    const roots = new Set<string>()
-    for (const dir of dirs) {
-      const root = gitRepoRootFor(dir)
-      if (root === null || dirs.has(root)) continue
-      roots.add(root)
-      try { roots.add(realpathSync(root)) } catch { /* keep the unresolved key */ }
-    }
-    for (const root of roots) {
-      if (dirs.has(root)) continue
-      const base = (projects[root] && typeof projects[root] === 'object')
-        ? projects[root] as Record<string, unknown>
-        : {}
-      if (base.hasTrustDialogAccepted === true) continue
-      projects[root] = { ...base, hasTrustDialogAccepted: true }
-      changed = true
+    // The repository root (see gitRepoRootFor), ONLY when it is this installation's own root (resolved): a stray
+    // .git elsewhere (a home dir, an outer or a neighbouring repository) gives no wider trust, it is logged and
+    // skipped (Viktor 67464). Only the trust answer is written, the same single flag the interactive "Yes, I trust"
+    // writes there; the dir's own onboarding flags stay on the dir entries above.
+    const root = gitRepoRootFor(projectDir)
+    let installReal: string | null = null
+    try { installReal = realpathSync.native(installRoot) } catch { /* no install root: no root write */ }
+    const roots: string[] = []
+    if (root !== null && !dirs.has(root)) {
+      if (root === installReal) {
+        roots.push(root)
+        const base = (projects[root] && typeof projects[root] === 'object')
+          ? projects[root] as Record<string, unknown>
+          : {}
+        if (base.hasTrustDialogAccepted !== true) {
+          projects[root] = { ...base, hasTrustDialogAccepted: true }
+          changed = true
+        }
+      } else {
+        logger.info({ dotClaudePath, projectDir, repoRoot: root, installRoot: installReal }, 'project-trust: the repository root is not this installation\'s root, not trusted')
+      }
     }
     if (!changed) return false
     data.projects = projects
     atomicWriteFileSync(dotClaudePath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-    logger.info({ dotClaudePath, projectDir, repoRoots: [...roots] }, 'project-trust: stamped folder-trust consent for agent dir')
+    logger.info({ dotClaudePath, projectDir, repoRoots: roots }, 'project-trust: stamped folder-trust consent for agent dir')
     return true
   } catch (err) {
     // Unparseable/unwritable file: leave it to Claude Code (same policy as
