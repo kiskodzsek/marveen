@@ -3,7 +3,7 @@
 #
 # LEZÁRVA (card eed30a93 merged into b1ef18f0, Klodel 67944 A): the two fail-opens of the owner-file lock, (1) the
 # old takeover mutex aged and removed in two steps, (2) a job orphaned by kill -9 of its supervisor running on while
-# the lock read stale, are gone with it: the lock is a kernel lock (flock), see "--- lock:" below.
+# the lock read stale, are gone with it: the lock is a kernel lock (flock on the root folder /), see "--- lock:" below.
 #
 #   heavy-job.sh [--name N] [--min-free PCT] [--kill-below PCT] [--min-disk-gb GB] [--kill-disk-gb GB]
 #                [--wait SEC] [--ignore-host-disk] [--ignore-host-swap] [--allow-vm]
@@ -18,7 +18,7 @@
 # was fail-open on macOS. This wrapper is the shared rule for mflux, whisper,
 # render/video and `colima start`:
 #
-#   1. a single machine-wide lock (a flock on store/.heavy-job.lock/flock): one heavy job at a time;
+#   1. a single machine-wide lock (a flock on the root folder /): one heavy job at a time;
 #   2. start only when free memory >= --min-free (default 40%), the data
 #      volume has >= --min-disk-gb (default 5; it was 3 until card 024b8ac4:
 #      on 2026-10-31 the disk filled in 11 minutes, Patrik TG 12573) free, and a fresh
@@ -114,7 +114,8 @@
 #    --max-run SEC stops the job (exit 70, like the watchdog) after SEC seconds; 0 (default) = no limit.
 #    The run dir is 0700 (out/err 0600); the job never sees HEAVY_JOB_RUN (Viktor 34439).
 # Test hooks: MEMGATE_PROC_MEMINFO / MEMGATE_SYSCTL (lib/mem-read.sh),
-# HEAVY_JOB_STORE (state dir), HEAVY_JOB_DF_KB (fixed free-disk KB), HEAVY_JOB_DF_KB_FILE
+# HEAVY_JOB_STORE (state dir), HEAVY_JOB_LOCK_DIR (the folder flocked, default /),
+# HEAVY_JOB_DF_KB (fixed free-disk KB), HEAVY_JOB_DF_KB_FILE
 # (free-disk KB read from a file at every check),
 # HEAVY_JOB_POLL (seconds between checks, default 3), HEAVY_JOB_DETACH (see point 4).
 
@@ -123,6 +124,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STORE="${HEAVY_JOB_STORE:-$HERE/../store}"
 LOCK="$STORE/.heavy-job.lock"
+LOCK_DIR="${HEAVY_JOB_LOCK_DIR:-/}"
 LOG="$STORE/heavy-job.log"
 POLL="${HEAVY_JOB_POLL:-3}"
 
@@ -346,38 +348,58 @@ vm_start_block() {
 # A stray export (e.g. from a test shell) would silently turn the VM rule off.
 [[ -n "${HEAVY_JOB_VM_PID+x}" ]] && log "WARN test hook HEAVY_JOB_VM_PID='${HEAVY_JOB_VM_PID}' overrides the VM check"
 [[ -n "${HEAVY_JOB_DF_KB_FILE:-}${HEAVY_JOB_DF_KB:-}" ]] && log "WARN test hook HEAVY_JOB_DF_KB${HEAVY_JOB_DF_KB_FILE:+_FILE} overrides the disk reading"
+[[ -n "${HEAVY_JOB_LOCK_DIR+x}" ]] && log "WARN test hook HEAVY_JOB_LOCK_DIR='${HEAVY_JOB_LOCK_DIR}' replaces the machine-wide lock on /"
 
-# --- lock: a KERNEL lock, flock(2) on $LOCK/flock through fd 9 (card b1ef18f0, Klodel 67944 A, Viktor 67942) ---
-# History. Until 2026-12-16 the lock was the folder (mkdir / rm -rf); the kc-v5 sandbox refuses rmdir of any folder
-# below store/ (src/web/sandbox/kc-v5-template.ts:33-37, the database-exfiltration rule), so every sandboxed run
-# left an empty folder that the next start waited on until someone removed it by hand (14:24, 15:03, 15:52). Any
-# design that decides "the owner is dead, take over" has to measure death, and every such measurement had a hole
-# (Viktor 67903, 67918): kill -0 read EPERM as death (a live owner taken over); the aged takeover mutex was measured
-# and removed in two steps (a waiter could delete another's fresh mutex); and a job orphaned by kill -9 of its
-# supervisor ran on while its lock read stale, so the next job overlapped it.
-# Now nobody decides: fd 9 is opened on $LOCK/flock, and flock(LOCK_EX|LOCK_NB) is taken on it (perl: macOS has no
-# flock(1)). The lock belongs to that open file. The job inherits fd 9, so the lock is held while the supervisor OR
-# any process of the job lives, and the kernel drops it when the last of them exits, however it dies: no takeover,
-# no stale rule, no mutex. Releasing deletes nothing (the sandbox rule above holds); the file stays, and an unheld
-# file is a free lock. After the flock, the path must still name that same regular file (dev + inode, lstat):
-# a lock file removed or swapped for a symlink is never taken. $LOCK/holder ("pid name epoch") only says who.
+# --- lock: a KERNEL lock, flock(2) on the ROOT FOLDER / through fd 9 (card b1ef18f0, Klodel 67944 A, 67966 A, 67982) ---
+# History. Until 2026-12-16 the lock was the folder store/.heavy-job.lock (mkdir / rm -rf); the kc-v5 sandbox refuses
+# rmdir of any folder below store/ (src/web/sandbox/kc-v5-template.ts:33-37, the database-exfiltration rule), so every
+# sandboxed run left an empty folder that the next start waited on until someone removed it by hand (14:24, 15:03,
+# 15:52). Every owner-file design then had to decide "the owner is dead, take over", and every such measurement had a
+# hole (Viktor 67903, 67918): EPERM read as death; the aged takeover mutex measured and removed in two steps; a job
+# orphaned by kill -9 of its supervisor running on while the next job started. A flock on a lock FILE fixed those, but
+# the file and its folder can be deleted, replaced or renamed from outside, and the next caller then locks a new inode
+# while the old holder runs (Viktor 67965, four reproduced cases).
+# The store folder was next (exec 9<"$STORE"), but it too can be renamed and made anew from outside the sandbox
+# (Kernel's own probe 2026-12-16: SNE, two jobs at once); any path but / can.
+# Now the lock is a flock(LOCK_EX|LOCK_NB) on an fd of the root folder / (exec 9<"$LOCK_DIR"; perl, as macOS has no
+# flock(1)): / cannot be renamed, removed or replaced (rename(2) of / is refused: "Is a directory", measured), so no
+# caller can be steered to another object. HEAVY_JOB_LOCK_DIR replaces it only for tests (a WARN line in the log).
+# Any other program holding a flock on / blocks every heavy job: 75, and the line says another program may hold it
+# (fail-closed by design, Klodel 67983).
+# After the flock, "$LOCK_DIR" must still name that same folder (dev + inode of the fd and of the path), so a folder
+# swapped mid-acquire (possible only under the test hook) is never taken. The job
+# inherits fd 9: the lock is held while the supervisor OR any process of the job lives, and the kernel drops it when
+# the last of them exits, however it dies. No stale rule, no takeover, no mutex, no lock file; releasing deletes
+# nothing. "$STORE/.heavy-job.holder" ("pid name epoch") only names the holder; it is created O_EXCL|O_NOFOLLOW and
+# read O_NONBLOCK|O_NOFOLLOW as a regular file only, so a symlink or FIFO there neither redirects a write nor hangs
+# a read (and with it --wait).
 # Exception: a VM START runs with fd 9 closed: `colima start` leaves a VM daemon running for hours, which would hold
 # the lock and block its own `colima stop`; the running VM is its own rule (2b, vm_pid).
 # Transition: an "$LOCK/owner" line is the pre-flock lock (mkdir era). It is honoured while its pid exists; only
-# "No such process" (ESRCH) frees it, then the file is removed. EPERM or any other answer keeps it.
+# "No such process" (ESRCH) frees it, then the file is removed. EPERM, any other answer, or an owner path that is not
+# a regular file keeps it.
 have_lock=0
-LOCK_FILE="$LOCK/flock"
 lock_why=""
-# One O_EXCL create (bash noclobber): used for the holder line.
-excl_create() { ( set -o noclobber; printf '%s\n' "$2" >"$1" ) 2>/dev/null; }
-# exit 0 = this process holds the flock on fd 9 and fd 9 is the regular file at $1; 1 = held by another; 2/3 = no.
-FLOCK_TRY='use Fcntl qw(:flock); open(my $fh, ">&=", 9) or exit 2; flock($fh, LOCK_EX|LOCK_NB) or exit 1;
-  my @a = stat($fh); my @b = lstat($ARGV[0]); exit 3 unless @b && -f _ && $a[0] == $b[0] && $a[1] == $b[1]; exit 0'
-flock_try() { /usr/bin/perl -e "$FLOCK_TRY" "$LOCK_FILE"; }
+# exit 0 = this process holds the flock on fd 9 and fd 9 is the folder at $1 now; 1 = held by another; 2/3 = no.
+FLOCK_TRY='use Fcntl qw(:flock); open(my $fh, "<&=", 9) or exit 2; flock($fh, LOCK_EX|LOCK_NB) or exit 1;
+  my @a = stat($fh); my @b = stat($ARGV[0]); exit 3 unless @b && -d _ && $a[0] == $b[0] && $a[1] == $b[1]; exit 0'
+flock_try() { /usr/bin/perl -e "$FLOCK_TRY" "$LOCK_DIR"; }
+# A regular file's first line, never following a link and never blocking on a FIFO; nothing (rc 1) otherwise.
+read_regular() {
+  /usr/bin/perl -e 'use Fcntl; sysopen(my $f, $ARGV[0], O_RDONLY|O_NONBLOCK|O_NOFOLLOW) or exit 1; -f $f or exit 1;
+    my $l = <$f>; defined $l or exit 1; chomp $l; print substr($l, 0, 200), "\n"; exit 0' "$1" 2>/dev/null
+}
+# One O_EXCL|O_NOFOLLOW create: a symlink, FIFO or any file already there makes it fail instead of writing through it.
+write_new() {
+  /usr/bin/perl -e 'use Fcntl; sysopen(my $f, $ARGV[0], O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0644) or exit 1;
+    print $f "$ARGV[1]\n"; close $f or exit 1; exit 0' "$1" "$2" 2>/dev/null
+}
+HOLDER="$STORE/.heavy-job.holder"
 # A pre-flock owner line still in force? 0 = yes (wait), 1 = no (none, or its pid is gone: removed).
 old_owner_holds() {
   local line opid err
-  line="$(cat "$LOCK/owner" 2>/dev/null)" || return 1
+  [[ -e "$LOCK/owner" || -L "$LOCK/owner" ]] || return 1
+  line="$(read_regular "$LOCK/owner")" || { lock_why="pre-flock owner $LOCK/owner is not a readable regular file"; return 0; }
   read -r opid _ <<< "$line"
   if [[ "$opid" =~ ^[0-9]+$ ]]; then
     err="$(export LC_ALL=C; kill -0 "$opid" 2>&1)" && { lock_why="pre-flock owner $line"; return 0; }
@@ -391,27 +413,25 @@ old_owner_holds() {
 }
 try_lock() {
   lock_why=""
-  mkdir -p "$LOCK" 2>/dev/null
   old_owner_holds && return 1
-  if [[ -L "$LOCK_FILE" || ( -e "$LOCK_FILE" && ! -f "$LOCK_FILE" ) ]]; then
-    lock_why="$LOCK_FILE is not a regular file (remove it by hand)"; return 1
-  fi
-  { exec 9>>"$LOCK_FILE"; } 2>/dev/null || { lock_why="cannot open $LOCK_FILE"; return 1; }
+  { exec 9<"$LOCK_DIR"; } 2>/dev/null || { lock_why="cannot open $LOCK_DIR"; return 1; }
   local r=0; flock_try || r=$?
   if (( r != 0 )); then
-    exec 9>&-
-    if (( r == 1 )); then lock_why="$(cat "$LOCK/holder" 2>/dev/null || echo '? (no holder line: a process of the last job still runs)')"
-    else lock_why="$LOCK_FILE changed under the lock (rc $r)"; fi
+    exec 9<&-
+    if (( r == 1 )); then
+      lock_why="$(read_regular "$HOLDER" || echo '? (no holder line: a process of the last job, or another program, holds it)')"
+      lock_why+=" [flock on $LOCK_DIR]"
+    else lock_why="$LOCK_DIR changed under the lock (rc $r)"; fi
     return 1
   fi
   have_lock=1
-  rm -f "$LOCK/holder" 2>/dev/null; excl_create "$LOCK/holder" "$$ $NAME $(date +%s)"
+  rm -f "$HOLDER" 2>/dev/null; write_new "$HOLDER" "$$ $NAME $(date +%s)"
   return 0
 }
 # The holder line goes first, then fd 9: a job process that still runs keeps the lock until it exits.
 release() {
   (( have_lock )) || return 0
-  rm -f "$LOCK/holder" 2>/dev/null; exec 9>&-; have_lock=0
+  rm -f "$HOLDER" 2>/dev/null; exec 9<&-; have_lock=0
 }
 
 child=0
