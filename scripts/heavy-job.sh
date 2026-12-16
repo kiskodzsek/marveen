@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # heavy-job.sh -- run ONE heavy job at a time, only with free memory, under a watchdog.
 #
+# NYITOTT FAIL-OPEN (card eed30a93, Klodel 67919 B, not a Known limit): (1) the old takeover mutex is aged and
+# removed in two steps; (2) a job orphaned by kill -9 of its supervisor runs on while the lock reads stale.
+# Fix direction: a kernel lock (flock).
+#
 #   heavy-job.sh [--name N] [--min-free PCT] [--kill-below PCT] [--min-disk-gb GB] [--kill-disk-gb GB]
 #                [--wait SEC] [--ignore-host-disk] [--ignore-host-swap] [--allow-vm]
 #                [--vm-max-swap-pct PCT] [--vm-min-disk-gb GB]
