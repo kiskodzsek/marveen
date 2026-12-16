@@ -374,11 +374,18 @@ proc_age() {
 # The owner line is "pid name epoch". Stale = the pid is gone (crash, kill -9,
 # reboot), or the pid is alive but started after the lock was taken, so the
 # number was reused by an unrelated process.
+# Stale needs positive evidence; a failed measurement is never read as death (Viktor 67903).
+# kill -0 fails with ESRCH ("No such process") only for a pid that does not exist. Any other
+# failure, EPERM above all (a sandbox that blocks signals, a process of another uid), means
+# the pid exists: then only a measured start after the lock makes it stale, and proc_age
+# failing (ps refused, unreadable etime) keeps the lock.
 owner_is_stale() {
-  local opid _n oepoch age
+  local opid _n oepoch age err
   read -r opid _n oepoch <<< "$1"
   [[ "$opid" =~ ^[0-9]+$ && "$oepoch" =~ ^[0-9]+$ ]] || return 1
-  kill -0 "$opid" 2>/dev/null || return 0
+  if ! err="$(export LC_ALL=C; kill -0 "$opid" 2>&1)"; then
+    [[ "$err" == *"No such process"* ]] && return 0
+  fi
   age="$(proc_age "$opid")" || return 1
   (( $(date +%s) - age > oepoch + 2 ))
 }

@@ -121,6 +121,14 @@ hj --wait 2 -- touch "$SB/ran7"
 check "owner pid alive but started after the lock (reused pid) -> taken over" "$(ok "$RC" = 0 -a -f "$SB/ran7")" "rc=$RC $OUT"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 
+# FAIL-OPEN (Viktor 67903): kill -0 on a live pid the caller may not signal (pid 1; a signal-blocking sandbox; another
+# uid) fails with EPERM, and the old owner_is_stale read ANY kill -0 failure as death, so it took a live owner's lock
+# and two heavy jobs ran at once. Only ESRCH is death; the owner line must stay byte for byte.
+clean; mkdir "$LOCK"; echo "1 other $(date +%s)" > "$LOCK/owner"; cp "$LOCK/owner" "$SB/owner-eperm.before"
+hj --wait 2 -- touch "$SB/ran7b"
+check "live owner that kill -0 answers with EPERM (pid 1) -> not taken over (75), job did not run" "$(ok "$RC" = 75 -a ! -e "$SB/ran7b")" "rc=$RC $OUT"
+check "...and its owner file is unchanged, byte for byte" "$(ok -n "$(cmp -s "$LOCK/owner" "$SB/owner-eperm.before" && echo same)")"
+
 # The lock is the owner FILE, not the folder (card b1ef18f0, 2026-12-16): the kc-v5 sandbox refuses rmdir below
 # store/ (src/web/sandbox/kc-v5-template.ts:33-37), so a sandboxed release leaves an empty folder behind. An empty
 # folder is a free lock; an owner file with no line yet is the "being written / died while writing" case.
@@ -159,6 +167,39 @@ wait
 RACE="$(tr -d '\n' < "$SB/race")"
 check "six waiters on one stale lock: all six ran, never two at once" "$(ok "$RACE" = SESESESESESE)" "sequence=$RACE"
 check "no lock or takeover mutex is left behind" "$(ok ! -e "$LOCK/owner" -a ! -e "$LOCK/takeover")"
+
+# M08 / M12 (Viktor 67903): two takeover branches the race above never reaches (its window is milliseconds), driven
+# deterministically on the lock functions alone, sourced from the script (the "--- lock:" block up to "child=0").
+# excl_create is wrapped so a live owner line appears at the exact step under test:
+#   reread: right after this caller wins the takeover mutex -> the owner re-read must see it and keep it (9013 L1);
+#   late:   right before the takeover's own take_lock -> try_lock must report the lock as not taken.
+LOCKFNS="$SB/lockfns.sh"
+sed -n '/^# --- lock: the OWNER FILE/,/^child=0$/p' "$HJ" | sed '$d' > "$LOCKFNS"
+check "the lock functions were extracted from heavy-job.sh" "$(ok -n "$(grep '^try_lock()' "$LOCKFNS")" -a -n "$(grep '^owner_is_stale()' "$LOCKFNS")")"
+tl() {  # $1: none | reread | late. Prints "<try_lock rc> <have_lock> <owner line>".
+  rm -rf "$SB/tl.lock"; mkdir "$SB/tl.lock"; echo "$DEAD gone 1000" > "$SB/tl.lock/owner"
+  ( MODE="$1"; LOCK="$SB/tl.lock"; NAME=tl; log() { :; }
+    . "$LOCKFNS"
+    eval "real_$(declare -f excl_create)"
+    excl_create() {
+      if [ "$MODE" = late ] && [ "$1" = "$LOCK/owner" ] && [ ! -e "$LOCK/owner" ]; then printf '%s\n' "$LIVELINE" > "$LOCK/owner"; fi
+      real_excl_create "$@" || return 1
+      if [ "$MODE" = reread ] && [ "$1" = "$LOCK/takeover" ]; then printf '%s\n' "$LIVELINE" > "$LOCK/owner"; fi
+      return 0
+    }
+    try_lock; echo "$? $have_lock $(cat "$LOCK/owner" 2>/dev/null)" )
+}
+LIVELINE="$$ live $(date +%s)"; export LIVELINE
+R="$(tl none)"
+check "takeover harness: a dead owner is taken over (rc 0, have_lock 1)" "$(ok "${R%% *}" = 0 -a -n "$(echo "$R" | grep '^0 1 [0-9]* tl ')")" "$R"
+R="$(tl reread)"
+check "M08: a live owner written while the mutex is held is re-read and kept; try_lock 1" "$(ok "$R" = "1 0 $LIVELINE" -a ! -e "$SB/tl.lock/takeover")" "$R"
+R="$(tl late)"
+check "M12: an owner created just before the takeover's take_lock -> try_lock 1, no lock held" "$(ok "$R" = "1 0 $LIVELINE" -a ! -e "$SB/tl.lock/takeover")" "$R"
+R="$( ( LOCK="$SB/tl.lock"; NAME=tl; log() { :; }; . "$LOCKFNS"; owner_is_stale "1 other $(date +%s)"; echo $? ) )"
+check "owner_is_stale: pid 1 (kill -0 EPERM) with a fresh epoch is not stale" "$(ok "$R" = 1)" "rc=$R"
+R="$( ( LOCK="$SB/tl.lock"; NAME=tl; log() { :; }; . "$LOCKFNS"; owner_is_stale "$DEAD gone $(date +%s)"; echo $? ) )"
+check "owner_is_stale: a pid that is gone (ESRCH) is stale" "$(ok "$R" = 0)" "rc=$R"
 
 # The sandbox itself (b1ef18f0): macOS uappnd on store/ refuses rmdir of a folder in it but lets the files inside the
 # lock folder go, which is exactly the kc-v5 rule. Measured 2026-12-16: 14:24, 15:03 and 15:52 each start waited on
