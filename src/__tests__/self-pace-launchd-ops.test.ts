@@ -235,7 +235,7 @@ describe('the accounting-folder hydrate job (card 7b30ebe5, Klodel 27138)', () =
   })
 })
 
-describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744, release fe5f4210)', () => {
+describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to the app tree a5e9bdb84651, Klodel 67280)', () => {
   const BU = 'local.bubek'
   const buPlist = join(agentsDir, `${BU}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${BU}.plist`))
@@ -243,17 +243,18 @@ describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744, release fe5f4
     writeFileSync(buPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${buPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('2480d72e8fe8502a449be5a6956d1680542775ebccadbbce2a619d7c24ac300b')
+    expect(ok.launchdOps[0].plist_sha256).toBe('d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe')
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${BU}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${BU}` }, pulzus).deny).toBe(true)
   })
   it('another hash (the checkout instead of the app copy, another tree), a symlink, another path, another label: refused', () => {
     const text = fixture().toString('utf8')
     for (const changed of [
-      text.replace('/app-c88ea1260bce/src/main.ts', '/../../sajat-rendszer/src/main.ts'),
-      text.replace('app-c88ea1260bce', 'app-000000000000'),
-      // the earlier release 67e40495 (tree d98fc269): its hash a9db2508 is no longer approved
-      text.replace('app-c88ea1260bce', 'app-d98fc26915f1'),
+      text.replace('/app-a5e9bdb84651/src/main.ts', '/../../sajat-rendszer/src/main.ts'),
+      text.replace('app-a5e9bdb84651', 'app-000000000000'),
+      // the earlier approved tree c88ea126 (hash 2480d72e) and the 12-15 pre-install one: no longer approved
+      text.replace('app-a5e9bdb84651', 'app-c88ea1260bce'),
+      text.replace('app-a5e9bdb84651', 'app-d98fc26915f1'),
       text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
     ]) {
       expect(changed).not.toBe(text)
@@ -294,7 +295,7 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
     writeFileSync(hwPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('045941171c07e75c457df51b7c4082fe912536723152da4252e9cb9c683f68e2')
+    expect(ok.launchdOps[0].plist_sha256).toBe('c7c63338d086f59c0a47d7f4799a8cd153c9e8fb688d1b8ae117e7f04facc9b4')
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${HW}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${HW}` }, pulzus).deny).toBe(true)
   })
@@ -302,8 +303,10 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
     const text = fixture().toString('utf8')
     for (const changed of [
       text.replace('<string>8460</string>', '<string>8461</string>'),
-      text.replace(/app-6f5458116767/g, 'app-000000000000'),
-      text.replace('f683e4bf23b2f8d867670067030b20b92a04a40ac796cfaa6824e86a32d77a3e', '0'.repeat(64)),
+      text.replace(/app-a5e9bdb84651/g, 'app-000000000000'),
+      // the earlier approved watcher (tree 6f545811, hash 04594117) is no longer approved
+      text.replace(/app-a5e9bdb84651/g, 'app-6f5458116767').replace('a5e9bdb84651065ec67d7f6bff521511ac329840', '6f545811676764374bfc249b2c21b865dd4891d9'),
+      text.replace('d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe', '0'.repeat(64)),
       text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
     ]) {
       expect(changed).not.toBe(text)
@@ -334,12 +337,77 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
   })
 })
 
+describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269)', () => {
+  const EN = 'local.bubek.engine'
+  const enPlist = join(agentsDir, `${EN}.plist`)
+  const fixture = () => readFileSync(join(__dirname, 'fixtures', `${EN}.plist`))
+  it('bootstrap of the approved plist and bootout pass; kickstart is refused', () => {
+    writeFileSync(enPlist, fixture())
+    const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus)
+    expect(ok.deny).toBe(false)
+    expect(ok.launchdOps[0].plist_sha256).toBe('ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c')
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${EN}.plist` }, pulzus).deny).toBe(false)
+    expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${EN}` }, pulzus).deny).toBe(false)
+    expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${EN}` }, pulzus).deny).toBe(true)
+    expect(gateDecision('Bash', { command: `${L} kickstart gui/${UID}/${EN}` }, pulzus).deny).toBe(true)
+  })
+  it('another hash (run tree, Node.js, token or config path, an added key, no KeepAlive), a symlink, another path: refused', () => {
+    const text = fixture().toString('utf8')
+    for (const changed of [
+      text.replace('engine-run-1e1926d8', 'engine-run-000000000'),
+      text.replace('/bubekai-poc/engine-run-1e1926d8/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
+      text.replace(/node-22\.23\.5-darwin-arm64/g, 'node-22.23.4-darwin-arm64'),
+      text.replace('secrets/claude-oauth-token', 'secrets/other-token'),
+      text.replace('engine-config.json', 'engine-config-other.json'),
+      text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
+      text.replace('<key>KeepAlive</key>\n  <true/>', '<key>KeepAlive</key>\n  <false/>'),
+      text.replace('<integer>63</integer>', '<integer>18</integer>'),
+    ]) {
+      expect(changed).not.toBe(text)
+      writeFileSync(enPlist, changed)
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus).deny).toBe(true)
+    }
+    const real = join(home, 'bubek-engine-real.plist')
+    writeFileSync(real, fixture())
+    rmSync(enPlist, { force: true })
+    symlinkSync(real, enPlist)
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus).deny).toBe(true)
+    unlinkSync(enPlist)
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${real}` }, pulzus).deny).toBe(true)
+  })
+  it('another label: a near name is refused for bootstrap and bootout', () => {
+    for (const label of ['local.bubek.engine2', 'local.bubek.engines', 'local.bubek-engine', 'Local.bubek.engine']) {
+      const p = join(agentsDir, `${label}.plist`)
+      writeFileSync(p, fixture())
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${p}` }, pulzus).deny).toBe(true)
+      expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${label}` }, pulzus).deny).toBe(true)
+    }
+  })
+  it('the engine plist under the core or health label, and theirs under the engine label, are refused', () => {
+    for (const label of ['local.bubek', 'local.bubek.health']) {
+      const p = join(agentsDir, `${label}.plist`)
+      writeFileSync(p, fixture())
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${p}` }, pulzus).deny).toBe(true)
+      writeFileSync(enPlist, readFileSync(join(__dirname, 'fixtures', `${label}.plist`)))
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus).deny).toBe(true)
+    }
+  })
+  it('the same bootstrap and bootout from any other agent are refused', () => {
+    writeFileSync(enPlist, fixture())
+    for (const agent of ['kernel', 'dave', 'klodel', 'viktor']) {
+      const other = { ...pulzus, agent, configDirAgent: agent }
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, other).deny).toBe(true)
+      expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${EN}` }, other).deny).toBe(true)
+    }
+  })
+})
+
 describe('the tilde bootstrap path is compared unnormalized (Viktor 63119 MEDIUM, card 46c66de0)', () => {
   // join() drops "lnk/.." as text, the kernel resolves the link first: the gate hashed the approved file while
   // launchctl opened another one. Both Bubek labels, the old local.bubek too (the gap predates the health label).
   const other = mkdtempSync(join(tmpdir(), 'launchd-ops-other-'))
   afterAll(() => rmSync(other, { recursive: true, force: true }))
-  for (const label of ['local.bubek.health', 'local.bubek']) {
+  for (const label of ['local.bubek.health', 'local.bubek', 'local.bubek.engine']) {
     it(`${label}: ~/lnk/../, ~/Library/../Library/ and ~//Library/ are refused; the exact ~/ path passes`, () => {
       const approved = readFileSync(join(__dirname, 'fixtures', `${label}.plist`))
       const exact = join(agentsDir, `${label}.plist`)
