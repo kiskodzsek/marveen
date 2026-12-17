@@ -144,6 +144,14 @@ BLOCK = [
     ('a literal http inside a command substitution', 'git -c "$(echo http).extraheader=x" fetch'),
     ('a mixed-case brace sequence', 'git -c http.e{a..Z}traheader=v fetch'),
     ('an escaped comma brace', 'git -c http.extra\\{header,\\}=v fetch'),
+    # Viktor 68990 (4th round): a quoted or escaped comma inside a brace group is no separator to the shell, so an
+    # `http` seen before it must hold across it; P16: the last alternative carries the key
+    ('B1 a quoted comma in a brace group, a sequence in the key',
+     'git -c {"http.https://x/a,b/.e"{x..x}"traheader=V",q} fetch'),
+    ('B2 an escaped comma in a brace group, a sequence in the key',
+     'git -c {http.https://x/a\\,b/.e{x..x}traheader=V,q} fetch'),
+    ('B3 a single-quoted comma, a {t,} group in the key', "git -c {'http.https://x/a,b/.ex'{t,}'raheader=V',q} fetch"),
+    ('P16 the last alternative carries the key', 'git -c http.ex{q,tra}header=V fetch'),
     ('the plain reading: braces removed, the key letters meet across two groups', 'echo {http,ex}tra{header}'),
 ]
 
@@ -193,6 +201,8 @@ PASS = [
     ('A2 a grep for the bare word (Viktor 68981)', 'grep -rn extraheader scripts/'),
     ('two alternatives of one group do not chain (ext / exr, neither is the key)', 'echo http.ex{t,r}aheader'),
     ('a number brace sequence gives digits, not a letter', 'echo http.e{1..3}xtraheader'),
+    ('P14 (Viktor 68990) a nest under the cap, the key letters spread over a url',
+     'ls {a,{b,{c,d}}} && curl http://x.test/ex/tra/header'),
     ('extraheader BEFORE http (order counts; a key assembled at run time is not modelled)',
      'echo extraheader; curl -s http://localhost:3420/api/kanban'),
     ('the dashboard message recipe with a json body',

@@ -22,7 +22,8 @@ How the text is read:
     character, whatever its ends or step: `e{x..x}tra`. A number sequence (`{1..3}`) gives digits only: it is a
     group without a comma (next point);
   - a brace group with commas tries each alternative in turn, nested too (`extra{header,}`, `ex{t{ra,x},}header`,
-    `e{x,<any padding>}traheader`); one linear pass with a set of match states, no expansion. A group without a
+    `e{x,<any padding>}traheader`); one linear pass with a set of match states, no expansion. An `http` once seen is
+    kept across a comma (a quoted or escaped comma splits nothing for the shell). A group without a
     comma is read as if its braces were not there. When more than 256 braces are open at once (nesting depth, an
     unclosed `{` counts), the letters h-t-t-p-e-x-t-r-a-h-e-a-d-e-r in order anywhere in the text decide (blocking
     side). The plain reading (only the braces removed) blocks as well.
@@ -131,7 +132,10 @@ def _alternatives(low):
             frame = stack[-1]
             frame[1] |= states
             frame[2] = True
-            states = frame[0]
+            # the next alternative starts from the state before the group, but an `http` once seen is kept: the rule
+            # is "http, then extraheader anywhere later", and a quoted or escaped comma is no separator to the shell
+            # (Viktor 68990 B1-B3: `{"http.https://x/a,b/.e"{x..x}"traheader=V",q}`)
+            states = frame[0] | (states & (1 << _GAP))
             continue
         if c == '}':
             if stack:
