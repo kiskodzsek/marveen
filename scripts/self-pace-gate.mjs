@@ -241,7 +241,11 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // EnvironmentVariables). RunAtLoad + KeepAlive; bootstrap and bootout only, nothing kickstarts it. Unlike local.bubek
   // the program is a run tree, not a read-only app copy: this hash pins the plist text, not the files it runs. Another
   // run tree, Node.js, token or config path changes the text, so it needs a new hash here.
-  'local.bubek.engine': new Set(['ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c']),
+  // Re-pinned 2026-12-17 (Klodel 68550, card e2288b84): the engine plist placed 08:06 by the engine-2c-b7d51975
+  // install, byte-identical to local.bubek.engine.plist.new of Pulzus's package agents/pulzus/work/engine-2c-b7d51975
+  // (SHA256SUMS dd001a92): the same text with the run tree engine-run-b7d51975. Neither the 1e1926d8 run tree's hash
+  // (ff793d03) nor the e533ee01 one placed on the host before (afb9c737, the package's rollback) is approved.
+  'local.bubek.engine': new Set(['08e04d405dcd85ecdb672251e35f7e58d49d7f23f0178e781d90a23987df298a']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)

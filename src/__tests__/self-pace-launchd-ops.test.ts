@@ -367,7 +367,7 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
   })
 })
 
-describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269)', () => {
+describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned to the run tree b7d51975, Klodel 68550)', () => {
   const EN = 'local.bubek.engine'
   const enPlist = join(agentsDir, `${EN}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${EN}.plist`))
@@ -375,7 +375,7 @@ describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269)', () => {
     writeFileSync(enPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c')
+    expect(ok.launchdOps[0].plist_sha256).toBe('08e04d405dcd85ecdb672251e35f7e58d49d7f23f0178e781d90a23987df298a')
     expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${EN}.plist` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${EN}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${EN}` }, pulzus).deny).toBe(true)
@@ -383,9 +383,18 @@ describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269)', () => {
   })
   it('another hash (run tree, Node.js, token or config path, an added key, no KeepAlive), a symlink, another path: refused', () => {
     const text = fixture().toString('utf8')
+    // the earlier run trees rebuilt from the fixture are byte for byte the formerly pinned (ff793d03) and the placed
+    // (afb9c737, the package's rollback) engine plists
+    expect(createHash('sha256').update(text.replace('engine-run-b7d51975', 'engine-run-1e1926d8')).digest('hex'))
+      .toBe('ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c')
+    expect(createHash('sha256').update(text.replace('engine-run-b7d51975', 'engine-run-e533ee01')).digest('hex'))
+      .toBe('afb9c7379c123dc9e1e3f387b80397e260133704259b2c13453ccad79b3fa015')
     for (const changed of [
-      text.replace('engine-run-1e1926d8', 'engine-run-000000000'),
-      text.replace('/bubekai-poc/engine-run-1e1926d8/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
+      text.replace('engine-run-b7d51975', 'engine-run-000000000'),
+      // the earlier run trees 1e1926d8 (ff793d03) and e533ee01 (afb9c737): no longer approved
+      text.replace('engine-run-b7d51975', 'engine-run-1e1926d8'),
+      text.replace('engine-run-b7d51975', 'engine-run-e533ee01'),
+      text.replace('/bubekai-poc/engine-run-b7d51975/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
       text.replace(/node-22\.23\.5-darwin-arm64/g, 'node-22.23.4-darwin-arm64'),
       text.replace('secrets/claude-oauth-token', 'secrets/other-token'),
       text.replace('engine-config.json', 'engine-config-other.json'),
