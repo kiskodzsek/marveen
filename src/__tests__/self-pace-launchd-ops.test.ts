@@ -238,7 +238,7 @@ describe('the accounting-folder hydrate job (card 7b30ebe5, Klodel 27138)', () =
   })
 })
 
-describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to the app tree 2f161bb3e777, Klodel 68714)', () => {
+describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to the app tree 38ff099c6e76, Klodel 68916)', () => {
   const BU = 'local.bubek'
   const buPlist = join(agentsDir, `${BU}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${BU}.plist`))
@@ -246,34 +246,39 @@ describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to 
     writeFileSync(buPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${buPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('b32be4560cf29eee232a36e9cb1d7db9ab2af6ab45d86a9df16664c6e08a1c7a')
+    expect(ok.launchdOps[0].plist_sha256).toBe('8d3fbab4c9febedbee09906bb0abd20e82b6366210bfcf3c1e6005c92f3a9557')
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${BU}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${BU}` }, pulzus).deny).toBe(true)
   })
   it('another hash (the checkout instead of the app copy, another tree), a symlink, another path, another label: refused', () => {
     const text = fixture().toString('utf8')
     // the earlier trees rebuilt from the fixture are byte for byte the formerly pinned / placed plists
-    expect(createHash('sha256').update(text.replace('app-2f161bb3e777', 'app-85b7fc78fc55')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('app-38ff099c6e76', 'app-2f161bb3e777')).digest('hex'))
+      .toBe('b32be4560cf29eee232a36e9cb1d7db9ab2af6ab45d86a9df16664c6e08a1c7a')
+    expect(createHash('sha256').update(text.replace('app-38ff099c6e76', 'app-85b7fc78fc55')).digest('hex'))
       .toBe('82907f3e9109da5a03ad2ff453993eb486352154fce105aa9aa215c8d4504b0f')
-    expect(createHash('sha256').update(text.replace('app-2f161bb3e777', 'app-322065ed9f3e')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('app-38ff099c6e76', 'app-322065ed9f3e')).digest('hex'))
       .toBe('4119b2c9b17e8a305c38f2d76524170b5eb709ae50cc8af9510e21d013fd1fd6')
-    expect(createHash('sha256').update(text.replace('app-2f161bb3e777', 'app-a5e9bdb84651')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('app-38ff099c6e76', 'app-a5e9bdb84651')).digest('hex'))
       .toBe('d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe')
-    expect(createHash('sha256').update(text.replace('app-2f161bb3e777', 'app-b46cea0179c6')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('app-38ff099c6e76', 'app-b46cea0179c6')).digest('hex'))
       .toBe('885612fb1481d2f64759ef7e6e9320bcf0bb07d73ae9cccfa44aecd6b5761d40')
     for (const changed of [
-      text.replace('/app-2f161bb3e777/src/main.ts', '/../../sajat-rendszer/src/main.ts'),
-      text.replace('app-2f161bb3e777', 'app-000000000000'),
+      text.replace('/app-38ff099c6e76/src/main.ts', '/../../sajat-rendszer/src/main.ts'),
+      text.replace('app-38ff099c6e76', 'app-000000000000'),
       // the earlier approved trees c88ea126 (hash 2480d72e) and a5e9bdb84651 (d23a7fa2), the 12-15 pre-install one,
       // the b46cea0179c6 one placed on the host before (885612fb), and the 322065ed9f3e one (4119b2c9, PR 490): no longer
       // approved
-      text.replace('app-2f161bb3e777', 'app-c88ea1260bce'),
-      text.replace('app-2f161bb3e777', 'app-d98fc26915f1'),
-      text.replace('app-2f161bb3e777', 'app-a5e9bdb84651'),
-      text.replace('app-2f161bb3e777', 'app-b46cea0179c6'),
-      text.replace('app-2f161bb3e777', 'app-322065ed9f3e'),
+      text.replace('app-38ff099c6e76', 'app-c88ea1260bce'),
+      text.replace('app-38ff099c6e76', 'app-d98fc26915f1'),
+      text.replace('app-38ff099c6e76', 'app-a5e9bdb84651'),
+      text.replace('app-38ff099c6e76', 'app-b46cea0179c6'),
+      text.replace('app-38ff099c6e76', 'app-322065ed9f3e'),
       // the 85b7fc78fc55 tree (82907f3e, PR 491): no longer approved
-      text.replace('app-2f161bb3e777', 'app-85b7fc78fc55'),
+      text.replace('app-38ff099c6e76', 'app-85b7fc78fc55'),
+      // the 2f161bb3e777 tree (b32be456, PR 493; on the host until the 68b6428e window, its package's rollback): no
+      // longer approved
+      text.replace('app-38ff099c6e76', 'app-2f161bb3e777'),
       text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
     ]) {
       expect(changed).not.toBe(text)
@@ -314,17 +319,20 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
     writeFileSync(hwPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('d79d966dba34b80f887b17c93c300094737314f6918c87967cac81ecc2e46f79')
+    expect(ok.launchdOps[0].plist_sha256).toBe('48f2021d4d8486f74fb4f7ecffc4c41120e8c187f95cf79fd7d8d97de6b18399')
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${HW}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${HW}` }, pulzus).deny).toBe(true)
   })
   it('another hash (port, app tree, core plist pin, an added key), a symlink, another path: refused', () => {
     const text = fixture().toString('utf8')
-    const oldWatcher = (app: string, tree: string, corePin: string) => text.replace(/app-2f161bb3e777/g, `app-${app}`)
-      .replace('2f161bb3e77748978b3649e8a44c8eed46f68c7e', tree)
-      .replace('b32be4560cf29eee232a36e9cb1d7db9ab2af6ab45d86a9df16664c6e08a1c7a', corePin)
-    // rebuilt from the fixture, byte for byte the formerly pinned (c7c63338, 14fc07a0, af8a3e34) and the placed (b6107cbf) watcher
-    // plists
+    const oldWatcher = (app: string, tree: string, corePin: string) => text.replace(/app-38ff099c6e76/g, `app-${app}`)
+      .replace('38ff099c6e76da379940d3ca31d0b77a089fb83b', tree)
+      .replace('8d3fbab4c9febedbee09906bb0abd20e82b6366210bfcf3c1e6005c92f3a9557', corePin)
+    // rebuilt from the fixture, byte for byte the formerly pinned (c7c63338, 14fc07a0, af8a3e34, d79d966d) and the placed
+    // (b6107cbf) watcher plists
+    expect(createHash('sha256').update(oldWatcher('2f161bb3e777', '2f161bb3e77748978b3649e8a44c8eed46f68c7e',
+      'b32be4560cf29eee232a36e9cb1d7db9ab2af6ab45d86a9df16664c6e08a1c7a')).digest('hex'))
+      .toBe('d79d966dba34b80f887b17c93c300094737314f6918c87967cac81ecc2e46f79')
     expect(createHash('sha256').update(oldWatcher('85b7fc78fc55', '85b7fc78fc55bb12bea14f00f46663da58ac22e4',
       '82907f3e9109da5a03ad2ff453993eb486352154fce105aa9aa215c8d4504b0f')).digest('hex'))
       .toBe('af8a3e3498a6f701b10b6cfbca507e100c7bc5e667c957d23ceaccf322ef5082')
@@ -339,16 +347,19 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
       .toBe('b6107cbf1cdf882ad2a9efe7e82deeb702e826361093aa5b493446ee9ce7d529')
     for (const changed of [
       text.replace('<string>8460</string>', '<string>8461</string>'),
-      text.replace(/app-2f161bb3e777/g, 'app-000000000000'),
+      text.replace(/app-38ff099c6e76/g, 'app-000000000000'),
       // the earlier approved watchers (tree 6f545811, hash 04594117; tree a5e9bdb8, hash c7c63338) and the b46cea01
       // one placed on the host before (b6107cbf), and the 322065ed watcher (14fc07a0, PR 490) are no longer approved
-      text.replace(/app-2f161bb3e777/g, 'app-6f5458116767').replace('2f161bb3e77748978b3649e8a44c8eed46f68c7e', '6f545811676764374bfc249b2c21b865dd4891d9'),
+      text.replace(/app-38ff099c6e76/g, 'app-6f5458116767').replace('38ff099c6e76da379940d3ca31d0b77a089fb83b', '6f545811676764374bfc249b2c21b865dd4891d9'),
       oldWatcher('a5e9bdb84651', 'a5e9bdb84651065ec67d7f6bff521511ac329840', 'd23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe'),
       oldWatcher('b46cea0179c6', 'b46cea0179c601cd6bc326fe1f63bbb9c0e2bad6', '885612fb1481d2f64759ef7e6e9320bcf0bb07d73ae9cccfa44aecd6b5761d40'),
       oldWatcher('322065ed9f3e', '322065ed9f3ef8be72aeafdd3e1b0bb54010e722', '4119b2c9b17e8a305c38f2d76524170b5eb709ae50cc8af9510e21d013fd1fd6'),
       // the 85b7fc78 watcher (af8a3e34, PR 491): no longer approved
       oldWatcher('85b7fc78fc55', '85b7fc78fc55bb12bea14f00f46663da58ac22e4', '82907f3e9109da5a03ad2ff453993eb486352154fce105aa9aa215c8d4504b0f'),
-      text.replace('b32be4560cf29eee232a36e9cb1d7db9ab2af6ab45d86a9df16664c6e08a1c7a', '0'.repeat(64)),
+      // the 2f161bb3 watcher (d79d966d, PR 493; on the host until the 68b6428e window, its package's rollback): no
+      // longer approved
+      oldWatcher('2f161bb3e777', '2f161bb3e77748978b3649e8a44c8eed46f68c7e', 'b32be4560cf29eee232a36e9cb1d7db9ab2af6ab45d86a9df16664c6e08a1c7a'),
+      text.replace('8d3fbab4c9febedbee09906bb0abd20e82b6366210bfcf3c1e6005c92f3a9557', '0'.repeat(64)),
       text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
     ]) {
       expect(changed).not.toBe(text)
@@ -379,7 +390,7 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
   })
 })
 
-describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned to the run tree 7893da3a, Klodel 68873)', () => {
+describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned to the run tree 68b6428e, Klodel 68916)', () => {
   const EN = 'local.bubek.engine'
   const enPlist = join(agentsDir, `${EN}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${EN}.plist`))
@@ -387,7 +398,7 @@ describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned
     writeFileSync(enPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('d12062cd1929f78c491a3631072a8f8ff54bb1410e1596731ba123e6e10be383')
+    expect(ok.launchdOps[0].plist_sha256).toBe('0bbb50806e626f1960f3bfb2f10be3e235da6b9c5784a8a2f8d8c37e15096dd5')
     expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${EN}.plist` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${EN}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${EN}` }, pulzus).deny).toBe(true)
@@ -396,36 +407,41 @@ describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned
   it('another hash (run tree, Node.js, token or config path, an added key, no KeepAlive), a symlink, another path: refused', () => {
     const text = fixture().toString('utf8')
     // the earlier run trees rebuilt from the fixture are byte for byte the formerly pinned (ff793d03, 08e04d40, cdd37771,
-    // 814976ac) and
+    // 814976ac, d12062cd) and
     // the placed (afb9c737, 43fa91df: the packages' rollbacks) engine plists
-    expect(createHash('sha256').update(text.replace('engine-run-7893da3a', 'engine-run-6761cd81')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-7893da3a')).digest('hex'))
+      .toBe('d12062cd1929f78c491a3631072a8f8ff54bb1410e1596731ba123e6e10be383')
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-6761cd81')).digest('hex'))
       .toBe('814976ac69cdde037d5deea4fcf259ce37af9feb365f5f66b0835ef77f0d742a')
-    expect(createHash('sha256').update(text.replace('engine-run-7893da3a', 'engine-run-a6b1e930')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-a6b1e930')).digest('hex'))
       .toBe('cdd37771f8acc0561f22d366d9543d401882dc3ff56427ed82dae94d8e21f8be')
-    expect(createHash('sha256').update(text.replace('engine-run-7893da3a', 'engine-run-b7d51975')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-b7d51975')).digest('hex'))
       .toBe('08e04d405dcd85ecdb672251e35f7e58d49d7f23f0178e781d90a23987df298a')
-    expect(createHash('sha256').update(text.replace('engine-run-7893da3a', 'engine-run-628cd28d')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-628cd28d')).digest('hex'))
       .toBe('43fa91df0bc9c8798c97a8957c44222be7fff5262085fcc570d0ab3ce9d3972b')
-    expect(createHash('sha256').update(text.replace('engine-run-7893da3a', 'engine-run-1e1926d8')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-1e1926d8')).digest('hex'))
       .toBe('ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c')
-    expect(createHash('sha256').update(text.replace('engine-run-7893da3a', 'engine-run-e533ee01')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-68b6428e', 'engine-run-e533ee01')).digest('hex'))
       .toBe('afb9c7379c123dc9e1e3f387b80397e260133704259b2c13453ccad79b3fa015')
     for (const changed of [
-      text.replace('engine-run-7893da3a', 'engine-run-000000000'),
+      text.replace('engine-run-68b6428e', 'engine-run-000000000'),
       // the earlier run trees 1e1926d8 (ff793d03) and e533ee01 (afb9c737): no longer approved
-      text.replace('engine-run-7893da3a', 'engine-run-1e1926d8'),
-      text.replace('engine-run-7893da3a', 'engine-run-e533ee01'),
+      text.replace('engine-run-68b6428e', 'engine-run-1e1926d8'),
+      text.replace('engine-run-68b6428e', 'engine-run-e533ee01'),
       // the b7d51975 run tree (08e04d40, PR 492) and the 628cd28d one placed on the host before (43fa91df, the
       // a6b1e930 package's rollback): no longer approved
-      text.replace('engine-run-7893da3a', 'engine-run-b7d51975'),
-      text.replace('engine-run-7893da3a', 'engine-run-628cd28d'),
+      text.replace('engine-run-68b6428e', 'engine-run-b7d51975'),
+      text.replace('engine-run-68b6428e', 'engine-run-628cd28d'),
       // the a6b1e930 run tree (cdd37771, PR 493; on the host until the 6761cd81 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-7893da3a', 'engine-run-a6b1e930'),
+      text.replace('engine-run-68b6428e', 'engine-run-a6b1e930'),
       // the 6761cd81 run tree (814976ac, PR 494; on the host until the 7893da3a window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-7893da3a', 'engine-run-6761cd81'),
-      text.replace('/bubekai-poc/engine-run-7893da3a/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
+      text.replace('engine-run-68b6428e', 'engine-run-6761cd81'),
+      // the 7893da3a run tree (d12062cd, PR 496; on the host until the 68b6428e window, its package's rollback): no
+      // longer approved
+      text.replace('engine-run-68b6428e', 'engine-run-7893da3a'),
+      text.replace('/bubekai-poc/engine-run-68b6428e/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
       text.replace(/node-22\.23\.5-darwin-arm64/g, 'node-22.23.4-darwin-arm64'),
       text.replace('secrets/claude-oauth-token', 'secrets/other-token'),
       text.replace('engine-config.json', 'engine-config-other.json'),
