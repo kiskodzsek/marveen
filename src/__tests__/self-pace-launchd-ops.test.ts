@@ -706,6 +706,24 @@ describe('LAUNCHDSHAPE1217: a refused near miss names the shape that passes', ()
     // N12: the FIRST subcommand word decides, a later one is only a word
     expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine kickstart`, pulzus)).toEqual(engine)
   })
+  it('redirection edge forms (Viktor 68816 P08, P09, P11, P12, P13, P14)', () => {
+    const engine = { sub: 'bootout', label: 'local.bubek.engine' }
+    const near = (s: string) => launchdShapeNearMiss(s, pulzus)
+    // P08, P13: >| and >& are operators too
+    expect(near(`${L} bootout gui/${UID}/local.bubek.engine >| /tmp/x.log`)).toEqual(engine)
+    expect(near(`${L} bootout gui/${UID}/local.bubek.engine >& /tmp/x.log`)).toEqual(engine)
+    // P09, P11: a redirection BEFORE the target skips only itself (and its file word), never the target
+    expect(near(`${L} bootout 2>/dev/null gui/${UID}/local.bubek.engine`)).toEqual(engine)
+    expect(near(`${L} bootout > /tmp/x gui/${UID}/local.bubek.engine`)).toEqual(engine)
+    expect(near(`${L} bootout > /tmp/x gui/${UID}/com.example.x`)).toBeNull()
+    // P12: a # inside a word is not a comment (the shell reads it as part of the word)
+    expect(near(`${L} bootout gui/${UID}/local.bubek.engine a#b`)).toEqual(engine)
+    expect(near(`${L} bootout gui/${UID}/com.example.x a#/local.bubek.engine`)).toEqual(engine)
+    // P14: a multi-digit fd
+    expect(near(`${L} bootout gui/${UID}/local.bubek.engine 10>/tmp/x`)).toEqual(engine)
+    expect(near(`${L} bootout gui/${UID}/local.bubek.engine 12> /tmp/x`)).toEqual(engine)
+    expect(near(`${L} bootout gui/${UID}/com.example.x 10>/tmp/local.bubek.engine`)).toBeNull()
+  })
   it('the hook CLI (a copy in a temp tree): the shape text and one SHAPE-DENY line; another refusal: neither (Viktor 68789 M14, M15)', () => {
     const root = mkdtempSync(join(tmpdir(), 'launchd-shape-cli-'))
     try {
