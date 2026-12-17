@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""git-token-argv-gate.py -- PreToolUse(Bash) gate: no GitHub credential is built into a git extraheader in the
-command text.
+"""git-token-argv-gate.py -- PreToolUse(Bash) gate: no git extraheader key in the Bash command text.
 
 Why (card c00ecd63, Klodel 68912; the THIRD case of card 67df2578): on 2026-12-17 19:40 the main session ran
 `git -c "http...extraheader=AUTHORIZATION: basic $(... $GH | base64)" fetch`, so the token stood in git's argv (and
@@ -8,203 +7,152 @@ in `ps`) for the whole fetch. The earlier cases were the push scripts (Viktor 45
 agens-ag-push-pr scripts pass the token through GIT_ASKPASS / a GIT_CONFIG_* env inside Python, and
 agents/kernel/tools/argv-token-lint checks those files. A command typed into Bash was the open route: hence a gate.
 
-What blocks (exit 2): the text holds an extraheader KEY WORD -- `extraheader` in the same word as a preceding `http`
-(`-c http[.<url>].extraheader=...`, `--config-env=http...extraheader=`, `git config [--global] http...extraheader
-VALUE`, `GIT_CONFIG_KEY_<n>=http...extraheader`, `GIT_CONFIG_PARAMETERS="'http...extraheader=...'"`, a brace form;
-letter case does not matter) -- AND
-  - any `$` anywhere in the text (a variable, `$(...)`, `${...}`: the value can be put together in more ways than a
-    text gate can follow -- brace expansion, printf -v, read <<<, declare; Viktor 68974), or
-  - a credential mark anywhere in the text: a backtick, `base64`, `authorization:`, `bearer `, `basic `, a GitHub
-    token prefix (ghp_, gho_, ghs_, ghu_, github_pat_), `x-access-token`, `xargs` (a value fed from a file), or
-  - GIT_CONFIG_KEY or GIT_CONFIG_PARAMETERS anywhere in the text (the env-pair and PARAMETERS routes: the key and the value can be set in other
-    words -- printf -v, read, IFS== read -- the value from a file, with no `$` and no mark; a typed command has no
-    reason to set an extraheader that way).
-No exception for an empty `-c http.extraheader=` (a list reset): the next argument may carry the header all the
-same; a bare reset passes only when the whole text has no `$` and no mark.
-The words are those the shell hands over (shell_text, Viktor 68940 + 68974): one pass follows single quotes, double
-quotes and backslash escapes; a backslash-newline joins; quotes and backslashes go; a word end (space, tab, newline,
-`(`, `;`, `&`, `|`, `<`, `>`) that was quoted or escaped becomes a neutral char, so it does not split the word; no
-backslash is kept, an escaped one neither (a nested `bash -c` / `eval` strips it once more). A word holding a brace
-pair with a comma is also searched in its brace expansions (`http.extra{header,}`), bounded (8192 chars a word, 1024
-results, 1 MiB in all); over the bounds any `$`, mark or GIT_CONFIG blocks. Every
-cut is on the blocking side: quotes inside a `bash -c "..."` payload are not re-parsed (the whole payload is one word,
-more `http` for the key test); a word longer than the 4096-char look-back counts as a key word; past 64 hits any `$`,
-mark or GIT_CONFIG decides. An internal error with `extraheader` in the input blocks too (fail-closed).
+The rule (Klodel 68984, decision (A) after three rounds of a lexer + credential-mark gate that Viktor broke each
+time: 68940, 68974, 68981): a DENY rule with no exception for the value. It blocks (exit 2) when the command text,
+read as below, holds `http` and LATER `extraheader` -- anywhere, any distance apart, across words, quotes, lines and
+commands. Every extraheader config key starts with `http` (http.extraheader, http.<url>.extraheader, also inside
+GIT_CONFIG_KEY_<n>= and GIT_CONFIG_PARAMETERS=), so every way of typing the key is caught, whatever the value is and
+however it is built (a $-expansion, a file, a python/node/awk one-liner, sed | sh, xargs, parallel).
+How the text is read:
+  - in this order: the text is lower-cased (git section and variable names are case-insensitive); a backslash-newline
+    is removed (the shell joins the line); a `$` right before a quote (`$''`, `$""`) is removed; every `"`, `'`, `\\`
+    and CR is removed. So `ext""raheader`, `"http".extraheader`, `ht\\tp`, `extra\\<newline>header` are the key, and an
+    escaped brace `\\{` counts as a brace (overblock side);
+  - a letter brace sequence (after lower-casing: `{x..x}`, `{a..z}`, `{a..z..2}`, `{A..Z}`) stands for ANY one
+    character, whatever its ends or step: `e{x..x}tra`. A number sequence (`{1..3}`) gives digits only: it is a
+    group without a comma (next point);
+  - a brace group with commas tries each alternative in turn, nested too (`extra{header,}`, `ex{t{ra,x},}header`,
+    `e{x,<any padding>}traheader`); one linear pass with a set of match states, no expansion. A group without a
+    comma is read as if its braces were not there. When more than 256 braces are open at once (nesting depth, an
+    unclosed `{` counts), the letters h-t-t-p-e-x-t-r-a-h-e-a-d-e-r in order anywhere in the text decide (blocking
+    side). The plain reading (only the braces removed) blocks as well.
+Accepted overblock (Klodel 68984: the price of a simple rule; an exception only on a measured need, in a later
+round): a bare reset `git -c http.extraheader= fetch`, a grep for the KEY (`grep http.extraheader`, or `grep
+extraheader` after a URL in the same text), an echo / here-document that describes the key, any text with a URL and
+later the word extraheader. Write such data with the Write tool and run it by path. An input that is not valid JSON
+with `extraheader` in it blocks (fail-closed); a JSON that is not an object, another tool, or a command that is not a
+string passes (the Bash tool always sends a string). The message never repeats the command (it may hold a token).
 
-Passes: the agens-ag-push-pr scripts and fetch_main_owner.py run by path (no extraheader in the text), a bare
-`git -c http.extraheader= fetch` (no `$` or mark anywhere in the text), a grep for the word or the key with no `$` and no mark, a `--config-env=` naming an
-env var set elsewhere (not modelled), and every curl -H Authorization (no extraheader: the dashboard API recipes).
+Passes: the agens-ag-push-pr scripts and fetch_main_owner.py run by path (no extraheader in the text), a grep for
+the bare word `extraheader` with no `http` before it, every curl -H Authorization (no extraheader: the dashboard API
+recipes), any other tool.
 
 An ACCIDENT guard, not a boundary (same uid). NOT MODELLED: a script file written earlier and run later; a header set
 by `git config` in an earlier call and used later; a credential in a URL's userinfo (https://x:$T@host: argv-token-lint
-R3 checks files only, Viktor 68940 INFO 3: follow-up card b0fb5e7c); an extraheader key assembled at run time (a
-variable holding the key, `$'\\x65...'`, a key read from a file). A text that only DESCRIBES the shape (a here-document, an echo) is blocked
-too: write such data with the Write tool. The message never repeats the command (it may hold a token).
+R3 checks files only, Viktor 68940 INFO 3: follow-up card b0fb5e7c); a key assembled at run time (a variable or a
+command substitution holding a part of it, with no literal `http` ... `extraheader` left in the text --
+`ext${E}raheader`, `$(printf ht%s tp).extraheader` --, `$'\\x65...'` escapes, a key read from a file, an
+include.path / --file config).
 """
 import json
 import re
 import sys
 
-MARKS = ('`', 'base64', 'authorization:', 'bearer ', 'basic ', 'ghp_', 'gho_', 'ghs_', 'ghu_', 'github_pat_',
-         'x-access-token', 'xargs')
-WORD_END = ' \t\n\r(;&|<>'
-NEUTRAL = '\x01'  # a quoted or escaped word end: part of the word, as for the shell
-MAX_HITS = 64
-LOOKBACK = 4096
-BRACE_WORD = 8192
-BRACE_VARIANTS = 1024
-BRACE_CHARS = 1 << 20
-BRACE_DROP = str.maketrans('', '', '{},')
+KEY_HTTP = 'http'
+KEY_EXTRA = 'extraheader'
+# match states: 0..4 walk `http` (4 = seen, kept for the rest of the text), 5..16 walk `extraheader` (16 = found)
+_GAP = 4
+_X0 = 5
+_DONE = 1 << 16
+_ALL_STEPS = 0
+_STEP = {}
+for _i, _c in enumerate(KEY_HTTP):
+    _STEP[_c] = _STEP.get(_c, 0) | (1 << _i)
+    _ALL_STEPS |= 1 << _i
+for _i, _c in enumerate(KEY_EXTRA):
+    _STEP[_c] = _STEP.get(_c, 0) | (1 << (_X0 + _i))
+    _ALL_STEPS |= 1 << (_X0 + _i)
+WILD = '\x00'  # a brace sequence expression: any one character
+_STEP[WILD] = _ALL_STEPS
+MAX_DEPTH = 256
 
-MSG = ('GIT-TOKEN-ARGV-KAPU (kártya c00ecd63, Klodel 68912): a parancsszövegben egy git extraheader-kulcs mellett '
-       '(git -c / --config-env / git config / GIT_CONFIG_*) $-kifejezés vagy hitelesítő-jel áll (Authorization, '
-       'base64, backtick, token-előtag, xargs): a token a futás alatt a ps-ben és a transcriptben látszhat. '
-       'Helyes út: fetch: python3 -I .claude/skills/agens-ag-push-pr/scripts/fetch_main_owner.py a '
-       'vault-env-wrapperen át (a használat a szkript fejében); push: a skill push_pr*.py szkriptjei (GIT_ASKPASS). '
-       'Ha a szöveg csak adat (dokumentáció, teszt), írd fájlba a Write eszközzel. / An expansion or a credential '
-       'mark next to a git extraheader key in the command text; use the agens-ag-push-pr scripts.')
+SEQ = re.compile(r'\{[a-z]\.\.[a-z](?:\.\.[+-]?\d+)?\}')  # a letter sequence; a number one gives no letter
+DROP = str.maketrans('', '', '"\'\\\r')
+BRACES = str.maketrans('', '', '{}')
+
+MSG = ('GIT-TOKEN-ARGV-KAPU (kártya c00ecd63, Klodel 68912/68984): a parancsszövegben egy git extraheader-kulcs '
+       '(http...extraheader) áll. Ezen az úton a header (a token) a futás alatt a ps-ben és a transcriptben látszhat, '
+       'ezért a kulcs a Bash-szövegben értéktől függetlenül tilos. Helyes út: fetch: python3 -I '
+       '.claude/skills/agens-ag-push-pr/scripts/fetch_main_owner.py a vault-env-wrapperen át (a használat a szkript '
+       'fejében); push: a skill push_pr*.py szkriptjei (GIT_ASKPASS). Ha a szöveg csak adat (dokumentáció, teszt, '
+       'grep), írd fájlba a Write eszközzel, és út szerint futtasd. / A git extraheader key in the command text is '
+       'denied whatever its value; use the agens-ag-push-pr scripts.')
 MSG_ERR = ('GIT-TOKEN-ARGV-KAPU: a kapu belső hibára futott egy extraheader-t tartalmazó parancson, ezért tilt '
            '(fail-closed). Használd a skill szkriptjeit (fetch_main_owner.py, push_pr*.py). / Internal error on an '
            'extraheader command: blocked (fail-closed).')
 
 
-def shell_text(low):
-    """The text as the shell's words: one linear pass. Quotes and backslashes go, a backslash-newline joins, and a word
-    end inside quotes or after a backslash becomes NEUTRAL (part of the word). A quote nested in the other kind (the
-    payload of a `bash -c "..."`) is dropped, not followed: the whole payload stays one word (blocking side)."""
-    out = []
-    q = None
-    i, n = 0, len(low)
-    while i < n:
-        c = low[i]
-        if c == '\\':
-            # an escape (or a literal backslash in single quotes): the backslash goes either way, an escaped quote or
-            # backslash too -- a nested `bash -c` / `eval` strips them once more (`ht\\tp` is `http` to the inner
-            # shell; independent probe 12-17 21:2x) -- so no backslash is ever kept (blocking side)
-            if i + 1 < n:
-                nxt = low[i + 1]
-                if nxt != '\n' and nxt not in '"\'\\':
-                    out.append(NEUTRAL if nxt in WORD_END else nxt)
-            i += 2
-            continue
-        if q is None:
-            if c in '"\'':
-                q = c
-            else:
-                out.append(c)
-        elif c == q:
-            q = None
-        elif c not in '"\'':
-            out.append(NEUTRAL if c in WORD_END else c)
-        i += 1
-    return ''.join(out)
+def normalize(text):
+    """The text as the key reader sees it (module doc): lower case, a backslash-newline joined, `$` before a quote,
+    quotes, backslashes and CR removed. The brace forms are read by blocked()."""
+    low = text.lower().replace('\\\n', '')
+    return low.replace('$\'', '\'').replace('$"', '"').translate(DROP)
 
 
-def _subseq(needle, hay):
-    """True when the letters of needle stand in hay in order (linear)."""
-    it = iter(hay)
-    return all(ch in it for ch in needle)
+def _step(states, c):
+    """One character: every state whose next key letter is c moves on, `http` once seen stays, a match may start."""
+    nxt = ((states & _STEP.get(c, 0)) << 1) | (states & (1 << _GAP)) | 1
+    if nxt & (1 << _GAP):
+        nxt |= 1 << _X0
+    return nxt
 
 
-def _brace(word):
-    """(start, end, alternatives) of the first brace pair that closes with a top-level comma inside, else None."""
-    stack = []  # one frame per open brace: (its index, the commas at its own depth); one linear pass
-    for i, c in enumerate(word):
+def _flat(low):
+    """The plain reading (Klodel 68984): braces removed, `http` and later `extraheader`."""
+    flat = low.translate(BRACES)
+    at = flat.find(KEY_HTTP)
+    return at >= 0 and flat.find(KEY_EXTRA, at + len(KEY_HTTP)) >= 0
+
+
+def _in_order(needle, hay):
+    """True when the letters of needle stand in hay in order, a WILD standing for any one of them (greedy, linear)."""
+    k = 0
+    for c in hay:
+        if c == needle[k] or c == WILD:
+            k += 1
+            if k == len(needle):
+                return True
+    return False
+
+
+def _alternatives(low):
+    """The brace reading: a sequence expression is one WILD character, a comma group tries each alternative."""
+    low = SEQ.sub(WILD, low)
+    states = 1
+    stack = []  # one frame per open brace group: [states before the group, union of the finished alternatives, comma?]
+    for c in low:
         if c == '{':
-            stack.append((i, []))
-        elif c == ',' and stack:
-            stack[-1][1].append(i)
-        elif c == '}' and stack:
-            j, commas = stack.pop()
-            if commas:
-                cuts = [j] + commas + [i]
-                return j, i, [word[a + 1:b] for a, b in zip(cuts, cuts[1:])]
-    return None
-
-
-def brace_words(low):
-    """The brace expansions (`extra{header,}`, `GIT_CONFIG_{KEY_0=...,VALUE_0=...}`) of the words that hold one, as
-    extra words to search; None when the expansion is over its bounds (then the caller decides on the blocking side).
-    Bounded: a word over BRACE_WORD chars, more than BRACE_VARIANTS results or BRACE_CHARS chars in all is over."""
-    out, total = [], 0
-    for word in re.split('[' + re.escape(WORD_END) + ']', low):
-        if '{' not in word or ',' not in word or '}' not in word:
+            if len(stack) >= MAX_DEPTH:
+                # an absurd nest: the letters in order decide, WILD for any letter (blocking side, linear)
+                return _in_order(KEY_HTTP + KEY_EXTRA, low)
+            stack.append([states, 0, False])
             continue
-        # every expansion picks one alternative per brace, so it is a subsequence of the word without `{`, `}`, `,`:
-        # a word where neither `extraheader` nor `git_config` is such a subsequence cannot expand to them
-        flat = word.translate(BRACE_DROP)
-        if not (_subseq('extraheader', flat) or _subseq('git_config', flat)):
+        if c == ',' and stack:
+            frame = stack[-1]
+            frame[1] |= states
+            frame[2] = True
+            states = frame[0]
             continue
-        if len(word) > BRACE_WORD:
-            return None
-        todo, steps = [word], 0
-        while todo:
-            steps += 1
-            if steps > BRACE_VARIANTS * 4:
-                return None
-            w = todo.pop()
-            b = _brace(w)
-            if b is None:
-                out.append(w)
-                total += len(w) + 1
-                if len(out) > BRACE_VARIANTS or total > BRACE_CHARS:
-                    return None
-                continue
-            j, i, parts = b
-            todo.extend(w[:j] + part + w[i + 1:] for part in parts)
-    return out
-
-
-def cfg_route(low):
-    """The env routes that name a config KEY: GIT_CONFIG_KEY_<n> or GIT_CONFIG_PARAMETERS (a bare GIT_CONFIG_VALUE_<n>
-    names no key; Viktor's 1 MB filler probes, 12-17)."""
-    return 'git_config_key' in low or 'git_config_parameters' in low
+        if c == '}':
+            if stack:
+                _, done, comma = stack.pop()
+                if comma:
+                    states |= done
+            continue
+        states = _step(states, c)
+        if states & _DONE:
+            return True
+    return False
 
 
 def blocked(text):
-    """True when an extraheader key word meets a `$`, a mark or a GIT_CONFIG route (see the module doc)."""
-    raw = text.lower()
-    low = shell_text(raw)
-    braces = brace_words(low)
-    if braces is None:
-        # a brace expansion over its bounds: whatever it holds, a `$`, a mark or GIT_CONFIG blocks (blocking side)
-        return '$' in raw or cfg_route(low) or any(m in raw or m in low.replace(NEUTRAL, ' ') for m in MARKS)
-    if braces:
-        low = low + ' ' + ' '.join(braces)
-    if 'extraheader' not in low:
-        return False
-    # the marks are looked for in the raw text, in the shell's words, and in those words with a quoted word end back
-    # as a space (`"X: Bear""er v"` is `bearer v` to the shell: `bearer ` holds a space)
-    spaced = low.replace(NEUTRAL, ' ')
-    risky = '$' in low or '$' in raw or any(m in raw or m in spaced for m in MARKS)
-    if not risky and not cfg_route(low):
-        return False  # nothing a key word could carry: linear early exit
-    start, hits = 0, 0
-    while True:
-        p = low.find('extraheader', start)
-        if p < 0:
-            return False
-        hits += 1
-        if hits > MAX_HITS:
-            return risky or cfg_route(low)  # an absurd count: blocking side, linear
-        start = p + 11
-        # the word around it: back to the previous word end, at most LOOKBACK back
-        w = p
-        lim = max(0, p - LOOKBACK)
-        while w > lim and low[w - 1] not in WORD_END:
-            w -= 1
-        # a word longer than the look-back is undecided: treated as a key word (blocking side)
-        undecided = w == lim and lim > 0 and low[lim - 1] not in WORD_END
-        word = low[w:p]
-        # an extraheader config key always starts with `http` (http.extraheader, http.<url>.extraheader), so the
-        # GIT_CONFIG_KEY_<n>= and GIT_CONFIG_PARAMETERS= forms are in this word too
-        if not undecided and 'http' not in word:
-            continue
-        # A key word with a `$`, a mark or GIT_CONFIG ANYWHERE in the text (the early exit above): the GIT_CONFIG_KEY
-        # can be set in another word (printf -v, read, IFS== read; independent probe 12-17 21:2x). No exception for
-        # an empty `-c http.extraheader=`: the next argument may carry the header all the same (git takes it as a
-        # subcommand, but it stands in the argv; Viktor 68940 probe block-tabs).
+    """True when the text holds `http` and later `extraheader`, read plainly or brace by brace (module doc)."""
+    low = normalize(text)
+    if _flat(low):
         return True
+    if '{' not in low:
+        return False  # no brace: the plain reading was the whole rule
+    return _alternatives(low)
 
 
 def main():

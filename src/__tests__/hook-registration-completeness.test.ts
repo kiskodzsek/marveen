@@ -203,7 +203,7 @@ function registrationCorpus(): string {
 // a "misc" entry here would re-open exactly the blind spot this split closes.
 const CHECKOUT_ONLY: Record<string, string> = {
   'git-token-argv-gate.py':
-    'no GitHub credential built into a git extraheader value in a typed Bash command (card c00ecd63, Klodel 68912): the 2026-12-17 19:40 case was the MAIN agent fetching with a token in git argv, and the GitHub merge and fetch route is the main agent\'s (the agens-ag-push-pr skill); requested for the main session. Seeding it fleet-wide (Dave also holds a push token) is a separate decision',
+    'no git extraheader key in a typed Bash command, whatever its value (card c00ecd63, Klodel 68912, 68984): the 2026-12-17 19:40 case was the MAIN agent fetching with a token in git argv, and the GitHub merge and fetch route is the main agent\'s (the agens-ag-push-pr skill); requested for the main session. Seeding it fleet-wide (Dave also holds a push token) is a separate decision',
   'link-request-reply-gate.py':
     'the owner asked the MAIN agent for a link (Patrik TG 17974, TG 18022; #219, card 18b2002b): the gate reads the latest inbound message of the chat from conversation_log through ledger_lib, and that ledger is written only for the main channels session (ledger-capture.py is CHECKOUT_ONLY below), so on a seeded sub-agent it would find no inbound row and pass every reply; seeding it needs a sub-agent ledger first (a separate decision)',
   'reply-marks-spend.py':

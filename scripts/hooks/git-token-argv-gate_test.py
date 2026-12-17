@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Tests for git-token-argv-gate.py: python3 -I scripts/hooks/git-token-argv-gate_test.py
 Nothing is executed: the hook only reads the command text. Every token below is synthetic."""
-import importlib.util
 import json
 import os
 import subprocess
@@ -101,25 +100,68 @@ BLOCK = [
     ('IFS== read sets the pair',
      'IFS== read -r GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 <<< http.extraheader=v; '
      'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0'),
-    ('a relevant brace word over the bounds, a $ in the text', 'echo e{a,b}x{a,b}t{a,b}r{a,b}a{a,b}h{a,b}e{a,b}a{a,b}d{a,b}e{a,b}r{a,b}; X=$D'),
+    # Viktor 68981 (3rd round, own3.py): a brace sequence, an unquoted or escaped CR, a single-quote backslash, a value
+    # from a file or the env with no $ and no mark (python, awk, sed | sh, parallel, node)
+    ('R1 a brace sequence in the key', 'git -c http.e{x..x}traheader="Authorization: basic $(x|base64)" fetch'),
+    ('R2 a brace sequence between quotes', "git -c 'http.extra'{h..h}'eader=Authorization: basic Z2hwX0FBQUFB' fetch"),
+    ('C1 an unquoted CR in the url section', 'git -c http.https://github.com/\r.extraheader="$HDR" fetch'),
+    ('C2 an escaped CR in the url section', 'git -c http.https://github.com/\\\r.extraheader="$HDR" fetch'),
+    ('Q1 a backslash before a closing single quote, a quoted space in the url',
+     "echo 'C:\\' ; git -c 'http.https://github.com/a b/.extraheader=Authorization: basic '\"$H\" fetch"),
+    ('F1 python, the header from the env',
+     "python3 -c 'import os,subprocess;subprocess.run([\"git\",\"-c\",\"http.extraheader=\"+os.environ[\"HDR\"],\"fetch\"])'"),
+    ('F2 python, the header from a file',
+     "python3 -c 'import subprocess;subprocess.run([\"git\",\"-c\",\"http.extraheader=\"+open(\"h\").read(),\"fetch\"])'"),
+    ('F3 awk getline', "awk 'BEGIN{getline l < \"h\"; system(\"git -c http.extraheader=\\047\" l \"\\047 fetch\")}'"),
+    ('F4 sed into sh', "sed 's/^/git -c http.extraheader=/' h.txt | sh"),
+    ('F5 parallel from a file', 'parallel -a h.txt git -c http.extraheader={} fetch'),
+    ('F6 node, the header from the env',
+     "node -e 'require(\"child_process\").execFileSync(\"git\",[\"-c\",\"http.extraheader=\"+process.env.HDR,\"fetch\"])'"),
+    # Viktor 68981 test request 2: reset negatives (the key word is enough, whatever follows)
+    ('an empty key and a non-subcommand word next', 'git -c http.extraheader= notasubcommand fetch'),
+    ('an empty key twice', 'git -c http.extraheader= -c http.extraheader= fetch'),
+    ('a reset and another key', 'git -c http.extraheader= -c core.askpass=/bin/echo fetch'),
+    # the (A) rule's own edges: brace forms on both words, ANSI-C quotes, distance, case
+    ('a brace sequence with other ends (no x in the text)', 'git -c http.e{w..y}traheader=v fetch'),
+    ('an upper-case brace sequence', 'git -c HTTP.E{X..X}TRAHEADER=v fetch'),
+    ('a stepped brace sequence', 'git -c http.e{x..z..3}traheader=v fetch'),
+    ('a padded comma alternative', 'git -c http.e{x,' + 'A' * 300 + '}traheader=v fetch'),
+    ('a brace sequence in http', 'git -c h{t..t}tp.extraheader=v fetch'),
+    ('a comma brace in http', 'git -c ht{t,}p.extraheader=v fetch'),
+    ("an empty ANSI-C quote in the key", "git -c http.ext$''raheader=v fetch"),
+    ('an empty locale quote in the key', 'git -c http.ext$""raheader=v fetch'),
+    ('a backslash-newline inside http', 'git -c ht\\\ntp.extraheader=v fetch'),
+    ('a 5000-char url section with a CR and a quoted space',
+     'git -c "http.https://h/' + 'a' * 5000 + ' b/\r.extraheader=v" fetch'),
+    ('the key in a json body after the url (plain reading)', "curl http://x -d '{\"a\":\"http\",\"b\":\"extraheader\"}'"),
+    ('a nest past the cap with the key letters', '{' * 300 + 'http.extraheader' + '}' * 300),
+    ('a nest past the cap, a sequence for x', '{' * 300 + 'http.e{w..y}traheader' + '}' * 300),
+    ('a nest past the cap, every key letter its own alternative (the letters in order decide)',
+     '{' * 300 + ','.join('httpextraheader') + '}' * 300),
+    ('a CR inside the key letters', 'git -c http.extra\rheader=v fetch'),
+    # the docstring-only conformance probe's ambiguity rows (12-17 21:5x): a literal http inside $(...), a mixed-case
+    # sequence (lower-cased first), an escaped brace (the backslash goes first)
+    ('a literal http inside a command substitution', 'git -c "$(echo http).extraheader=x" fetch'),
+    ('a mixed-case brace sequence', 'git -c http.e{a..Z}traheader=v fetch'),
+    ('an escaped comma brace', 'git -c http.extra\\{header,\\}=v fetch'),
+    ('the plain reading: braces removed, the key letters meet across two groups', 'echo {http,ex}tra{header}'),
 ]
 
-# One row per credential mark, each holding exactly that one mark and no `$` at all (Viktor 68940 test request 2:
-# a mark removed from MARKS must fail a test of its own; any `$` blocks by itself since 68974). main() checks both
-# properties against the module.
-SINGLE_MARK = [
+# The value does not matter any more (Klodel 68984): rows with no $ and none of the old credential marks block too.
+VALUE_FREE = [
     ('`', 'git -c http.extraheader="X-Hdr: v `cat f`" fetch'),
     ('xargs', 'xargs -a /tmp/h -I{} git -c http.extraheader=X-{} fetch'),
-    ('base64', 'git -c http.extraheader="X-Hdr: v base64-text" fetch'),
-    ('authorization:', 'git -c http.extraheader="Authorization: token-from-a-file" fetch'),
-    ('bearer ', 'git -c http.extraheader="X-Hdr: bearer v" fetch'),
-    ('basic ', 'git -c http.extraheader="X-Hdr: basic v" fetch'),
-    ('ghp_', 'git -c http.extraheader="X-Hdr: ghp_' + 'A' * 36 + '" fetch'),
-    ('gho_', 'git -c http.extraheader="X-Hdr: gho_' + 'A' * 36 + '" fetch'),
-    ('ghs_', 'git -c http.extraheader="X-Hdr: ghs_' + 'A' * 36 + '" fetch'),
-    ('ghu_', 'git -c http.extraheader="X-Hdr: ghu_' + 'A' * 36 + '" fetch'),
-    ('github_pat_', 'git -c http.extraheader="X-Hdr: github_pat_' + 'A' * 40 + '" fetch'),
-    ('x-access-token', 'git -c http.extraheader="X-Hdr: x-access-token v" fetch'),
+    ('plain text', 'git -c http.extraheader="X-Hdr: v" fetch'),
+    ('a literal token', 'git -c http.extraheader="X-Hdr: ghp_' + 'A' * 36 + '" fetch'),
+]
+
+# Accepted overblock (Klodel 68984): these block, documented in the module doc; an exception only on a measured need.
+OVERBLOCK = [
+    ('a bare reset', 'git -c http.extraheader= fetch origin'),
+    ('a grep for the key', 'grep -n "http.extraheader" a.py b.py'),
+    ('--config-env naming an env var set elsewhere', 'git --config-env=http.extraheader=GH_HDR fetch'),
+    ('an echo that describes the key', 'echo "never put http.extraheader in argv"'),
+    ('a url, then a grep for the word', 'curl -s http://localhost:3420/api/kanban; grep -rn extraheader scripts/'),
 ]
 
 PASS = [
@@ -129,9 +171,7 @@ PASS = [
      'python3 -I .claude/skills/agens-ag-push-pr/scripts/fetch_main_owner.py main'),
     ('push_pr_owner.py', 'python3 -I .claude/skills/agens-ag-push-pr/scripts/push_pr_owner.py /r /pr.md'),
     ('plain fetch', 'git -C /r -c core.fsmonitor=false fetch -q origin'),
-    ('reset the header list', 'git -c http.extraheader= fetch origin'),
     ('grep for the word', 'grep -rn "extraheader" .claude/skills/agens-ag-push-pr/scripts | head'),
-    ('grep for the key, no mark', 'grep -n "http.extraheader" a.py b.py'),
     ('the dashboard API recipe (no extraheader)',
      'curl -s -H "Authorization: Bearer $(cat /Users/klodel/marveen/store/.dashboard-token)" localhost:3420/api/kanban'),
     ('a base64 call without extraheader', 'printf x | base64'),
@@ -146,11 +186,19 @@ PASS = [
     # Viktor 68974 surviving mutants N10 and N14 (the blocking side must not reach past its rule)
     ('N10 extraheader at the very start of the text, a mark elsewhere', 'extraheader x; X=$(date)'),
     ('N14 a long non-http word under the look-back, a mark elsewhere', 'a' * 3000 + '.extraheader; X=$(date)'),
-    ('--config-env naming an env var set elsewhere (not modelled)', 'git --config-env=http.extraheader=GH_HDR fetch'),
     ('a brace word without extraheader, a $ in the text', 'cp a.{txt,bak} $D'),
-    ('a key word and only GIT_CONFIG_VALUE_ names, no key route (1 MB filler probes)', 'echo http.extraheader; ' + 'git_config_value_1=x ' * 50),
-    ('a relevant brace word over the bounds, no $, no mark, no GIT_CONFIG', 'echo e{a,b}x{a,b}t{a,b}r{a,b}a{a,b}h{a,b}e{a,b}a{a,b}d{a,b}e{a,b}r{a,b} http.extraheader'),
-    ('many irrelevant brace words and a $ (no bound reached)', 'echo ' + '{a,b}' * 20 + ' x; X=$D'),
+    ('many irrelevant brace words and a $', 'echo ' + '{a,b}' * 20 + ' x; X=$D'),
+    ('the key letters in braces, no http (was a BLOCK row of the 3rd draft)',
+     'echo e{a,b}x{a,b}t{a,b}r{a,b}a{a,b}h{a,b}e{a,b}a{a,b}d{a,b}e{a,b}r{a,b}; X=$D'),
+    ('A2 a grep for the bare word (Viktor 68981)', 'grep -rn extraheader scripts/'),
+    ('two alternatives of one group do not chain (ext / exr, neither is the key)', 'echo http.ex{t,r}aheader'),
+    ('a number brace sequence gives digits, not a letter', 'echo http.e{1..3}xtraheader'),
+    ('extraheader BEFORE http (order counts; a key assembled at run time is not modelled)',
+     'echo extraheader; curl -s http://localhost:3420/api/kanban'),
+    ('the dashboard message recipe with a json body',
+     'curl -s -X POST http://localhost:3420/api/messages -H "Content-Type: application/json" --data-binary @- <<\'JSON\'\n'
+     '{"from":"kernel","to":"klodel","content":"[x] next header, extra context: the fix is in."}\nJSON'),
+    ('a deep comma-less brace nest, then a comma, and a $', '{' * 4000 + '}' * 4000 + ',{a,b} $D'),
 ]
 
 
@@ -171,25 +219,15 @@ def main():
         print(('ok   ' if ok else 'FAIL ') + name + ('' if ok else ' ' + detail))
         fails += not ok
 
-    for name, cmd in BLOCK:
-        rc, err = run(bash(cmd))
-        check('BLOCK ' + name, rc == 2 and 'GIT-TOKEN-ARGV-KAPU' in err, 'rc %d' % rc)
+    for group, rows in (('BLOCK ', BLOCK), ('VALUE ', VALUE_FREE), ('OVERBLOCK (accepted) ', OVERBLOCK)):
+        for name, cmd in rows:
+            rc, err = run(bash(cmd))
+            check(group + name, rc == 2 and 'GIT-TOKEN-ARGV-KAPU' in err, 'rc %d' % rc)
     for name, cmd in PASS:
         rc, err = run(bash(cmd))
         check('PASS  ' + name, rc == 0 and not err, 'rc %d %r' % (rc, err[:120]))
-
-    spec = importlib.util.spec_from_file_location('gate', HOOK)
-    gate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gate)
-    check('SINGLE_MARK covers every mark of the module', sorted(m for m, _ in SINGLE_MARK) == sorted(gate.MARKS),
-          repr(sorted(set(gate.MARKS) ^ {m for m, _ in SINGLE_MARK})))
-    for mark, cmd in SINGLE_MARK:
-        low = cmd.lower()
-        held = [m for m in gate.MARKS if m in low or m in gate.shell_text(low)]
-        check('one mark only in the %r row' % mark, held == [mark], repr(held))
-        check('no $ in the %r row' % mark, '$' not in cmd)
-        rc, err = run(bash(cmd))
-        check('BLOCK the %r mark alone' % mark, rc == 2 and 'GIT-TOKEN-ARGV-KAPU' in err, 'rc %d' % rc)
+    for name, cmd in VALUE_FREE:
+        check('no $ in the VALUE row %r' % name, '$' not in cmd)
 
     rc, err = run(bash('git -c http.extraheader="Authorization: token ' + FAKE + '" fetch'))
     check('the message never repeats the command (no token in stderr)', rc == 2 and FAKE not in err and 'Authorization: token' not in err)
@@ -197,48 +235,31 @@ def main():
     check('another tool passes', rc == 0)
     rc, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {}}))
     check('no command passes', rc == 0)
+    rc, _ = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': ['http.extraheader']}}))
+    check('a non-string command passes', rc == 0)
     rc, err = run('{not json, extraheader=Authorization')
     check('broken input with extraheader -> blocked (fail-closed)', rc == 2 and 'fail-closed' in err)
     rc, _ = run('{not json')
     check('broken input without extraheader -> passes', rc == 0)
 
-    for label, big in (
-        ('1 MB of "http" in one word ending in many extraheader', 'http' * 200000 + 'extraheader' * 8000),
-        ('1 MB of extraheader words', ' a.extraheader=x' * 65000),
-        ('1 MB of GIT_CONFIG_VALUE_ words', 'GIT_CONFIG_KEY_0=http.extraheader ' + 'GIT_CONFIG_VALUE_0=x ' * 50000),
-        ('1 MB of runs of = and spaces after extraheader keys', ('http.extraheader' + '=' * 2000 + ' ') * 500),
-    ):
-        t0 = time.time()
-        rc, _ = run(bash(big))
-        dt = time.time() - t0
-        check('linear: %s (%.2f s, rc %d)' % (label, dt, rc), dt < 3.0)
-    t0 = time.time()
-    rc, _ = run(bash('a.extraheader' * 80000))
-    dt = time.time() - t0
-    check('one 1 MB extraheader word, no mark, no $: passes fast (%.2f s, rc %d)' % (dt, rc), rc == 0 and dt < 3.0)
-    # Viktor 68940 test request 3: the time side of the hit cap. ~78000 non-http words just under the look-back, each
-    # ending in many extraheader hits, and a `$`: every hit walks back to its word start (~2000 chars on average), so
-    # without the cap this runs for many seconds and ends ALLOW; with it the 65th hit decides BLOCK at once.
-    big = ('a.extraheader' * 300 + ' ') * 260 + ' $(x)'
-    t0 = time.time()
-    rc, _ = run(bash(big))
-    dt = time.time() - t0
-    check('the hit cap bounds the time and decides on the blocking side (%.2f s, rc %d)' % (dt, rc),
-          rc == 2 and dt < 3.0)
+    # time: every reading is one linear pass; 1 MB inputs that walk the whole text (no early hit) and some that hit
     for label, big, want in (
-        ('1 MB of small brace words and a $', 'cp x.{a,b} ' * 90000 + '$D', 0),
-        ('1 MB of relevant brace words, no $, no mark', 'http.extra{header,x} ' * 50000, 0),
-        ('a deep comma-less brace nest, then a comma, and a $', '{' * 4000 + '}' * 4000 + ',{a,b} $D', 0),
-        ('a brace word just under 8192 chars, 2^10 results, extraheader in one', 'x{a,b}' * 10 + 'http.extra{header,}=$H', 2),
+        ('1 MB of http, no extraheader', 'http ' * 200000, 0),
+        ('1 MB of extraheader words, no http', ' a.extraheader=x' * 65000, 0),
+        ('1 MB of extraheader words, http at the very end', ' a.extraheader=x' * 65000 + ' http', 0),
+        ('1 MB: http first, the key at the very end', 'http ' + 'x' * 1000000 + ' extraheader', 2),
+        ('1 MB of small brace words with http, no key', 'http x.{a,b} ' * 75000, 0),
+        ('1 MB of near-miss brace words with http', 'http.extra{heade,x} ' * 50000, 0),
+        ('1 MB of brace sequences with http, no key', 'http.e{w..y}tr ' * 65000, 0),
+        ('1 MB of open braces, no h', '{' * 1000000, 0),
+        ('1 MB of open braces with the key letters spread', '{' * 1000000 + 'h.t.t.p.e.x.t.r.a.h.e.a.d.e.r', 2),
+        ('a deep comma-less nest, then a comma, and a $', '{' * 4000 + '}' * 4000 + ',{a,b} $D', 0),
+        ('1 MB of relevant brace words', 'http.extra{header,x} ' * 50000, 2),
     ):
         t0 = time.time()
         rc, _ = run(bash(big))
         dt = time.time() - t0
-        check('brace bound: %s (%.2f s, rc %d)' % (label, dt, rc), rc == want and dt < 3.0)
-    t0 = time.time()
-    rc, _ = run(bash('a.extraheader' * 80000 + ' $(x)'))
-    dt = time.time() - t0
-    check('the same with a mark blocks fast (%.2f s, rc %d)' % (dt, rc), rc == 2 and dt < 3.0)
+        check('linear: %s (%.2f s, rc %d)' % (label, dt, rc), rc == want and dt < 3.0)
 
     print('%d FAIL' % fails)
     return 1 if fails else 0

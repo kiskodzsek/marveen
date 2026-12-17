@@ -204,7 +204,7 @@ jobs:
       - run: python3 -I scripts/hooks/hex-id-source-gate_test.py
       # card b3ae9523 (Viktor 48985): the commit chain guard's unit test
       - run: python3 -I scripts/hooks/commit-chain-guard_test.py
-      # card c00ecd63 (Klodel 68912): no GitHub credential in a git extraheader value in the Bash command text
+      # card c00ecd63 (Klodel 68912, 68984): no git extraheader key in the Bash command text (a GitHub credential in argv)
       - run: python3 -I scripts/hooks/git-token-argv-gate_test.py
       # PRODTREEGATE1115 (card 11c4a5fe, Viktor 42855): a sub-agent does not write the production checkout's
       # scripts/, src/, .claude/ or root config files. Hermetic: a synthetic tree outside /tmp, no git, no network.
