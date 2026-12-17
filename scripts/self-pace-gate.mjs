@@ -211,7 +211,10 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // placed 12-15 19:00 by Klodel's core_health_install.zsh run (67082) from Pulzus's package core-health-1e1926d8,
   // SHA256SUMS c764fa84 (Viktor MEHET + HASH-OK 67075, card comment 33342); Pulzus's after-check 19:00:33 measured the
   // placed plist = the package (card comment 33343). The c88ea126 tree's hash (2480d72e) is no longer approved.
-  'local.bubek': new Set(['d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe']),
+  // Re-pinned 2026-12-17 (Klodel 68406, Pulzus 68404, card e2288b84): the core plist of the app tree 322065ed9f3e,
+  // byte-identical to local.bubek.plist.new of Pulzus's package agents/pulzus/work/core-health-11d54074. The
+  // a5e9bdb84651 tree's hash (d23a7fa2) and the b46cea0179c6 one placed on the host before (885612fb) are not approved.
+  'local.bubek': new Set(['4119b2c9b17e8a305c38f2d76524170b5eb709ae50cc8af9510e21d013fd1fd6']),
   // Card 46c66de0 (V1 M4/E5c; Klodel 63114 decision (b), Dave 63116): the core's health watcher, the LaunchAgent that
   // ops/health-watch/health-watch.ts --print-plist writes (README "Install") for the installed app app-6f5458116767
   // (tree 6f545811, Node.js 22.23.5 darwin-arm64, user klodel, port 8460, core plist sha256 f683e4bf). StartInterval
@@ -220,7 +223,10 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // or core plist changes the text, so it needs a new hash here.
   // Re-pinned 2026-12-16 (Klodel 67280), the same package and run as local.bubek above: the watcher of the app tree
   // a5e9bdb84651, pinning the core plist d23a7fa2. The 6f545811 tree's hash (04594117) is no longer approved.
-  'local.bubek.health': new Set(['c7c63338d086f59c0a47d7f4799a8cd153c9e8fb688d1b8ae117e7f04facc9b4']),
+  // Re-pinned 2026-12-17 (Klodel 68406), the same package as local.bubek above: the watcher of the app tree
+  // 322065ed9f3e, pinning the core plist 4119b2c9 (local.bubek.health.plist.new). The a5e9bdb8 watcher (c7c63338) and
+  // the b46cea01 one placed on the host before (b6107cbf) are not approved.
+  'local.bubek.health': new Set(['14fc07a067762ccc08858b9b07647eaab6ea20c65196c1abe4b415e6d9afe184']),
   // Card 46c66de0 (Klodel 67269; Pulzus 67210/67252: every engine restart waited on Klodel by hand): the BubekAI
   // engine, the LaunchAgent placed 2026-12-15 18:35 (mode 0444) by Klodel's INSTALL STEP 1-7 run from Pulzus's package
   // engine-2c-1e1926d8, SHA256SUMS 6a240552 (Viktor MEHET + HASH-OK 67043, card comment 33334; Pulzus post-check PASS,

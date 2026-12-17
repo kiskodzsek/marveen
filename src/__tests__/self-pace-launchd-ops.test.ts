@@ -235,7 +235,7 @@ describe('the accounting-folder hydrate job (card 7b30ebe5, Klodel 27138)', () =
   })
 })
 
-describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to the app tree a5e9bdb84651, Klodel 67280)', () => {
+describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to the app tree 322065ed9f3e, Klodel 68406)', () => {
   const BU = 'local.bubek'
   const buPlist = join(agentsDir, `${BU}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${BU}.plist`))
@@ -243,18 +243,26 @@ describe('the Bubek core LaunchAgent (card 8bd6d7b9, Viktor 41744; re-pinned to 
     writeFileSync(buPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${buPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe')
+    expect(ok.launchdOps[0].plist_sha256).toBe('4119b2c9b17e8a305c38f2d76524170b5eb709ae50cc8af9510e21d013fd1fd6')
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${BU}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${BU}` }, pulzus).deny).toBe(true)
   })
   it('another hash (the checkout instead of the app copy, another tree), a symlink, another path, another label: refused', () => {
     const text = fixture().toString('utf8')
+    // the two earlier trees rebuilt from the fixture are byte for byte the formerly pinned / placed plists
+    expect(createHash('sha256').update(text.replace('app-322065ed9f3e', 'app-a5e9bdb84651')).digest('hex'))
+      .toBe('d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe')
+    expect(createHash('sha256').update(text.replace('app-322065ed9f3e', 'app-b46cea0179c6')).digest('hex'))
+      .toBe('885612fb1481d2f64759ef7e6e9320bcf0bb07d73ae9cccfa44aecd6b5761d40')
     for (const changed of [
-      text.replace('/app-a5e9bdb84651/src/main.ts', '/../../sajat-rendszer/src/main.ts'),
-      text.replace('app-a5e9bdb84651', 'app-000000000000'),
-      // the earlier approved tree c88ea126 (hash 2480d72e) and the 12-15 pre-install one: no longer approved
-      text.replace('app-a5e9bdb84651', 'app-c88ea1260bce'),
-      text.replace('app-a5e9bdb84651', 'app-d98fc26915f1'),
+      text.replace('/app-322065ed9f3e/src/main.ts', '/../../sajat-rendszer/src/main.ts'),
+      text.replace('app-322065ed9f3e', 'app-000000000000'),
+      // the earlier approved trees c88ea126 (hash 2480d72e) and a5e9bdb84651 (d23a7fa2), the 12-15 pre-install one,
+      // and the b46cea0179c6 one placed on the host before this re-pin (885612fb): no longer approved
+      text.replace('app-322065ed9f3e', 'app-c88ea1260bce'),
+      text.replace('app-322065ed9f3e', 'app-d98fc26915f1'),
+      text.replace('app-322065ed9f3e', 'app-a5e9bdb84651'),
+      text.replace('app-322065ed9f3e', 'app-b46cea0179c6'),
       text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
     ]) {
       expect(changed).not.toBe(text)
@@ -295,18 +303,31 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
     writeFileSync(hwPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${hwPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('c7c63338d086f59c0a47d7f4799a8cd153c9e8fb688d1b8ae117e7f04facc9b4')
+    expect(ok.launchdOps[0].plist_sha256).toBe('14fc07a067762ccc08858b9b07647eaab6ea20c65196c1abe4b415e6d9afe184')
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${HW}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${HW}` }, pulzus).deny).toBe(true)
   })
   it('another hash (port, app tree, core plist pin, an added key), a symlink, another path: refused', () => {
     const text = fixture().toString('utf8')
+    const oldWatcher = (app: string, tree: string, corePin: string) => text.replace(/app-322065ed9f3e/g, `app-${app}`)
+      .replace('322065ed9f3ef8be72aeafdd3e1b0bb54010e722', tree)
+      .replace('4119b2c9b17e8a305c38f2d76524170b5eb709ae50cc8af9510e21d013fd1fd6', corePin)
+    // rebuilt from the fixture, byte for byte the formerly pinned (c7c63338) and the placed (b6107cbf) watcher plists
+    expect(createHash('sha256').update(oldWatcher('a5e9bdb84651', 'a5e9bdb84651065ec67d7f6bff521511ac329840',
+      'd23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe')).digest('hex'))
+      .toBe('c7c63338d086f59c0a47d7f4799a8cd153c9e8fb688d1b8ae117e7f04facc9b4')
+    expect(createHash('sha256').update(oldWatcher('b46cea0179c6', 'b46cea0179c601cd6bc326fe1f63bbb9c0e2bad6',
+      '885612fb1481d2f64759ef7e6e9320bcf0bb07d73ae9cccfa44aecd6b5761d40')).digest('hex'))
+      .toBe('b6107cbf1cdf882ad2a9efe7e82deeb702e826361093aa5b493446ee9ce7d529')
     for (const changed of [
       text.replace('<string>8460</string>', '<string>8461</string>'),
-      text.replace(/app-a5e9bdb84651/g, 'app-000000000000'),
-      // the earlier approved watcher (tree 6f545811, hash 04594117) is no longer approved
-      text.replace(/app-a5e9bdb84651/g, 'app-6f5458116767').replace('a5e9bdb84651065ec67d7f6bff521511ac329840', '6f545811676764374bfc249b2c21b865dd4891d9'),
-      text.replace('d23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe', '0'.repeat(64)),
+      text.replace(/app-322065ed9f3e/g, 'app-000000000000'),
+      // the earlier approved watchers (tree 6f545811, hash 04594117; tree a5e9bdb8, hash c7c63338) and the b46cea01
+      // one placed on the host before this re-pin (b6107cbf) are no longer approved
+      text.replace(/app-322065ed9f3e/g, 'app-6f5458116767').replace('322065ed9f3ef8be72aeafdd3e1b0bb54010e722', '6f545811676764374bfc249b2c21b865dd4891d9'),
+      oldWatcher('a5e9bdb84651', 'a5e9bdb84651065ec67d7f6bff521511ac329840', 'd23a7fa28ad006db6e8385611eee87f36f1038dfc089bc358f46d732aab48afe'),
+      oldWatcher('b46cea0179c6', 'b46cea0179c601cd6bc326fe1f63bbb9c0e2bad6', '885612fb1481d2f64759ef7e6e9320bcf0bb07d73ae9cccfa44aecd6b5761d40'),
+      text.replace('4119b2c9b17e8a305c38f2d76524170b5eb709ae50cc8af9510e21d013fd1fd6', '0'.repeat(64)),
       text.replace('<key>Umask</key>', '<key>EnvironmentVariables</key><dict/><key>Umask</key>'),
     ]) {
       expect(changed).not.toBe(text)
