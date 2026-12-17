@@ -337,6 +337,18 @@ function trimShapeToken(t) {
   return t.slice(a, b)
 }
 
+// A shell redirection word: optional fd digits or &, then < or >. 'operator' when nothing but the operator
+// characters follow (its file is the next word), 'redirection' when the file is in the same word, null otherwise.
+// Index scan, no regex.
+function redirectionShape(t) {
+  let i = 0
+  while (i < t.length && t[i] >= '0' && t[i] <= '9') i++
+  if (t[i] === '&') i++
+  if (t[i] !== '<' && t[i] !== '>') return null
+  while (i < t.length && (t[i] === '<' || t[i] === '>' || t[i] === '&' || t[i] === '|')) i++
+  return i === t.length ? 'operator' : 'redirection'
+}
+
 export function launchdShapeNearMiss(seg, opts = {}) {
   if ((opts.depth ?? 0) !== 0) return null
   const agent = opts.agent ?? null
@@ -345,11 +357,20 @@ export function launchdShapeNearMiss(seg, opts = {}) {
   const at = tokens.findIndex((t) => t === 'bootout' || t === 'bootstrap' || t === 'kickstart')
   if (at < 0) return null
   const sub = tokens[at]
-  // The target (Viktor 68789 c/d): the LAST token after the subcommand that holds a "/" -- gui/<uid>/<label> or the
-  // plist path; a $(id -u) split by the whitespace still ends in /<label>, a trailing 2>&1 or a stray word has no "/".
-  // Its last path element is the label, checked against the set of THIS subcommand only.
+  // The target (Viktor 68789 c/d, 68799): the LAST token after the subcommand that holds a "/" -- gui/<uid>/<label>
+  // or the plist path; a $(id -u) split by the whitespace still ends in /<label>, a stray word has no "/". A
+  // redirection (2>/dev/null, > /tmp/x.log with its file word, >>log, < /dev/null, <<<) is not the target, and a
+  // word starting with # ends the scan (a comment). Its last path element is the label, checked against the set of
+  // THIS subcommand only.
   let target = '' // no "/" token after the subcommand: an empty label, which no set holds
-  for (let i = at + 1; i < tokens.length; i++) if (tokens[i].includes('/')) target = tokens[i]
+  for (let i = at + 1; i < tokens.length; i++) {
+    const t = tokens[i]
+    if (t.startsWith('#')) break
+    const r = redirectionShape(t)
+    if (r === 'operator') { i++; continue } // the operator alone: the next word is its file
+    if (r === 'redirection') continue
+    if (t.includes('/')) target = t
+  }
   const label = target.slice(target.lastIndexOf('/') + 1).replace(/\.plist$/, '')
   const labels = sub === 'kickstart' ? LAUNCHD_KICKSTART_LABELS : LAUNCHD_BOOT_LABELS
   return labels.has(label) ? { sub, label } : null

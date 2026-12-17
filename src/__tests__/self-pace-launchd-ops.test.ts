@@ -686,6 +686,26 @@ describe('LAUNCHDSHAPE1217: a refused near miss names the shape that passes', ()
     expect(launchdShapeNearMiss(`${L} bootout gui/$(id -u)/local.bubek.engine 2>&1`, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
     expect(launchdShapeNearMiss(`sudo ${L} kickstart -k gui/${UID}/hu.myshp.marabel-watchdog`, pulzus)).toEqual({ sub: 'kickstart', label: 'hu.myshp.marabel-watchdog' })
   })
+  it('a redirection after the target is not the target, a # ends the scan (Viktor 68799 finding 1, 2; N12)', () => {
+    const engine = { sub: 'bootout', label: 'local.bubek.engine' }
+    for (const tail of ['2>/dev/null', '>/tmp/x.log 2>&1', '> /tmp/x.log', '>>log', '>> /tmp/local.x/log', '< /dev/null',
+      '<<< /x/y', '&> /tmp/x', '2> /tmp/e', '\t2>/dev/null']) {
+      expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine ${tail}`, pulzus), tail).toEqual(engine)
+    }
+    expect(launchdShapeNearMiss(`${L} kickstart -k gui/${UID}/com.klodel.dashboard 2>/dev/null`, pulzus)).toEqual({ sub: 'kickstart', label: 'com.klodel.dashboard' })
+    expect(launchdShapeNearMiss(`${L} bootstrap gui/${UID} ~/Library/LaunchAgents/local.bubek.engine.plist 2>/tmp/e`, pulzus)).toEqual({ sub: 'bootstrap', label: 'local.bubek.engine' })
+    expect(launchdShapeNearMiss(`${L} bootstrap gui/${UID} ~/Library/LaunchAgents/local.bubek.engine.plist > /tmp/x.log`, pulzus)).toEqual({ sub: 'bootstrap', label: 'local.bubek.engine' })
+    // through the gate: the bare call with a redirection is refused (an extra argument) and gets the hint
+    expect(decide(`${L} bootout gui/${UID}/local.bubek.engine 2>/dev/null`)).toEqual({ deny: true, reason: 'launchd-shape', launchdShape: engine })
+    // a redirection FILE named like an approved label is not the target either
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/com.example.x > /tmp/local.bubek.engine`, pulzus)).toBeNull()
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/com.example.x 2>/tmp/local.bubek.engine`, pulzus)).toBeNull()
+    // a comment ends the scan: an approved label in it is not the target
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/com.example.x # gui/${UID}/local.bubek.engine`, pulzus)).toBeNull()
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine #gui/${UID}/com.example.x`, pulzus)).toEqual(engine)
+    // N12: the FIRST subcommand word decides, a later one is only a word
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine kickstart`, pulzus)).toEqual(engine)
+  })
   it('the hook CLI (a copy in a temp tree): the shape text and one SHAPE-DENY line; another refusal: neither (Viktor 68789 M14, M15)', () => {
     const root = mkdtempSync(join(tmpdir(), 'launchd-shape-cli-'))
     try {
