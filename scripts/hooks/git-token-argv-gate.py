@@ -136,6 +136,10 @@ def _alternatives(low):
             # is "http, then extraheader anywhere later", and a quoted or escaped comma is no separator to the shell
             # (Viktor 68990 B1-B3: `{"http.https://x/a,b/.e"{x..x}"traheader=V",q}`)
             states = frame[0] | (states & (1 << _GAP))
+            # the seen http also opens an extraheader match at once, as _step does: an alternative that starts with
+            # its `e` must count (Viktor 68993: `{http,e{x..x}traheader}`)
+            if states & (1 << _GAP):
+                states |= 1 << _X0
             continue
         if c == '}':
             if stack:

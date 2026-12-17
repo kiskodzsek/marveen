@@ -152,6 +152,10 @@ BLOCK = [
      'git -c {http.https://x/a\\,b/.e{x..x}traheader=V,q} fetch'),
     ('B3 a single-quoted comma, a {t,} group in the key', "git -c {'http.https://x/a,b/.ex'{t,}'raheader=V',q} fetch"),
     ('P16 the last alternative carries the key', 'git -c http.ex{q,tra}header=V fetch'),
+    # Viktor 68993 (5th round): an alternative right after the comma that starts with the `e` of extraheader
+    ('C5a http, then a comma, then a sequence key', 'echo {http,e{x..x}traheader}'),
+    ('C5b http, then a comma, then a {t,} key', 'echo {http,ex{t,}raheader}'),
+    ('C5c http, two commas, then a sequence key', 'echo {http,q,e{x..x}traheader}'),
     ('the plain reading: braces removed, the key letters meet across two groups', 'echo {http,ex}tra{header}'),
 ]
 
