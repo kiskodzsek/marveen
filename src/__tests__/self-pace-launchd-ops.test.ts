@@ -4,7 +4,8 @@
 // has a case here; the plist checks run against real temp files.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, unlinkSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, unlinkSync, rmSync, copyFileSync, existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -623,6 +624,7 @@ describe('LAUNCHDSHAPE1217: a refused near miss names the shape that passes', ()
     'kickstart with a suffix': `${L} kickstart -k gui/${UID}/com.klodel.dashboard; echo done`,
     'sudo prefix': `sudo ${L} kickstart -k gui/${UID}/com.klodel.dashboard`,
     'a stray closing quote on the label': `${L} bootout gui/${UID}/local.bubek.engine"`,
+    'tab-separated words with a suffix': `${L}\tbootout\tgui/${UID}/local.bubek.engine; echo rc`,
   }
   for (const [name, command] of Object.entries(nearMisses)) {
     it(`near miss: ${name}`, () => {
@@ -666,6 +668,52 @@ describe('LAUNCHDSHAPE1217: a refused near miss names the shape that passes', ()
     expect(launchdShapeNearMiss(`${L} print gui/${UID}/local.bubek.engine`, pulzus)).toBeNull()
     expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine`, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
     expect(launchdShapeNearMiss(`${L} 'bootout' "gui/${UID}/local.bubek.engine";`, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
+  })
+  it('the label is the call TARGET, checked against the set of its own subcommand (Viktor 68789 c, d)', () => {
+    // (c) a label of the other set: the bare shape would not pass either, so no hint
+    expect(decide(`cd /tmp && ${L} bootout gui/${UID}/com.klodel.dashboard`)).toEqual({ deny: true })
+    expect(decide(`cd /tmp && ${L} bootout gui/${UID}/hu.myshp.marabel-watchdog`)).toEqual({ deny: true })
+    expect(decide(`cd /tmp && ${L} kickstart -k gui/${UID}/local.bubek`)).toEqual({ deny: true })
+    // (d) an approved label elsewhere in the segment than the target: no hint, and so no misleading log line
+    expect(decide(`${L} bootout gui/${UID}/com.example.x local.bubek.engine; echo`)).toEqual({ deny: true })
+    expect(decide(`${L} bootout gui/${UID}/com.example.x # local.bubek.engine`)).toEqual({ deny: true })
+    expect(decide(`cd /tmp/local.bubek.engine && ${L} bootout gui/${UID}/com.example.x`)).toEqual({ deny: true })
+    // a word before the subcommand is not the target
+    expect(launchdShapeNearMiss(`/x/local.bubek.engine ${L} bootout gui/${UID}/com.example.x`, pulzus)).toBeNull()
+    expect(launchdShapeNearMiss(`${L} bootout`, pulzus)).toBeNull()
+    expect(launchdShapeNearMiss(`/x/local.bubek.engine ${L} bootout`, pulzus)).toBeNull()
+    // the uid substitution split by whitespace still ends in the label; a kickstart label of its own set
+    expect(launchdShapeNearMiss(`${L} bootout gui/$(id -u)/local.bubek.engine 2>&1`, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
+    expect(launchdShapeNearMiss(`sudo ${L} kickstart -k gui/${UID}/hu.myshp.marabel-watchdog`, pulzus)).toEqual({ sub: 'kickstart', label: 'hu.myshp.marabel-watchdog' })
+  })
+  it('the hook CLI (a copy in a temp tree): the shape text and one SHAPE-DENY line; another refusal: neither (Viktor 68789 M14, M15)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'launchd-shape-cli-'))
+    try {
+      mkdirSync(join(root, 'scripts'))
+      mkdirSync(join(root, 'store'))
+      const gate = join(root, 'scripts', 'self-pace-gate.mjs')
+      copyFileSync(join(__dirname, '..', '..', 'scripts', 'self-pace-gate.mjs'), gate)
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 0
+      const run = (command: string) => spawnSync(process.execPath, [gate, '--agent', 'pulzus'], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: root }),
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, CLAUDE_CONFIG_DIR: join(root, 'agents', 'pulzus', '.claude-config') },
+        encoding: 'utf-8',
+      })
+      const near = run(`cd /tmp && ${L} bootout gui/${uid}/local.bubek.engine; echo rc=$?`)
+      expect(near.status).toBe(0)
+      expect(JSON.parse(near.stdout).hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: LAUNCHD_SHAPE_GATE_MSG })
+      const log = join(root, 'store', 'launchd-ops.log')
+      const lines = readFileSync(log, 'utf-8').trim().split('\n').map((l) => JSON.parse(l))
+      expect(lines).toEqual([expect.objectContaining({ agent: 'pulzus', config_dir_agent: 'pulzus', sub: 'SHAPE-DENY bootout', label: 'local.bubek.engine', plist_sha256: null })])
+      const other = run(`cd /tmp && ${L} bootout gui/${uid}/hu.myshp.evil`)
+      const reason = JSON.parse(other.stdout).hookSpecificOutput.permissionDecisionReason
+      expect(reason).not.toBe(LAUNCHD_SHAPE_GATE_MSG)
+      expect(reason.startsWith('Self-pace TILTOTT')).toBe(true)
+      expect(readFileSync(log, 'utf-8').trim().split('\n')).toHaveLength(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    expect(existsSync(root)).toBe(false)
   })
   it('a fully quoted argument is masked before the scan: the generic text, still a deny (no hint, nothing wider)', () => {
     expect(decide(`${L} bootout "gui/${UID}/local.bubek.engine"`)).toEqual({ deny: true })

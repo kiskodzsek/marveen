@@ -342,13 +342,17 @@ export function launchdShapeNearMiss(seg, opts = {}) {
   const agent = opts.agent ?? null
   if (!agent || !LAUNCHD_OPS_AGENTS.has(agent) || agent !== (opts.configDirAgent ?? null) || opts.uid == null) return null
   const tokens = String(seg ?? '').split(/\s+/).map(trimShapeToken)
-  const sub = tokens.find((t) => t === 'bootout' || t === 'bootstrap' || t === 'kickstart')
-  if (!sub) return null
-  for (const t of tokens) {
-    const label = t.slice(t.lastIndexOf('/') + 1).replace(/\.plist$/, '')
-    if (LAUNCHD_BOOT_LABELS.has(label) || LAUNCHD_KICKSTART_LABELS.has(label)) return { sub, label }
-  }
-  return null
+  const at = tokens.findIndex((t) => t === 'bootout' || t === 'bootstrap' || t === 'kickstart')
+  if (at < 0) return null
+  const sub = tokens[at]
+  // The target (Viktor 68789 c/d): the LAST token after the subcommand that holds a "/" -- gui/<uid>/<label> or the
+  // plist path; a $(id -u) split by the whitespace still ends in /<label>, a trailing 2>&1 or a stray word has no "/".
+  // Its last path element is the label, checked against the set of THIS subcommand only.
+  let target = '' // no "/" token after the subcommand: an empty label, which no set holds
+  for (let i = at + 1; i < tokens.length; i++) if (tokens[i].includes('/')) target = tokens[i]
+  const label = target.slice(target.lastIndexOf('/') + 1).replace(/\.plist$/, '')
+  const labels = sub === 'kickstart' ? LAUNCHD_KICKSTART_LABELS : LAUNCHD_BOOT_LABELS
+  return labels.has(label) ? { sub, label } : null
 }
 
 // The payload of `sh|bash|zsh|dash|ksh -c '<cmd>'` and of `eval '<cmd>'`: a real
