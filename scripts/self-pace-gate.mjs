@@ -320,6 +320,37 @@ export function launchdOpsDecision(seg, opts = {}) {
   return { allowed: true, entry: { sub, label, plist_sha256: sha } }
 }
 
+// LAUNCHDSHAPE1217 (card 94819eed, Klodel 68767): on 12-17 Pulzus chained the engine restart into one Bash call
+// (cd && bootout; echo rc; sleep; bootstrap $HOME/...; echo rc), the gate refused it as it must, but with the
+// generic self-pace text, so nothing said what shape would pass, and the step went back to Klodel by hand. This
+// names the near miss ONLY; it never allows anything: the caller is a launchd-ops agent whose identity checks out
+// (the same two checks launchdOpsDecision makes), at the top level, and a refused scheduler segment names one of
+// the three subcommands and an approved label. Every other refusal keeps the generic text. Plain token scan, no
+// regex over the segment (linear).
+// Leading quotes and trailing quotes/semicolons off one token, by index: an end-anchored character-class regex
+// rescans a long run of them from every start (quadratic on ";;;...;a").
+function trimShapeToken(t) {
+  let a = 0
+  let b = t.length
+  while (a < b && (t[a] === "'" || t[a] === '"')) a++
+  while (b > a && (t[b - 1] === "'" || t[b - 1] === '"' || t[b - 1] === ';')) b--
+  return t.slice(a, b)
+}
+
+export function launchdShapeNearMiss(seg, opts = {}) {
+  if ((opts.depth ?? 0) !== 0) return null
+  const agent = opts.agent ?? null
+  if (!agent || !LAUNCHD_OPS_AGENTS.has(agent) || agent !== (opts.configDirAgent ?? null) || opts.uid == null) return null
+  const tokens = String(seg ?? '').split(/\s+/).map(trimShapeToken)
+  const sub = tokens.find((t) => t === 'bootout' || t === 'bootstrap' || t === 'kickstart')
+  if (!sub) return null
+  for (const t of tokens) {
+    const label = t.slice(t.lastIndexOf('/') + 1).replace(/\.plist$/, '')
+    if (LAUNCHD_BOOT_LABELS.has(label) || LAUNCHD_KICKSTART_LABELS.has(label)) return { sub, label }
+  }
+  return null
+}
+
 // The payload of `sh|bash|zsh|dash|ksh -c '<cmd>'` and of `eval '<cmd>'`: a real
 // command the quote-aware scheduler scan would otherwise treat as an inert
 // literal (Kernel 2371: `bash -c "<scheduler> bootstrap ..."` passed). Each
@@ -2615,7 +2646,9 @@ export function gateDecision(toolName, toolInput, opts = {}) {
         // LAUNCHDOPS1013: the narrow exception, top level only (depth 0).
         const d = (opts.depth ?? 0) === 0 && singleSegment ? launchdOpsDecision(seg, opts) : { allowed: false }
         if (d.allowed) { launchdOps.push(d.entry); continue }
-        return d.mismatch ? { deny: true, reason: 'launchd-agent-mismatch' } : { deny: true }
+        if (d.mismatch) return { deny: true, reason: 'launchd-agent-mismatch' }
+        const nearMiss = launchdShapeNearMiss(seg, opts)
+        return nearMiss ? { deny: true, reason: 'launchd-shape', launchdShape: nearMiss } : { deny: true }
       }
     }
     // LAUNCHCTLSPELL1212: what the anchored check above did not see. An allowed exception (launchdOps) is a single
@@ -2680,6 +2713,17 @@ const GATE_MSG =
   'maradj idle a prompt-on -- a beerkezo uzenet majd ujrainditja a turn-t. SOHA ne valaszolj ' +
   'magadnak es SOHA ne dontsd el az operator helyett egy hozza intezett kerdest.'
 
+// LAUNCHDSHAPE1217: shown only to a launchd-ops agent whose identity checks out, for a refused call that names an
+// approved label (launchdShapeNearMiss). It states the rule the code enforces; it widens nothing.
+export const LAUNCHD_SHAPE_GATE_MSG =
+  'Launchd-kivetel TILTOTT: ez a hivas nem felel meg a kivetelnek (LAUNCHDOPS1013). A kivetel csak akkor el, ha a ' +
+  'TELJES Bash-hivas EGYETLEN csupasz launchctl-parancs: elotag (cd, env, sudo), lancolas (; && | ujsor), ' +
+  'atiranyitas (2>&1), echo rc es valtozo ($HOME, $(id -u)) nelkul. A harom alak, mindegyik KULON Bash-hivaskent: ' +
+  'launchctl bootout gui/<uid>/<cimke> | launchctl bootstrap gui/<uid> ~/Library/LaunchAgents/<cimke>.plist ' +
+  '(~/ vagy abszolut ut, $HOME nem) | launchctl kickstart [-k] gui/<uid>/<cimke>. A <uid> szammal irva, a nem nulla ' +
+  'rc-t a Bash tool magatol mutatja. Ha a csupasz alak is megall: bootstrapnal a plist sha256-ja nincs jovahagyva ' +
+  'a kapuban (re-pin PR kell), vagy a cimke ehhez az alparancshoz nincs engedve.'
+
 const ALLOWLIST_GATE_MSG =
   'Egress-engedelylista TILTOTT (governance hard-gate). Sub-agentkent NEM irhatod a ' +
   'store/egress-allowlist.json-t: ez a kapu RAD vonatkozik. Ha egy domain kell, kerd a fo ' +
@@ -2730,11 +2774,12 @@ if (isInvokedDirectly()) {
     uid: typeof process.getuid === 'function' ? process.getuid() : null,
     home: homedir(),
   }
-  const { deny: shouldDeny, reason, launchdOps } = gateDecision(payload?.tool_name, payload?.tool_input, opts)
-  if (reason === 'launchd-agent-mismatch' || (launchdOps && launchdOps.length)) {
-    writeLaunchdOpsLog(opts, reason === 'launchd-agent-mismatch' ? [{ sub: 'MISMATCH', label: '-' }] : launchdOps)
+  const { deny: shouldDeny, reason, launchdOps, launchdShape } = gateDecision(payload?.tool_name, payload?.tool_input, opts)
+  if (reason === 'launchd-agent-mismatch' || reason === 'launchd-shape' || (launchdOps && launchdOps.length)) {
+    writeLaunchdOpsLog(opts, reason === 'launchd-agent-mismatch' ? [{ sub: 'MISMATCH', label: '-' }]
+      : reason === 'launchd-shape' ? [{ sub: `SHAPE-DENY ${launchdShape.sub}`, label: launchdShape.label }] : launchdOps)
   }
-  if (shouldDeny) deny(reason === 'egress-allowlist' ? ALLOWLIST_GATE_MSG : reason === 'image-quarantine' ? QUARANTINE_GATE_MSG : reason === 'schedule-dir' ? SCHEDULE_DIR_GATE_MSG : GATE_MSG)
+  if (shouldDeny) deny(reason === 'egress-allowlist' ? ALLOWLIST_GATE_MSG : reason === 'image-quarantine' ? QUARANTINE_GATE_MSG : reason === 'schedule-dir' ? SCHEDULE_DIR_GATE_MSG : reason === 'launchd-shape' ? LAUNCHD_SHAPE_GATE_MSG : GATE_MSG)
   allow()
 }
 

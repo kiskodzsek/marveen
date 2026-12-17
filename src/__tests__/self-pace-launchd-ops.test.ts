@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import {
   gateDecision,
   launchdOpsDecision,
+  launchdShapeNearMiss,
+  LAUNCHD_SHAPE_GATE_MSG,
   agentFromConfigDir,
   wrappedPayloads,
   LAUNCHD_OPS_AGENTS,
@@ -596,6 +598,92 @@ describe('refused (Viktor 2338)', () => {
     // exercised directly: a wrapper found at the limit depth is refused.
     expect(gateDecision('Bash', { command: `sh -c 'echo hi'` }, { depth: 3 }).deny).toBe(true)
     expect(gateDecision('Bash', { command: `sh -c 'echo hi'` }, { depth: 2 }).deny).toBe(false)
+  })
+})
+
+// LAUNCHDSHAPE1217 (card 94819eed): a refused near miss of the exception says which shape passes. It only changes
+// the reason (and so the text); every case here was a deny before and stays one.
+describe('LAUNCHDSHAPE1217: a refused near miss names the shape that passes', () => {
+  const ENGINE_PLIST = '~/Library/LaunchAgents/local.bubek.engine.plist'
+  const decide = (command: string, opts: Record<string, unknown> = pulzus) => gateDecision('Bash', { command }, opts)
+  it('the 12-17 engine restart as Pulzus sent it: refused, reason launchd-shape, the bootout named', () => {
+    const command = `cd /Users/klodel/marveen/agents/pulzus && /bin/${L} bootout gui/${UID}/local.bubek.engine; ` +
+      `echo bootout_rc=$?; sleep 2; /bin/${L} bootstrap gui/${UID} $HOME/Library/LaunchAgents/local.bubek.engine.plist; ` +
+      'echo bootstrap_rc=$?'
+    expect(decide(command)).toEqual({ deny: true, reason: 'launchd-shape', launchdShape: { sub: 'bootout', label: 'local.bubek.engine' } })
+  })
+  const nearMisses: Record<string, string> = {
+    '; echo rc': `${L} bootout gui/${UID}/local.bubek.engine; echo rc=$?`,
+    '2>&1': `${L} bootout gui/${UID}/local.bubek.engine 2>&1`,
+    '$(id -u)': `${L} bootout gui/$(id -u)/local.bubek.engine`,
+    '$HOME in the bootstrap path': `${L} bootstrap gui/${UID} $HOME/Library/LaunchAgents/local.bubek.engine.plist`,
+    'cd prefix': `cd /tmp && ${L} bootout gui/${UID}/local.bubek.engine`,
+    'date; prefix': `date; ${L} bootout gui/${UID}/local.bubek.engine`,
+    'bootout && bootstrap': `${L} bootout gui/${UID}/local.bubek.engine && ${L} bootstrap gui/${UID} ${ENGINE_PLIST}`,
+    'kickstart with a suffix': `${L} kickstart -k gui/${UID}/com.klodel.dashboard; echo done`,
+    'sudo prefix': `sudo ${L} kickstart -k gui/${UID}/com.klodel.dashboard`,
+    'a stray closing quote on the label': `${L} bootout gui/${UID}/local.bubek.engine"`,
+  }
+  for (const [name, command] of Object.entries(nearMisses)) {
+    it(`near miss: ${name}`, () => {
+      const r = decide(command)
+      expect(r.deny).toBe(true)
+      expect(r.reason).toBe('launchd-shape')
+      expect(r.launchdOps).toBeUndefined()
+    })
+  }
+  it('the bare bootstrap of an approved label whose plist hash is not approved: refused, with the hint', () => {
+    writeFileSync(PLIST, '<plist>tampered</plist>')
+    const r = decide(`${L} bootstrap gui/${UID} ${PLIST}`)
+    expect(r).toEqual({ deny: true, reason: 'launchd-shape', launchdShape: { sub: 'bootstrap', label: 'hu.myshp.szamla.worker' } })
+  })
+  it('the bare approved shapes still pass, with no reason', () => {
+    writeApprovedPlist()
+    expect(decide(`${L} bootstrap gui/${UID} ${PLIST}`)).toEqual({ deny: false, launchdOps: [expect.objectContaining({ sub: 'bootstrap', label: 'hu.myshp.szamla.worker' })] })
+    expect(decide(`/bin/${L} bootout gui/${UID}/local.bubek.engine`)).toEqual({ deny: false, launchdOps: [{ sub: 'bootout', label: 'local.bubek.engine' }] })
+  })
+  it('no hint (the generic refusal) for another agent, a mismatched config dir, no uid, or without --agent', () => {
+    const chained = `cd /tmp && ${L} bootout gui/${UID}/local.bubek.engine`
+    expect(decide(chained, { ...pulzus, agent: 'kernel', configDirAgent: 'kernel' })).toEqual({ deny: true })
+    expect(decide(chained, { ...pulzus, configDirAgent: 'mira' })).toEqual({ deny: true })
+    expect(decide(chained, { ...pulzus, uid: null })).toEqual({ deny: true })
+    expect(decide(chained, { ...pulzus, agent: null })).toEqual({ deny: true })
+    expect(decide(chained, {})).toEqual({ deny: true })
+  })
+  it('the single-segment mismatch keeps its own reason', () => {
+    expect(decide(`${L} bootout gui/${UID}/local.bubek.engine`, { ...pulzus, configDirAgent: 'mira' })).toEqual({ deny: true, reason: 'launchd-agent-mismatch' })
+  })
+  it('no hint for a label outside the lists, another subcommand, or a wrapped call', () => {
+    expect(decide(`cd /tmp && ${L} bootout gui/${UID}/hu.myshp.evil`)).toEqual({ deny: true })
+    expect(decide(`${L} kickstart -k gui/${UID}/hu.myshp.evil`)).toEqual({ deny: true })
+    expect(decide(`${L} load ${PLIST}`)).toEqual({ deny: true })
+    expect(decide(`${L} submit -l local.bubek.engine -- /bin/true`)).toEqual({ deny: true })
+    expect(decide(`bash -c "${L} bootout gui/${UID}/local.bubek.engine"`).reason).toBeUndefined()
+    expect(decide(`bash -c "${L} bootout gui/${UID}/local.bubek.engine"`).deny).toBe(true)
+  })
+  it('the helper refuses below the top level and without a subcommand', () => {
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine`, { ...pulzus, depth: 1 })).toBeNull()
+    expect(launchdShapeNearMiss(`${L} print gui/${UID}/local.bubek.engine`, pulzus)).toBeNull()
+    expect(launchdShapeNearMiss(`${L} bootout gui/${UID}/local.bubek.engine`, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
+    expect(launchdShapeNearMiss(`${L} 'bootout' "gui/${UID}/local.bubek.engine";`, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
+  })
+  it('a fully quoted argument is masked before the scan: the generic text, still a deny (no hint, nothing wider)', () => {
+    expect(decide(`${L} bootout "gui/${UID}/local.bubek.engine"`)).toEqual({ deny: true })
+  })
+  it('the token scan is linear: long quote and semicolon runs inside one token, just under the size cap', () => {
+    const helper = (pad: string) => `${L} bootout gui/${UID}/local.bubek.engine ${pad}`
+    const t0 = Date.now()
+    for (const unit of [`'`, `"`, `;'`, `'"`, `"';`]) {
+      const seg = helper(unit.repeat(Math.floor(60000 / unit.length)) + 'a')
+      expect(launchdShapeNearMiss(seg, pulzus)).toEqual({ sub: 'bootout', label: 'local.bubek.engine' })
+    }
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+  it('the text names the passing shapes and the two traps of 12-17', () => {
+    expect(LAUNCHD_SHAPE_GATE_MSG).toContain(`${L} bootout gui/<uid>/<cimke>`)
+    expect(LAUNCHD_SHAPE_GATE_MSG).toContain(`${L} bootstrap gui/<uid> ~/Library/LaunchAgents/<cimke>.plist`)
+    expect(LAUNCHD_SHAPE_GATE_MSG).toContain('$HOME nem')
+    expect(LAUNCHD_SHAPE_GATE_MSG).toContain('KULON Bash-hivaskent')
   })
 })
 
