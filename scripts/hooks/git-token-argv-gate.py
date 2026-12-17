@@ -11,9 +11,13 @@ agents/kernel/tools/argv-token-lint checks those files. A command typed into Bas
 What blocks (exit 2): the text holds an `extraheader` in a git config position --
 in the same word as a preceding `http` (`-c http[.<url>].extraheader=...`, `--config-env=http...extraheader=`,
 `git config [--global] http...extraheader VALUE`, `GIT_CONFIG_KEY_<n>=http...extraheader`, `GIT_CONFIG_PARAMETERS=
-"'http...extraheader=...'"`; quotes and letter case do not matter) -- AND a credential mark: anywhere in the text `$(`, a backtick, `$GH`/`${GH`, `$GITHUB`/`${GITHUB`, `base64`,
+"'http...extraheader=...'"`; letter case does not matter) -- AND a credential mark: anywhere in the text `$(`, a backtick, `$GH`/`${GH`, `$GITHUB`/`${GITHUB`, `base64`,
 `authorization:`, `bearer `, `basic `, a GitHub token prefix (ghp_, gho_, ghs_, ghu_, github_pat_) or `x-access-token`;
 or the extraheader value itself starts with a `$` expansion (a header built earlier: `-c http.extraheader="$H"`).
+The words are read after an approximation of the shell's quote removal (shell_text: backslash-newline, quotes and
+backslashes out; Viktor 68940), so quotes inside the key, `\\$H` in a `bash -c "..."` payload and a split key count.
+Every cut is on the blocking side: the value is found after any run of `=`/white space; a word longer than the
+4096-char look-back counts as a key; past 64 hits any mark or any `$` decides.
 An internal error with `extraheader` in the input blocks too (fail-closed); any other error passes.
 
 Passes: the agens-ag-push-pr scripts and fetch_main_owner.py run by path (no extraheader in the text), a bare
@@ -22,17 +26,22 @@ Authorization (no extraheader: the dashboard API recipes).
 
 An ACCIDENT guard, not a boundary (same uid). NOT MODELLED: a script file written earlier and run later; a header set
 by `git config` in an earlier call and used later; a credential in a URL's userinfo (https://x:$T@host: argv-token-lint
-R3 checks files only); an extraheader word assembled at run time (`ext""raheader`, a variable holding the key). A text
+R3 checks files only, Viktor 68940 INFO 3: follow-up card); an extraheader key assembled at run time (a variable
+holding the key, `$'\\x65...'`); another header name than Authorization with a plain variable value. A text
 that only DESCRIBES the shape (a here-document, an echo) is blocked too: write such data with the Write tool.
 The message never repeats the command (it may hold a token).
 """
 import json
+import re
 import sys
 
 MARKS = ('$(', '`', '$gh', '${gh', '$github', '${github', 'base64', 'authorization:', 'bearer ', 'basic ',
          'ghp_', 'gho_', 'ghs_', 'ghu_', 'github_pat_', 'x-access-token')
-WORD_END = ' \t\n\r"\'(;&|<>'
+WORD_END = ' \t\n\r(;&|<>'  # quotes are removed before the search (shell_text), so they end no word
+DROP = str.maketrans('', '', '"\'\\')
+SKIP_TO_VALUE = re.compile(r'[=\s]*')
 MAX_HITS = 64
+LOOKBACK = 4096
 
 MSG = ('GIT-TOKEN-ARGV-KAPU (kártya c00ecd63, Klodel 68912): a parancsszövegben egy git extraheader-értékbe '
        '(git -c / --config-env / git config / GIT_CONFIG_*) hitelesítő kerül (Authorization, base64, $(...), $GH, '
@@ -46,12 +55,23 @@ MSG_ERR = ('GIT-TOKEN-ARGV-KAPU: a kapu belső hibára futott egy extraheader-t 
            'extraheader command: blocked (fail-closed).')
 
 
+def shell_text(low):
+    """An approximation of the shell's quote removal, so the gate reads the words git gets (Viktor 68940): a
+    backslash-newline joins lines, then every quote and backslash goes. `"http".extraheader`, `http."extraheader"`,
+    `ext""raheader`, `\\$H` inside a `bash -c "..."` payload and a key split by a backslash-newline all become the
+    plain word. It joins more than the shell does (a quoted space stays a space, so words do not merge across it);
+    every such error lands on the blocking side or on a word that is no git config key."""
+    return low.replace('\\\n', '').translate(DROP)
+
+
 def blocked(text):
     """True when an extraheader in a git config position meets a credential mark (see the module doc)."""
-    low = text.lower()
+    raw = text.lower()
+    low = shell_text(raw)
     if 'extraheader' not in low:
         return False
-    has_mark = any(m in low for m in MARKS)
+    has_mark = any(m in low or m in raw for m in MARKS)
+    pair_expansion = value_expansion(low)
     start, hits = 0, 0
     while True:
         p = low.find('extraheader', start)
@@ -59,47 +79,43 @@ def blocked(text):
             return False
         hits += 1
         if hits > MAX_HITS:
-            return has_mark  # an absurd count: decide on the marks alone (linear, fail-closed side)
+            # an absurd count: decide on the marks or ANY `$` alone (linear, blocking side)
+            return has_mark or '$' in low
         start = p + 11
-        # the word around it: back to the previous word end (a quote ends a word too), at most 4096 back
+        # the word around it: back to the previous word end, at most LOOKBACK back
         w = p
-        lim = max(0, p - 4096)
+        lim = max(0, p - LOOKBACK)
         while w > lim and low[w - 1] not in WORD_END:
             w -= 1
-        word = low[w:p]
+        # a word longer than the look-back is undecided: treated as a config key (blocking side)
+        undecided = w == lim and lim > 0 and low[lim - 1] not in WORD_END
         # an extraheader config key always starts with `http` (http.extraheader, http.<url>.extraheader), so the
-        # GIT_CONFIG_KEY_<n>= and GIT_CONFIG_PARAMETERS= forms are in this word too (a quote ends a word)
-        if 'http' not in word:
+        # GIT_CONFIG_KEY_<n>= and GIT_CONFIG_PARAMETERS= forms are in this word too
+        if not undecided and 'http' not in low[w:p]:
             continue
         if has_mark:
             return True
-        # the value right after: `=`, spaces and quotes, then a `$` expansion
-        q = start
-        end = min(len(low), q + 16)
-        while q < end and low[q] in '= \t"\'':
-            q += 1
+        # the value right after: `=` and white space of any length, then a `$` expansion (C-speed regex match)
+        q = SKIP_TO_VALUE.match(low, start).end()
         if q < len(low) and low[q] == '$':
             return True
         # the GIT_CONFIG_* pair: the key names extraheader, a GIT_CONFIG_VALUE_<n> holds an expansion
-        if value_expansion(low):
+        if pair_expansion:
             return True
 
 
 def value_expansion(low):
-    """A GIT_CONFIG_VALUE_<n>= whose value (after quotes) starts with `$`."""
+    """A GIT_CONFIG_VALUE_<n>= whose value starts with `$` (quotes are already removed by shell_text)."""
     i = 0
     while True:
         i = low.find('git_config_value_', i)
         if i < 0:
             return False
-        e = low.find('=', i, i + 40)
+        e = low.find('=', i, i + 40)  # git builds the name with %d: at most 10 digits
         i += 17
         if e < 0:
             continue
-        q = e + 1
-        while q < len(low) and q < e + 8 and low[q] in '"\'':
-            q += 1
-        if q < len(low) and low[q] == '$':
+        if e + 1 < len(low) and low[e + 1] == '$':
             return True
 
 
