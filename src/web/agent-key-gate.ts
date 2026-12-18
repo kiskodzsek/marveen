@@ -83,6 +83,11 @@ export function vaultIdsFor(agent: string): readonly string[] {
 /** The agents whose key may READ the content calendar (P3-content). */
 const CONTENT_READERS: ReadonlySet<string> = new Set(['magnes'])
 
+/** The agents whose key may READ the fleet's aggregate usage figures (card d2c4f99c part 3: szigma, the BI agent). */
+const FLEET_STATS_READERS: ReadonlySet<string> = new Set(['szigma'])
+const statsRead = (keys: readonly string[]) => (a: string, _m: RegExpMatchArray, url: URL): AgentGateVerdict =>
+  FLEET_STATS_READERS.has(a) && onlyKeys(url, keys) ? OK : deny('agent key: the fleet figures are not this agent\'s, or an unknown query')
+
 const RULES: readonly Rule[] = [
   // Reads the fleet tools need: the roster (agent-msg.sh sends only to a running agent) and the schedule list.
   { method: 'GET', path: /^\/api\/agents$/, body: false, check: (_a, _m, url) => (onlyKeys(url, []) ? OK : deny('agent key: no query on this endpoint')) },
@@ -207,6 +212,18 @@ const RULES: readonly Rule[] = [
     method: 'GET', path: /^\/api\/content\/([^/]+)$/, body: false,
     check: (a, _m, url) => (CONTENT_READERS.has(a) && onlyKeys(url, []) ? OK : deny('agent key: the content calendar is not this agent\'s')),
   },
+
+  // The fleet's aggregate figures, READ only, for szigma only (card d2c4f99c part 3; the 60474 F2 pattern: only the paths
+  // and the query keys its scripts use, measured by call site in agents/szigma/scripts). Counts and token sums per
+  // agent and model; the board views add nothing the board itself (GET /api/kanban, above) does not show. NOT here:
+  // /api/overview (its activity feed carries the first characters of other agents' memories and messages; the quota
+  // fields alone are /api/overview/quota) and the per-call rows of /api/token-usage (content_preview: the first 200
+  // characters of each turn's text or tool input, every agent's).
+  { method: 'GET', path: /^\/api\/token-usage\/timeline$/, body: false, check: statsRead(['bucket', 'from', 'to', 'agent']) },
+  { method: 'GET', path: /^\/api\/token-usage\/summary$/, body: false, check: statsRead(['from', 'to']) },
+  { method: 'GET', path: /^\/api\/overview\/quota$/, body: false, check: statsRead([]) },
+  { method: 'GET', path: /^\/api\/kanban\/stuck$/, body: false, check: statsRead(['planned_days', 'active_days']) },
+  { method: 'GET', path: /^\/api\/kanban\/archived$/, body: false, check: statsRead(['limit']) },
 ]
 
 /** The rule a request falls under, or null (refused). Exported for web.ts: it pre-reads the body only for these. */

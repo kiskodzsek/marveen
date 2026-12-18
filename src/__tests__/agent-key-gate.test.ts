@@ -626,3 +626,35 @@ describe('d2c4f99c P3-content: the content calendar READ only, magnes only (F2; 
     expect(agentKeyRule('GET', '/api/content/MRB-2026-001/events')).toBeNull()
   })
 })
+
+describe('d2c4f99c part 3: the fleet aggregate figures, READ only, for szigma only (the 60474 F2 pattern)', () => {
+  it('szigma: the five paths with the query keys its scripts use', () => {
+    for (const p of [
+      '/api/token-usage/timeline?bucket=60', '/api/token-usage/timeline?bucket=60&from=0', '/api/token-usage/timeline?bucket=60&from=1797500000&to=1797586800&agent=dave',
+      '/api/token-usage/summary', '/api/token-usage/summary?from=1797500000&to=1797586800',
+      '/api/overview/quota',
+      '/api/kanban/stuck', '/api/kanban/stuck?planned_days=7&active_days=3',
+      '/api/kanban/archived?limit=500', '/api/kanban/archived',
+    ]) ok(judge('GET', p, undefined, 'szigma'))
+  })
+  it('szigma: an unknown query key, another method: refused', () => {
+    for (const p of ['/api/token-usage/timeline?bucket=60&q=x', '/api/token-usage/summary?agent=dave', '/api/overview/quota?x=1', '/api/kanban/stuck?x=1', '/api/kanban/archived?q=secret']) {
+      no(judge('GET', p, undefined, 'szigma'))
+    }
+    for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      for (const p of ['/api/token-usage/timeline', '/api/token-usage/summary', '/api/overview/quota', '/api/kanban/stuck', '/api/kanban/archived']) no(judge(m, p, {}, 'szigma'))
+    }
+  })
+  it('not for szigma either: /api/overview (other agents\' memory and message text in its activity feed) and the per-call rows of /api/token-usage (content_preview)', () => {
+    no(judge('GET', '/api/overview', undefined, 'szigma'))
+    no(judge('GET', '/api/token-usage?agent=dave&limit=50', undefined, 'szigma'))
+    no(judge('GET', '/api/token-usage', undefined, 'szigma'))
+    expect(agentKeyRule('GET', '/api/overview')).toBeNull()
+    expect(agentKeyRule('GET', '/api/token-usage')).toBeNull()
+  })
+  it('every other agent key: refused on all five', () => {
+    for (const a of ['kernel', 'juro', 'radar', 'magnes', 'mira', 'pulzus', 'dave', 'viktor', 'szigma2', 'xszigma']) {
+      for (const p of ['/api/token-usage/timeline?bucket=60', '/api/token-usage/summary', '/api/overview/quota', '/api/kanban/stuck', '/api/kanban/archived?limit=500']) no(judge('GET', p, undefined, a))
+    }
+  })
+})
