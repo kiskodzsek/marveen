@@ -9,6 +9,8 @@ is run under, and for an unknown name it printed "requesting installation of com
 system installer dialog started (pid 85360). Viktor's own guard (agents/viktor/tools/shim-name-gate.py) covered one
 agent; this is the fleet's, built from it.
 
+NYITOTT fail-open: card 1de710fa (tail -c +N, pushd, xargs -I, zsh ~name), Viktor 69837; not an accepted limit (Klodel 69843).
+
 Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
 command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
 the reader PROVES that the word stands in a data position or in a shape it fully understands; anything else with a
