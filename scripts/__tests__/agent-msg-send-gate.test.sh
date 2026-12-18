@@ -10,6 +10,9 @@
 # Retro R5 (card 858f80bc): a klodel work order on a Patrik TG is refused without a KERES-SZO-SZERINT line whose
 # quote is in that inbound TG message of a synthetic ledger, and without IGEN: TG m when the source is an idea.
 #
+# Rule 5b (Klodel 69191): a klodel text with "lemez" and a delete/cleanup word that is not negated, not "... nélkül"
+# and not a VISSZAVONVA revocation needs a KERES-SZO-SZERINT line that holds in the ledger; the 69186 text is refused.
+#
 # Retro R10 (card 1f943050): a shared/**.md file Radar delivers (a delivery word on the path's line) must pass
 # scripts/lib/hiany_lint.py; a mention, a negated delivery, another sender pass; the lint missing is exit 4.
 #
@@ -182,6 +185,8 @@ rows = [
     ('111', '18162', 'in', 'Melyik a kiküldhető verzió?', 10390),
     ('111', '18163', 'in', 'Melyik szín: kék, piros, zöld?', 10400),
     ('111', '18164', 'in', 'Melyik branch, main or develop?', 10410),
+    # rule 5b (Klodel 69191): a synthetic standing cleanup word of Patrik's
+    ('111', '19000', 'in', 'nem kell lista, töröljétek ami feleslegesen foglal helyet', 11000),
 ]
 con.executemany("INSERT INTO conversation_log (agent_id, chat_id, message_id, direction, text, created_at) "
                 "VALUES ('klodel', ?, ?, ?, ?, ?)", rows)
@@ -801,6 +806,81 @@ ok "keres: the ledger missing when the rule fires: exit 4, no POST" "$([ "$RC" =
 text 'Kész a riport.'
 GATE_ENV="MARVEEN_MSG_GATE_LEDGER=$SANDBOX/nonexistent.db" run klodel dave
 ok "keres: the ledger missing when the rule does not fire: sent" "$(sent)" "rc=$RC posts=$POSTS"
+
+# --- rule 5b (Klodel 69191): a disk delete order carries Patrik's words verbatim ---
+# the 69186 text, verbatim (it says "03:01-kor", so the clock is pinned past it for rule 8)
+D1='Lemez: 17 GiB szabad (df), a 20 GiB-os jelzési szint alatt (daily-cleanup 69185; az automatikus kör 03:01-kor lefutott). Kérlek: (1) előbb az író okozó: mi nőtt az elmúlt 24 órában (du a bubekai-poc/work, agents/*/work, scratchpad, tmp alatt); (2) a biztosan újragyártható szemét törlése (tmp, cache, test-results, köztes futás-logok, beolvasztott worktree-k node_modules-a, az ervenytelen-NE-IMPORTALD staging-mappák Dave OK-jával). Nem törölhető: adat, mentés, store/, backups/, shared/ leadott anyagai, ~/archivum, Family OS, pusholatlan repó. Kétes tételnél a gazdája dönt, Patrik elé nem megy lista. Eredmény: szabad GiB előtte/utána, a kártyára.'
+NOW5="TIME_CLAIM_GATE_NOW=14:20"
+text "$D1"
+GATE_ENV="$NOW5" run klodel kernel
+ok "disk: the 69186 text without KERES-SZO-SZERINT: refused" "$(refused)" "rc=$RC posts=$POSTS"
+ok "disk: the refusal names the KERES-SZO-SZERINT line and the disk rule" "$(grep -q 'KERES-SZO-SZERINT' "$SANDBOX/err" && grep -q 'lemez' "$SANDBOX/err" && echo 0 || echo 1)"
+text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (TG 19000)
+$D1"
+GATE_ENV="$NOW5" run klodel kernel
+ok "disk: the 69186 text with a verbatim KERES line first: sent" "$(sent)" "rc=$RC posts=$POSTS"
+text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (Patrik privát TG 19000, 2026-11-30 16:04)
+$D1"
+GATE_ENV="$NOW5" run klodel kernel
+ok "disk: the 69191 form, date inside the parentheses (not parsed): refused" "$(refused)" "rc=$RC posts=$POSTS"
+text "KERES-SZO-SZERINT: \"töröljétek az egész store mappát\" (TG 19000)
+$D1"
+GATE_ENV="$NOW5" run klodel kernel
+ok "disk: a quote Patrik did not write: refused" "$(refused)" "rc=$RC posts=$POSTS"
+text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (TG 19999)
+$D1"
+GATE_ENV="$NOW5" run klodel kernel
+ok "disk: a TG that is not in the ledger: refused" "$(refused)" "rc=$RC posts=$POSTS"
+text 'LEMEZ 9 GiB. Takarítsd ki a tmp-t.'
+run klodel kernel
+ok "disk: upper-case LEMEZ and an imperative takarít-: refused" "$(refused)" "rc=$RC posts=$POSTS"
+text 'A lemezt töröld ki a régi buildekből.'
+run klodel pulzus
+ok "disk: \"lemezt\" + \"töröld\" to another agent: refused" "$(refused)" "rc=$RC posts=$POSTS"
+text 'Lemez: 10 GiB szabad. Kérés, CSAK mérés, törlés nélkül: mi nőtt ma?'
+run klodel kernel
+ok "disk: \"törlés nélkül\" (measure only): sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'Lemez: 17 GiB szabad. Nem törölhető: adat, mentés. Mérd meg, mi nőtt.'
+run klodel kernel
+ok "disk: only a negated delete word (\"Nem törölhető\"): sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'VISSZAVONVA, ne törölj. A data_delete 1-es és zárolt, a lemez törlése Patrik döntése.'
+run klodel dave
+ok "disk: the 54005-shaped revocation: sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'VISSZAVONVA 69186: helyette töröld a lemezről a régi buildeket.'
+run klodel kernel
+ok "disk: VISSZAVONVA with no negated delete word is no revocation: refused" "$(refused)" "rc=$RC posts=$POSTS"
+text 'Ne törölj a lemezről. Közben töröld a tmp-t.'
+run klodel kernel
+ok "disk: one negated and one plain delete word, no VISSZAVONVA: refused" "$(refused)" "rc=$RC posts=$POSTS"
+text 'Töröld a tmp-t, a régi buildeket és a cache-t.'
+run klodel kernel
+ok "disk: a delete word without \"lemez\": sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'Lemez: 17 GiB szabad, a napi kör rendben.'
+run klodel kernel
+ok "disk: \"lemez\" without a delete word: sent" "$(sent)" "rc=$RC posts=$POSTS"
+text "$D1"
+GATE_ENV="$NOW5" run dave kernel
+ok "disk: only klodel is gated (dave sends the 69186 text): sent" "$(sent)" "rc=$RC posts=$POSTS"
+text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (TG 19000)
+Lemez: töröld a tmp-t."
+GATE_ENV="MARVEEN_MSG_GATE_LEDGER=$SANDBOX/nonexistent.db" run klodel kernel
+ok "disk: the ledger missing when the rule fires with a KERES line: exit 4, no POST" "$([ "$RC" = "4" ] && [ "$POSTS" = "0" ] && echo 0 || echo 1)" "rc=$RC posts=$POSTS"
+python3 -c 'import sys; sys.stdout.write("ne töröld a lemezt " * 12000)' > "$SANDBOX/text"
+T0=$(python3 -c 'import time; print(time.time())')
+run klodel kernel
+T1=$(python3 -c 'import time; print(time.time())')
+ok "disk: 230 KB of negated delete words finishes within 2 s and is sent" \
+   "$([ "$(python3 -c "print(int($T1 - $T0 < 2))")" = 1 ] && [ "$RC" = 0 ] && echo 0 || echo 1)" "rc=$RC secs=$(python3 -c "print(round($T1 - $T0, 2))")"
+# known limits, pinned one row each (msg_gate.py rule 5b)
+text 'Tárhely 9 GiB: töröld a tmp-t.'
+run klodel kernel
+ok "disk: known limit disk-word-lemez-only (\"tárhely\"): sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'Lemez 9 GiB: szabadíts fel helyet a buildekből.'
+run klodel kernel
+ok "disk: known limit delete-word-stems-only (\"szabadíts fel\"): sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'VISSZAVONVA 69186: ne töröld a buildeket, helyette töröld a lemezről a cache-t.'
+run klodel kernel
+ok "disk: known limit revocation-carries-new-order: sent" "$(sent)" "rc=$RC posts=$POSTS"
 
 # --- retro R10 (card 1f943050): a shared file Radar DELIVERS must pass scripts/lib/hiany_lint.py ---
 HR="$SANDBOX/root"; mkdir -p "$HR/shared/k"

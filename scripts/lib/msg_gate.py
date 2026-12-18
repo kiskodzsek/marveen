@@ -115,6 +115,24 @@ Rules:
    Known limits: a work order naming only "TG n" without "Patrik" (60 of 752) is not gated; the
    Creatorz ban lives in the reply gate (scripts/hooks/product-image-gate.py CREATORZ_RE).
 
+5b. DISK DELETE ORDER (Klodel 69191, 2026-12-18; 2nd case after 12-05 61437): Klodel's disk-cleanup order 69186
+   went out without the KERES-SZO-SZERINT first line, so the delete rested on no quoted Patrik word; rule 5 did not
+   fire because the text had no "Kész, ha:" and no "Patrik ... TG n". A text from KERES_FROM that holds "lemez"
+   (any ending) AND a delete or cleanup word (töröl-, törl-, takarít-) is held to rule 5's KERES-SZO-SZERINT
+   check: at least one such line on its own line, every line found in its TG (and IGEN for an idea source).
+   Not a trigger: a delete word right after "ne"/"nem" (NEGATION, "nem törölhető", "ne törölj") or right before
+   "nélkül" ("CSAK mérés, törlés nélkül"). A text that starts with VISSZAVONVA and holds a negated delete word is
+   a revocation and passes whole (54005 shape: "VISSZAVONVA, ne törölj ... a törlés Patrik döntése").
+   Measured 2026-12-18 on the klodel -> kernel mailbox (the only one this key reads; 3973 messages since 10-12):
+   105 trigger, 2 carry a KERES line in the parsed form; since Patrik TG 19772 (11-30 16:04) 691 messages, 43
+   trigger, 2 parse. Most of the others name TG 19772 in a form KERES_LINE does not read ("KERES-SZO-SZERINT:
+   Patrik privát TG 19772 "...""; "(TG 19772). Lemez: ..." on the same line), so the refusal spells the form;
+   69191 itself (the request for this rule) would be refused.
+   Known limits, by name: disk-word-lemez-only (a cleanup order that says "tárhely", "disk" or "szabad hely" and
+   never "lemez" is not gated); delete-word-stems-only (a cleanup order with no töröl/törl/takarít stem, e.g.
+   "szabadíts fel", "rm", is not gated); revocation-carries-new-order (a VISSZAVONVA text with a negated delete
+   word passes even if it also orders a new delete).
+
 6. ABSENCE CLAIMS IN A DELIVERED FILE (retro 2026-11-13 R10, card 1f943050; Radar 41254, 41293): Radar wrote "itthon
    nincs" and a bare "NINCS ADAT" into delivered research twice (hibanapló 11-11 L232; Balázs TG 5579). A text from
    HIANY_FROM (default "radar") is refused when a shared/**.md file it DELIVERS fails scripts/lib/hiany_lint.py
@@ -414,6 +432,28 @@ IDEA_MARKS = ('nenk', 'nank', 'hetne', 'hatna', 'elvileg', 'otlet', 'mi lenne', 
 YES_WORD = re.compile(_B + r'(?:igen|ok|oke|okes|okay|mehet|jo|csinald|csinaljuk|persze|rendben|hajra|pontosan)'
                       r'(?![a-z0-9])')
 MIN_QUOTE_WORDS = 3
+# Rule 5b (Klodel 69191). Matched against fold(text). The delete word runs to its end, so "nélkül" right after it
+# is checked on the next word; "lemez" takes any ending ("lemezt", "lemezhely").
+DISK = re.compile(_B + r'lemez')
+DISK_DELETE = re.compile(_B + r'(?:torol|torl|takarit)[a-z]*')
+WITHOUT = re.compile(r'\s+nelkul(?![a-z0-9])')
+REVOKE_ANY = re.compile(r'^\s*visszavonva(?![a-z0-9])')
+
+
+def disk_delete_order(folded):
+    """True if the folded text names the disk and holds a delete/cleanup word that is not negated and not
+    "... nélkül"; a VISSZAVONVA text with a negated delete word is a revocation, not an order."""
+    if not DISK.search(folded):
+        return False
+    pos = neg = False
+    for m in DISK_DELETE.finditer(folded):
+        if NEGATION.search(folded[max(0, m.start() - NEG_WINDOW):m.start()]) or WITHOUT.match(folded, m.end()):
+            neg = True
+        else:
+            pos = True
+    if not pos:
+        return False
+    return not (neg and REVOKE_ANY.match(folded))
 
 
 def squash(folded):
@@ -541,9 +581,15 @@ def keres_reason(text, ledger_path):
     """None if the text is not a work order on a Patrik TG, or carries valid KERES-SZO-SZERINT (and IGEN)
     lines; else the refusal reason (TG numbers only, never the quote)."""
     folded = fold(text)
-    if not (WORK_ORDER.search(folded) and PATRIK_TG.search(folded)):
+    work = bool(WORK_ORDER.search(folded) and PATRIK_TG.search(folded))
+    if not (work or disk_delete_order(folded)):
         return None
     lines = KERES_LINE.findall(folded)
+    if not lines and not work:
+        return ('kérés-kapu (lemez, Klodel 69191): lemez-takarítás vagy -törlés áll a szövegben, de nincs benne Patrik '
+                'kérése szó szerint. Tegyél bele egy külön sort: KERES-SZO-SZERINT: "<Patrik legalább 3 egymás utáni '
+                'szava>" (TG <szám>), a sor végén csak a (TG <szám>) álljon. Ha csak mérést kérsz, írd: "törlés '
+                'nélkül"; visszavonásnál a szöveg VISSZAVONVA-val kezdődjön.')
     if not lines:
         return ('kiadás Patrik TG-üzenetére hivatkozva, de nincs benne a kérés szó szerint. Tegyél bele egy '
                 'külön sort: KERES-SZO-SZERINT: "<Patrik legalább 3 egymás utáni szava>" (TG <szám>), és ha az a '
