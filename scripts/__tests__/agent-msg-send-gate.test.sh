@@ -10,11 +10,9 @@
 # Retro R5 (card 858f80bc): a klodel work order on a Patrik TG is refused without a KERES-SZO-SZERINT line whose
 # quote is in that inbound TG message of a synthetic ledger, and without IGEN: TG m when the source is an idea.
 #
-# Rule 5b (Klodel 69191): a klodel text with "lemez" and a delete/cleanup word that is not negated, not "... nélkül"
-# and not a VISSZAVONVA revocation needs a KERES-SZO-SZERINT line that holds in the ledger; the 69186 text is refused.
-# Round 2 (Viktor 69205): both stems trigger inside a word (verbal prefix, compound), "elemez" is not the disk word.
-# Round 3 (Viktor 69221): a revocation passes only if its non-negated delete words are all the noun (törlés,
-# takarítás); "nélküli" counts like "nélkül".
+# Rule 5b (Klodel 69191; structural since Klodel 69243): a klodel text whose fold holds "lemez" and a delete stem
+# (torol, torl, takarit) anywhere -- negated, glued, in a revocation too -- needs a KERES-SZO-SZERINT line that holds
+# in the ledger; the 69186 text is refused.
 #
 # Retro R10 (card 1f943050): a shared/**.md file Radar delivers (a delivery word on the path's line) must pass
 # scripts/lib/hiany_lint.py; a mention, a negated delivery, another sender pass; the lint missing is exit 4.
@@ -810,15 +808,16 @@ text 'Kész a riport.'
 GATE_ENV="MARVEEN_MSG_GATE_LEDGER=$SANDBOX/nonexistent.db" run klodel dave
 ok "keres: the ledger missing when the rule does not fire: sent" "$(sent)" "rc=$RC posts=$POSTS"
 
-# --- rule 5b (Klodel 69191): a disk delete order carries Patrik's words verbatim ---
+# --- rule 5b (Klodel 69191; structural, Klodel 69243): "lemez" + any delete stem needs Patrik's words verbatim ---
 # the 69186 text, verbatim (it says "03:01-kor", so the clock is pinned past it for rule 8)
 D1='Lemez: 17 GiB szabad (df), a 20 GiB-os jelzési szint alatt (daily-cleanup 69185; az automatikus kör 03:01-kor lefutott). Kérlek: (1) előbb az író okozó: mi nőtt az elmúlt 24 órában (du a bubekai-poc/work, agents/*/work, scratchpad, tmp alatt); (2) a biztosan újragyártható szemét törlése (tmp, cache, test-results, köztes futás-logok, beolvasztott worktree-k node_modules-a, az ervenytelen-NE-IMPORTALD staging-mappák Dave OK-jával). Nem törölhető: adat, mentés, store/, backups/, shared/ leadott anyagai, ~/archivum, Family OS, pusholatlan repó. Kétes tételnél a gazdája dönt, Patrik elé nem megy lista. Eredmény: szabad GiB előtte/utána, a kártyára.'
 NOW5="TIME_CLAIM_GATE_NOW=14:20"
+KL='KERES-SZO-SZERINT: "töröljétek ami feleslegesen foglal helyet" (TG 19000)'
 text "$D1"
 GATE_ENV="$NOW5" run klodel kernel
 ok "disk: the 69186 text without KERES-SZO-SZERINT: refused" "$(refused)" "rc=$RC posts=$POSTS"
 ok "disk: the refusal names the KERES-SZO-SZERINT line and the disk rule" "$(grep -q 'KERES-SZO-SZERINT' "$SANDBOX/err" && grep -q 'lemez' "$SANDBOX/err" && echo 0 || echo 1)"
-text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (TG 19000)
+text "$KL
 $D1"
 GATE_ENV="$NOW5" run klodel kernel
 ok "disk: the 69186 text with a verbatim KERES line first: sent" "$(sent)" "rc=$RC posts=$POSTS"
@@ -834,52 +833,65 @@ text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (TG 19
 $D1"
 GATE_ENV="$NOW5" run klodel kernel
 ok "disk: a TG that is not in the ledger: refused" "$(refused)" "rc=$RC posts=$POSTS"
-text 'LEMEZ 9 GiB. Takarítsd ki a tmp-t.'
+text "$KL
+LEMEZ 9 GiB: ne töröld, csak mérd."
 run klodel kernel
-ok "disk: upper-case LEMEZ and an imperative takarít-: refused" "$(refused)" "rc=$RC posts=$POSTS"
-text 'A lemezt töröld ki a régi buildekből.'
-run klodel pulzus
-ok "disk: \"lemezt\" + \"töröld\" to another agent: refused" "$(refused)" "rc=$RC posts=$POSTS"
-text 'Lemez: 10 GiB szabad. Kérés, CSAK mérés, törlés nélkül: mi nőtt ma?'
+ok "disk: a negated order WITH the KERES line: sent" "$(sent)" "rc=$RC posts=$POSTS"
+# structural: every form with a delete stem triggers (the classes of rounds 1-4, Viktor 69205/69221/69225/69241)
+for f in 'Takarítsd ki a tmp-t.' 'A lemezt töröld ki a régi buildekből.' 'Kitörlöd a régi mappákat?' 'letörlöd a cache-t' \
+         'eltakarítod a régi rendereket' 'feltakarítasz a work alatt' 'a régi körök kitörlése mehet' \
+         'KITÖRÖLD a régi buildeket' 'kitorold a regi buildeket' 'töröltesd ki a cache-t' 'a cache törlődjön' \
+         'törölgesd a tmp-t' 'törölheted a cache-t' 'a cache-t törölni kell' 'a tmp-t törléstöröld' \
+         'takarításkitöröld a cache-t' 'töröldtörlés a tmp-t' 'takarítasz holnap' 'nagytakarítás jön'; do
+  text "Lemez 9 GiB. $f"
+  run klodel kernel
+  ok "disk: a delete stem \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
+done
+for f in 'A merevlemezen töröld a régi buildeket.' 'Hanglemez-mappa: töröld.' 'Az elemezőlemezről töröld a buildeket.'; do
+  text "$f"
+  run klodel kernel
+  ok "disk: a compound disk word \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
+done
+# structural: negation, "nélkül", a revocation and "elemez" are no exception any more (over-blocking accepted)
+for f in 'Lemez 9 GiB. Ne töröld ki a régi buildeket.' 'Lemez 9 GiB. Nem kell kitakarítani, csak mérd meg.' \
+         'Lemez: 10 GiB szabad. Kérés, CSAK mérés, törlés nélkül: mi nőtt ma?' 'Lemez 9 GiB, törlés nélküli mérés kell.' \
+         'Lemez: 17 GiB szabad. Nem törölhető: adat, mentés.' \
+         'VISSZAVONVA, ne törölj. A data_delete 1-es és zárolt, a lemez törlése Patrik döntése.' \
+         'VISSZAVONVA 69186: ne töröljétek a lemezt; a takarítás áll.' 'Elemezd a naplót, és töröld a tmp-t.'; do
+  text "$f"
+  run klodel kernel
+  ok "disk: no exception any more (negation, nélkül, revocation, elemez) \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
+done
+text 'VISSZAVONVA 69186: a lemezen most semmihez ne nyúlj, minden marad.'
 run klodel kernel
-ok "disk: \"törlés nélkül\" (measure only): sent" "$(sent)" "rc=$RC posts=$POSTS"
-text 'Lemez: 17 GiB szabad. Nem törölhető: adat, mentés. Mérd meg, mi nőtt.'
+ok "disk: a revocation worded without a delete stem: sent" "$(sent)" "rc=$RC posts=$POSTS"
+text 'Lemez: 10 GiB szabad. Kérés: csak mérd meg, mi nőtt ma.'
 run klodel kernel
-ok "disk: only a negated delete word (\"Nem törölhető\"): sent" "$(sent)" "rc=$RC posts=$POSTS"
-text 'VISSZAVONVA, ne törölj. A data_delete 1-es és zárolt, a lemez törlése Patrik döntése.'
-run klodel dave
-ok "disk: the 54005-shaped revocation: sent" "$(sent)" "rc=$RC posts=$POSTS"
-text 'VISSZAVONVA 69186: helyette töröld a lemezről a régi buildeket.'
-run klodel kernel
-ok "disk: VISSZAVONVA with no negated delete word is no revocation: refused" "$(refused)" "rc=$RC posts=$POSTS"
-text 'Ne törölj a lemezről. Közben töröld a tmp-t.'
-run klodel kernel
-ok "disk: one negated and one plain delete word, no VISSZAVONVA: refused" "$(refused)" "rc=$RC posts=$POSTS"
+ok "disk: a measure-only request without a delete stem: sent" "$(sent)" "rc=$RC posts=$POSTS"
 text 'Töröld a tmp-t, a régi buildeket és a cache-t.'
 run klodel kernel
 ok "disk: a delete word without \"lemez\": sent" "$(sent)" "rc=$RC posts=$POSTS"
 text 'Lemez: 17 GiB szabad, a napi kör rendben.'
 run klodel kernel
-ok "disk: \"lemez\" without a delete word: sent" "$(sent)" "rc=$RC posts=$POSTS"
+ok "disk: \"lemez\" without a delete stem: sent" "$(sent)" "rc=$RC posts=$POSTS"
 text "$D1"
 GATE_ENV="$NOW5" run dave kernel
 ok "disk: only klodel is gated (dave sends the 69186 text): sent" "$(sent)" "rc=$RC posts=$POSTS"
-text "KERES-SZO-SZERINT: \"töröljétek ami feleslegesen foglal helyet\" (TG 19000)
+text "$KL
 Lemez: töröld a tmp-t."
 GATE_ENV="MARVEEN_MSG_GATE_LEDGER=$SANDBOX/nonexistent.db" run klodel kernel
 ok "disk: the ledger missing when the rule fires with a KERES line: exit 4, no POST" "$([ "$RC" = "4" ] && [ "$POSTS" = "0" ] && echo 0 || echo 1)" "rc=$RC posts=$POSTS"
 python3 -c 'import sys; sys.stdout.write("ne töröld a lemezt " * 12000)' > "$SANDBOX/text"
-# (round 2: the scan is word by word, so a 230 KB text stays linear)
 T0=$(python3 -c 'import time; print(time.time())')
 run klodel kernel
 T1=$(python3 -c 'import time; print(time.time())')
-ok "disk: 230 KB of negated delete words finishes within 2 s and is sent" \
-   "$([ "$(python3 -c "print(int($T1 - $T0 < 2))")" = 1 ] && [ "$RC" = 0 ] && echo 0 || echo 1)" "rc=$RC secs=$(python3 -c "print(round($T1 - $T0, 2))")"
+ok "disk: 230 KB of delete words is judged within 2 s and refused" \
+   "$([ "$(python3 -c "print(int($T1 - $T0 < 2))")" = 1 ] && [ "$RC" = 3 ] && echo 0 || echo 1)" "rc=$RC secs=$(python3 -c "print(round($T1 - $T0, 2))")"
 python3 -c 'import sys; sys.stdout.write("lemez " + "a" * 230000)' > "$SANDBOX/text"
 T0=$(python3 -c 'import time; print(time.time())')
 run klodel kernel
 T1=$(python3 -c 'import time; print(time.time())')
-ok "disk r2: one 230 KB word next to \"lemez\" finishes within 2 s and is sent" \
+ok "disk: one 230 KB word next to \"lemez\" is judged within 2 s and sent" \
    "$([ "$(python3 -c "print(int($T1 - $T0 < 2))")" = 1 ] && [ "$RC" = 0 ] && echo 0 || echo 1)" "rc=$RC secs=$(python3 -c "print(round($T1 - $T0, 2))")"
 # known limits, pinned one row each (msg_gate.py rule 5b)
 text 'Tárhely 9 GiB: töröld a tmp-t.'
@@ -888,77 +900,6 @@ ok "disk: known limit disk-word-lemez-only (\"tárhely\"): sent" "$(sent)" "rc=$
 text 'Lemez 9 GiB: szabadíts fel helyet a buildekből.'
 run klodel kernel
 ok "disk: known limit delete-word-stems-only (\"szabadíts fel\"): sent" "$(sent)" "rc=$RC posts=$POSTS"
-text 'VISSZAVONVA 69186: ne töröld a buildeket; a lemezről a cache törlése mehet.'
-run klodel kernel
-ok "disk: known limit revocation-noun-order (a new order worded with the noun only): sent" "$(sent)" "rc=$RC posts=$POSTS"
-# round 2 (Viktor 69205 L1): a verbal prefix and a compound trigger; negation and "nélkül" bind the whole word
-for f in 'Kitörlöd a régi mappákat?' 'letörlöd a cache-t' 'kitakarítod a tmp-t' 'eltakarítod a régi rendereket' \
-         'feltakarítasz a work alatt' 'a régi körök kitörlése mehet' 'KITÖRÖLD a régi buildeket' 'kitorold a regi buildeket'; do
-  text "Lemez 9 GiB. $f"
-  run klodel kernel
-  ok "disk r2: prefixed delete word \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
-done
-for f in 'A merevlemezen töröld a régi buildeket.' 'A merevlemez tele: töröld a tmp-t.' 'Hanglemez-mappa: töröld.'; do
-  text "$f"
-  run klodel kernel
-  ok "disk r2: compound disk word \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
-done
-for f in 'Lemez 9 GiB. Ne töröld ki a régi buildeket.' 'Lemez 9 GiB. Nem kell kitakarítani, csak mérd meg.' \
-         'Lemez 9 GiB, kitörlés nélkül mérd meg, mi nőtt.'; do
-  text "$f"
-  run klodel kernel
-  ok "disk r2: negated or \"nélkül\" prefixed word \"$f\": sent" "$(sent)" "rc=$RC posts=$POSTS"
-done
-for f in 'Elemezd a naplót, és töröld a tmp-t.' 'Kielemezd a logot, utána töröld a régi buildeket.'; do
-  text "$f"
-  run klodel kernel
-  ok "disk r2: \"elemez\" is not the disk word \"$f\": sent" "$(sent)" "rc=$RC posts=$POSTS"
-done
-text 'Elemezd a lemez foglaltságát, és töröld a tmp-t.'
-run klodel kernel
-ok "disk r2: \"elemezd\" next to a real \"lemez\": refused" "$(refused)" "rc=$RC posts=$POSTS"
-# INFO 1: a revocation passes only without a plain imperative delete verb
-text 'VISSZAVONVA 69186: ne töröld a buildeket, helyette töröld a lemezről a cache-t.'
-run klodel kernel
-ok "disk r2: a revocation that orders a new imperative delete: refused" "$(refused)" "rc=$RC posts=$POSTS"
-text 'VISSZAVONVA 69186: ne töröljétek a lemezt, helyette kitakarítsátok a tmp-t.'
-run klodel kernel
-ok "disk r2: a revocation with a prefixed imperative (kitakarítsátok): refused" "$(refused)" "rc=$RC posts=$POSTS"
-text 'VISSZAVONVA 69186: ne töröljétek a lemezt; a törlés Patrik döntése, a takarítás áll.'
-run klodel kernel
-ok "disk r2: a revocation with only nouns after the negated verb: sent" "$(sent)" "rc=$RC posts=$POSTS"
-# round 3 (Viktor 69221 L1): in a revocation every non-negated delete word but the noun is a new order
-for f in 'töröltesd ki a cache-t' 'kitöröltesd a cache-t' 'takaríttasd ki a tmp-t' 'töröltessétek a buildeket' \
-         'a cache törlődjön' 'a régi körök kitörlődjenek' 'törölgesd a tmp-t' 'takarítgasd a work-öt' \
-         'törölheted a cache-t' 'a cache-t ugyanúgy törlöd' 'a cache-t törölni kell' 'a törlendő cache marad' \
-         'töröljétek a cache-t' 'kitörölje a cache-t' 'töröljük a cache-t' 'kitorolhetitek a cache-t'; do
-  text "VISSZAVONVA, ne töröld a lemezt; $f."
-  run klodel kernel
-  ok "disk r3: a revocation with a verb form \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
-done
-for f in 'a takarítás áll' 'a kitörlésről Patrik dönt' 'a lemez-takarítás szünetel' 'TÖRLÉS NINCS'; do
-  text "VISSZAVONVA, ne töröld a lemezt; $f."
-  run klodel kernel
-  ok "disk r3: a revocation with the noun \"$f\": sent" "$(sent)" "rc=$RC posts=$POSTS"
-done
-text 'Lemez 9 GiB, törlés nélküli mérés kell: mi nőtt?'
-run klodel kernel
-ok "disk r3: \"törlés nélküli\" (INFO 1): sent" "$(sent)" "rc=$RC posts=$POSTS"
-# round 4 (Viktor 69225 L2): a noun written together with another delete stem is a new order
-for f in 'a tmp-t törléstöröld' 'takarításkitöröld a cache-t' 'a tmp-t torlestorold' 'TÖRLÉSTAKARÍTSD a tmp-t' \
-         'töröldtörlés a tmp-t'; do
-  text "VISSZAVONVA, ne töröld a lemezt; $f."
-  run klodel kernel
-  ok "disk r4: a revocation with a noun written together with a delete stem \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
-done
-# Viktor 69225 INFO 2 (a): a VISSZAVONVA text with no negated delete word is no revocation, even with the noun only
-text 'VISSZAVONVA a 69186: a lemezen a cache törlése mehet.'
-run klodel kernel
-ok "disk r4: VISSZAVONVA without a negated delete word, noun-only order: refused" "$(refused)" "rc=$RC posts=$POSTS"
-# Viktor 69221 INFO 2 (b): an "elemez"-headed word with a real second disk stem is the disk word
-text 'Az elemezőlemezről töröld a régi buildeket.'
-run klodel kernel
-ok "disk r3: \"elemezőlemez\" (second, real stem): refused" "$(refused)" "rc=$RC posts=$POSTS"
 
 # --- retro R10 (card 1f943050): a shared file Radar DELIVERS must pass scripts/lib/hiany_lint.py ---
 HR="$SANDBOX/root"; mkdir -p "$HR/shared/k"

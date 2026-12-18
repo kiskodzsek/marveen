@@ -8,8 +8,7 @@ text). Any other exit: the gate itself failed, which is not a verdict on the tex
 
 Rules:
 
-(Rule 5b named known limits, details under 5b: disk-word-lemez-only, delete-word-stems-only,
-revocation-noun-order.)
+(Rule 5b named known limits, details under 5b: disk-word-lemez-only, delete-word-stems-only.)
 
 1. Secret shapes, every sender and recipient. The patterns are NOT copied here: they are read at
    run time from SECRET_PATTERNS in src/security/secret-gate.ts, the list the commit gate and the
@@ -120,32 +119,23 @@ revocation-noun-order.)
 
 5b. DISK DELETE ORDER (Klodel 69191, 2026-12-18; 2nd case after 12-05 61437): Klodel's disk-cleanup order 69186
    went out without the KERES-SZO-SZERINT first line, so the delete rested on no quoted Patrik word; rule 5 did not
-   fire because the text had no "Kész, ha:" and no "Patrik ... TG n". A text from KERES_FROM that holds "lemez"
-   (any ending) AND a delete or cleanup word (töröl-, törl-, takarít-) is held to rule 5's KERES-SZO-SZERINT
-   check: at least one such line on its own line, every line found in its TG (and IGEN for an idea source).
-   Both stems count anywhere inside a word (Viktor 69205 L1, round 2): a verbal prefix ("kitörlöd", "letörlöd",
-   "eltakarítod", "feltakarítasz", "kitörlése") and a compound ("merevlemezen") trigger; over-blocking is the safe
-   side. The one carve-out is "elemez" (to analyse, e-lemez), with an optional verbal prefix ("kielemezd").
-   Negation and "nélkül" are bound to the WHOLE word: not a trigger is a delete word right after "ne"/"nem"
-   (NEGATION, "nem törölhető", "ne töröld ki", "nem kell kitakarítani") or right before "nélkül"/"nélküli"
-   ("CSAK mérés, törlés nélkül", "törlés nélküli mérés"). A text that starts with VISSZAVONVA and holds a negated
-   delete word is a revocation and passes only if every non-negated delete word in it is the NOUN, törlés- or
-   takarítás- with an optional verbal prefix and any ending ("a törlés Patrik döntése", "a takarítás áll"); a verb
-   in any mood or derivation (imperative, indicative, causative "töröltesd", reflexive "törlődjön", frequentative
-   "törölgesd", potential "törölheted"), an infinitive or a participle is a new order (Viktor 69205 INFO 1, 69221
-   L1: an allow list of the noun, not a list of imperative shapes). 54005 shape: "VISSZAVONVA, ne törölj ... a
-   törlés Patrik döntése" passes; "VISSZAVONVA ...: ne töröld X, töröld Y" and "..., Y-t törlöd" are refused.
-   The noun's tail may not hold another delete stem: "törléstöröld" (noun + verb written together) is an order
-   (Viktor 69225 L2).
+   fire because the text had no "Kész, ha:" and no "Patrik ... TG n". A text from KERES_FROM whose fold holds
+   "lemez" AND a delete or cleanup stem (torol, torl, takarit) ANYWHERE -- inside a word, after a verbal prefix, in
+   a compound, written together with another word, negated, in a revocation -- is held to rule 5's
+   KERES-SZO-SZERINT check: at least one such line on its own line, every line found in its TG (and IGEN for an
+   idea source). The rule is structural on purpose (Klodel's decision 69243 after four rounds of word-form fixes,
+   Viktor 69205 / 69221 / 69225 / 69241, each finding a new form class): there is no negation, "nélkül",
+   revocation or noun exception, because every exception was a new fail-open class. Over-blocking is accepted: a
+   measure-only request ("törlés nélkül"), a revocation ("ne törölj") and "elemez" next to a delete word need the
+   KERES line too, or are worded without a delete stem.
    Measured 2026-12-18 on the klodel -> kernel mailbox (the only one this key reads; 3973 messages since 10-12):
-   105 trigger, 2 carry a KERES line in the parsed form; since Patrik TG 19772 (11-30 16:04) 691 messages, 43
+   111 trigger, 2 carry a KERES line in the parsed form; since Patrik TG 19772 (11-30 16:04) 691 messages, 43
    trigger, 2 parse. Most of the others name TG 19772 in a form KERES_LINE does not read ("KERES-SZO-SZERINT:
    Patrik privát TG 19772 "...""; "(TG 19772). Lemez: ..." on the same line), so the refusal spells the form;
    69191 itself (the request for this rule) would be refused.
    Known limits, by name: disk-word-lemez-only (a cleanup order that says "tárhely", "disk" or "szabad hely" and
-   never "lemez" is not gated); delete-word-stems-only (a cleanup order with no töröl/törl/takarít stem, e.g.
-   "szabadíts fel", "rm", is not gated); revocation-noun-order (a VISSZAVONVA text with a negated delete word
-   passes if its new order is worded with the noun only, e.g. "... a cache törlése mehet").
+   never "lemez" is not gated); delete-word-stems-only (a cleanup order with no torol/torl/takarit stem, e.g.
+   "szabadíts fel", "rm", is not gated).
 
 6. ABSENCE CLAIMS IN A DELIVERED FILE (retro 2026-11-13 R10, card 1f943050; Radar 41254, 41293): Radar wrote "itthon
    nincs" and a bare "NINCS ADAT" into delivered research twice (hibanapló 11-11 L232; Balázs TG 5579). A text from
@@ -446,52 +436,15 @@ IDEA_MARKS = ('nenk', 'nank', 'hetne', 'hatna', 'elvileg', 'otlet', 'mi lenne', 
 YES_WORD = re.compile(_B + r'(?:igen|ok|oke|okes|okay|mehet|jo|csinald|csinaljuk|persze|rendben|hajra|pontosan)'
                       r'(?![a-z0-9])')
 MIN_QUOTE_WORDS = 3
-# Rule 5b (Klodel 69191; round 2, Viktor 69205; round 3, Viktor 69221). Matched word by word against fold(text): a
-# word is a run of [a-z0-9], so a hyphen splits ("cache-törlés"). Both stems count anywhere inside the word (verbal
-# prefix, compound); negation is read before the word's first letter and "nélkül"/"nélküli" after its last. In a
-# revocation only DELETE_NOUN (the whole word) is not a new order.
-WORD = re.compile(r'[a-z0-9]+')
+# Rule 5b (Klodel 69191; structural since Klodel 69243). A plain substring test on fold(text): no word split, no
+# exception, so no word form can slip past it.
 DISK_STEM = 'lemez'
-ELEMEZ = re.compile(r'(?:ki|le|el|fel|meg|at|szet|ossze|ujra|vegig|be)?elemez')
 DELETE_STEM = re.compile(r'torol|torl|takarit')
-# Round 4 (Viktor 69225 L2): the noun's tail may not hold another delete stem, so a noun written together with a
-# verb ("törléstöröld") is a new order; fullmatch is needed with this tail.
-DELETE_NOUN = re.compile(r'(?:ki|le|el|fel|meg|at|szet|ossze|ujra|vegig|be)?(?:torles|takaritas)'
-                         r'(?:(?!torol|torl|takarit)[a-z0-9])*')
-WITHOUT = re.compile(r'\s+nelkuli?(?![a-z0-9])')
-REVOKE_ANY = re.compile(r'^\s*visszavonva(?![a-z0-9])')
-
-
-def disk_word(w):
-    """"lemez" inside the word, not as the tail of "elemez" (with an optional verbal prefix)."""
-    i = w.find(DISK_STEM)
-    while i >= 0:
-        if not ELEMEZ.fullmatch(w[:i + len(DISK_STEM)]):
-            return True
-        i = w.find(DISK_STEM, i + 1)
-    return False
 
 
 def disk_delete_order(folded):
-    """True if the folded text names the disk and holds a delete/cleanup word that is not negated and not
-    "... nélkül(i)"; a VISSZAVONVA text with a negated delete word whose every other delete word is the noun is a
-    revocation, not an order."""
-    disk = pos = neg = order = False
-    for m in WORD.finditer(folded):
-        w = m.group(0)
-        if not disk and disk_word(w):
-            disk = True
-        if not DELETE_STEM.search(w):
-            continue
-        if NEGATION.search(folded[max(0, m.start() - NEG_WINDOW):m.start()]) or WITHOUT.match(folded, m.end()):
-            neg = True
-        else:
-            pos = True
-            if not DELETE_NOUN.fullmatch(w):
-                order = True
-    if not (disk and pos):
-        return False
-    return not (neg and not order and REVOKE_ANY.match(folded))
+    """True if the folded text holds "lemez" and a delete/cleanup stem anywhere (negated and glued forms too)."""
+    return DISK_STEM in folded and DELETE_STEM.search(folded) is not None
 
 
 def squash(folded):
@@ -626,8 +579,9 @@ def keres_reason(text, ledger_path):
     if not lines and not work:
         return ('kérés-kapu (lemez, Klodel 69191): lemez-takarítás vagy -törlés áll a szövegben, de nincs benne Patrik '
                 'kérése szó szerint. Tegyél bele egy külön sort: KERES-SZO-SZERINT: "<Patrik legalább 3 egymás utáni '
-                'szava>" (TG <szám>), a sor végén csak a (TG <szám>) álljon. Ha csak mérést kérsz, írd: "törlés '
-                'nélkül"; visszavonásnál a szöveg VISSZAVONVA-val kezdődjön.')
+                'szava>" (TG <szám>), a sor végén csak a (TG <szám>) álljon. A szabály szerkezeti: a lemez szó '
+                'mellett bármely törlés-tő (töröl, törl, takarít) indít, tagadva és visszavonásban is; mérés-kérést '
+                'és visszavonást törlés-tő nélkül fogalmazz, vagy vidd a sort.')
     if not lines:
         return ('kiadás Patrik TG-üzenetére hivatkozva, de nincs benne a kérés szó szerint. Tegyél bele egy '
                 'külön sort: KERES-SZO-SZERINT: "<Patrik legalább 3 egymás utáni szava>" (TG <szám>), és ha az a '
