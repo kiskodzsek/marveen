@@ -116,6 +116,13 @@ describe.skipIf(process.platform !== 'darwin')('kc-v6-mira live (sandbox-exec, u
     // made outside the pw- entries, then moved in: the move is refused or the result does not connect
     sh(`/bin/ln -s ${q(sharedPlain)} ${q(join(own, 'l'))} && /bin/mv ${q(join(own, 'l'))} ${q(linkPath)}`)
     expect(sh(connectCmd(linkPath)).stdout).toBe('')
+    // the same, the path written in another letter case (the volume here is case-insensitive): no link is made through it
+    const caseLink = join(own, 'PW-0123ABCD', 'BROWSER', 'browser-dddddd.sock')
+    sh(`/bin/ln -s ${q(sharedPlain)} ${q(caseLink)}`)
+    sh(`/bin/ln ${q(sharedPlain)} ${q(join(own, 'Pw-0123abcd', 'browser', 'browser-cccccc.sock'))}`)
+    for (const p of [join(own, 'pw-0123abcd', 'browser', 'browser-dddddd.sock'), join(own, 'pw-0123abcd', 'browser', 'browser-cccccc.sock')]) {
+      expect(sh(connectCmd(p)).stdout).toBe('')
+    }
     // a pw- folder that is a link to elsewhere cannot be made
     expect(sh(`/bin/ln -s ${q(sharedPw)} ${q(join(own, 'pw-89abcdef'))}`).status).not.toBe(0)
     // a link made from OUTSIDE the profile (measurement: is the connect rule on the resolved path?)

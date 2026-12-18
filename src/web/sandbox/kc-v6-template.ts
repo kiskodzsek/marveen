@@ -19,12 +19,13 @@ export const KC_V6_BLOCK = String.raw`
 ;; (14) the user's shared temporary folder (getconf DARWIN_USER_TEMP_DIR). Not refused whole: macOS mktemp (no
 ;;      template, -d, -t) takes this folder before TMPDIR (man mktemp; measured 2026-12-18), and 261 fleet scripts and
 ;;      hooks call it. Refused: (a) listing the folder itself, so another agent's randomly named entries are not found
-;;      by a directory read; (b) whole, the browser profile and Playwright entries by name (cookies, sockets, traces).
+;;      by a directory read; (b) whole, the browser profile, Playwright and Chrome singleton entries by name (cookies,
+;;      sockets, traces; the singleton prefixes after Viktor 69495).
 ;;      The agent's own Playwright and every TMPDIR-aware tool write the own folder (launcher) instead.
 (deny file-read-data
   (regex #"^/private/var/folders/[^/]+/[^/]+/T$"))
 (deny file-read* file-write*
-  (regex #"^/private/var/folders/[^/]+/[^/]+/T/(playwright_chromiumdev_profile-|playwright-artifacts-|pw-|puppeteer_dev_chrome_profile-)[^/]*(/|$)"))
+  (regex #"^/private/var/folders/[^/]+/[^/]+/T/(playwright_chromiumdev_profile-|playwright-artifacts-|pw-|puppeteer_dev_chrome_profile-|com\.google\.chrome\.for\.testing\.|com\.google\.Chrome\.|\.org\.chromium\.Chromium\.)[^/]*(/|$)"))
 
 ;; (15) every other sandboxed agent's own temporary folder (the launcher's TMPDIR), the folder entry itself included
 (deny file-read* file-write*

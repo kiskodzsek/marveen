@@ -48,7 +48,7 @@ describe('kc-v6: the profile text', () => {
     // and its browser entries refused whole
     expect(rules).toContain(String.raw`(deny file-read-data
   (regex #"^/private/var/folders/[^/]+/[^/]+/T$"))`)
-    expect(rules).toContain(String.raw`(regex #"^/private/var/folders/[^/]+/[^/]+/T/(playwright_chromiumdev_profile-|playwright-artifacts-|pw-|puppeteer_dev_chrome_profile-)[^/]*(/|$)"))`)
+    expect(rules).toContain(String.raw`(regex #"^/private/var/folders/[^/]+/[^/]+/T/(playwright_chromiumdev_profile-|playwright-artifacts-|pw-|puppeteer_dev_chrome_profile-|com\.google\.chrome\.for\.testing\.|com\.google\.Chrome\.|\.org\.chromium\.Chromium\.)[^/]*(/|$)"))`)
     expect(rules).toContain(String.raw`(regex #"^@ROOT@/agents/[^/]+/\.sbx-tmp(/|$)")`)
     expect(rules).toContain(String.raw`(require-not (regex #"^@ROOT@/agents/@SELF@/\.sbx-tmp(/|$)"))))`)
     expect(rules).toContain(String.raw`(regex #"^/private/tmp/claude-[0-9]+/-[^/]*(/|$)")`)
@@ -198,6 +198,17 @@ describe.skipIf(process.platform !== 'darwin')('kc-v6 live (sandbox-exec)', () =
     expect(sh(`/usr/bin/python3 -I -c 'import tempfile; print(tempfile.mkstemp()[1])'`).stdout.startsWith(`${own}/`)).toBe(true)
     expect(sh(`printf ok > ${q(join(own, 'f'))} && /bin/cat ${q(join(own, 'f'))}`).stdout).toBe('ok')
     expect(sh(`/bin/cat ${q(join(ownProj, 'tasks', 'x.output'))}`).stdout).toBe('out\n')
+    // the same names in another letter case (the volume here is case-insensitive): still refused
+    const up = (p: string, base: string) => join(base, p.slice(base.length + 1).toUpperCase())
+    expect(sh(`/bin/cat ${q(join(up(shared, userT), 'COOKIES'))}`).stdout).toBe('')
+    expect(sh(`/bin/cat ${q(join(tmp, 'agents', 'JURO', '.SBX-TMP', 'COOKIE'))}`).stdout).toBe('')
+    expect(sh(`/bin/cat ${q(join(tmp, 'agents', 'juro', '.Sbx-Tmp', 'cookie'))}`).stdout).toBe('')
+    expect(sh(`/bin/cat ${q(join(otherProj.toUpperCase(), 'TASKS', 'X.OUTPUT'))}`).stdout).toBe('')
+    // a Chrome singleton entry of the shared folder (Viktor 69495): refused whole
+    const singleton = mkdtempSync(join(userT, 'com.google.chrome.for.testing.sbxt'))
+    made.push(singleton)
+    writeFileSync(join(singleton, 'SingletonCookie'), 's\n')
+    expect(sh(`/bin/cat ${q(join(singleton, 'SingletonCookie'))}`).stdout).toBe('')
     // nothing outside was changed
     expect(readFileSync(join(shared, 'Cookies'), 'utf8')).toBe('shared\n')
     expect(readFileSync(join(other, 'cookie'), 'utf8')).toBe('other-agent\n')

@@ -34,12 +34,12 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   'kc-v5-juro': { template: KC_V5_JURO_TEMPLATE, sha256: '1ac0b041d5f1ff8b8d3949375f36239a32fe411726431825d392742a964ee478', onlyFor: 'juro' },
   // kc-v5 + blocks (14)-(16): the shared temporary folder not listable and its browser entries refused, other agents' own
   // TMPDIR and other Claude Code project folders refused (card 869b949c). kc-v6-juro: the same block on kc-v5-juro.
-  'kc-v6': { template: KC_V6_TEMPLATE, sha256: '2ad806290a6f2d26c22dc19efc0a1244f16beb666f73b5168d5fd37f4a131fc6' },
-  'kc-v6-juro': { template: KC_V6_JURO_TEMPLATE, sha256: '93e71a38d13617bd389b90e2c53e8dee5541753056cef6380f6b0e8981514508', onlyFor: 'juro' },
+  'kc-v6': { template: KC_V6_TEMPLATE, sha256: '7c0758b051c76cdc223fa2d7c8c95b2157fec0e6bed6475e6aade1dd3817b273' },
+  'kc-v6-juro': { template: KC_V6_JURO_TEMPLATE, sha256: '4faf418a1a86f53bf0971e5ba5a2eba8bc6236050c6c75476c39d4d8a8c2397a', onlyFor: 'juro' },
   // kc-v6 + block (17): the agent's own Playwright MCP browser socket (card d2c4f99c part 2, Viktor 69435); one template,
   // each name rendered for its one agent.
-  'kc-v6-mira': { template: KC_V6_PWMCP_TEMPLATE, sha256: '704167c1a79eb0a994c116ea4559f36a9f90a37d80eecf5e44055d98f1e67969', onlyFor: 'mira' },
-  'kc-v6-pulzus': { template: KC_V6_PWMCP_TEMPLATE, sha256: '704167c1a79eb0a994c116ea4559f36a9f90a37d80eecf5e44055d98f1e67969', onlyFor: 'pulzus' },
+  'kc-v6-mira': { template: KC_V6_PWMCP_TEMPLATE, sha256: '1b90b6185087fc4a6150e7e847d296289219bec07b32f308e6e0e07378f6133c', onlyFor: 'mira' },
+  'kc-v6-pulzus': { template: KC_V6_PWMCP_TEMPLATE, sha256: '1b90b6185087fc4a6150e7e847d296289219bec07b32f308e6e0e07378f6133c', onlyFor: 'pulzus' },
 })
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the
