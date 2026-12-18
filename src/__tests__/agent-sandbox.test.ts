@@ -157,6 +157,7 @@ describe('decideAgentSandbox (fail closed, review 54110 M1)', () => {
   })
   it('opted in: on, the rendered profile of this agent', () => {
     writeOptIn({ kernel: 'kc-v4' })
+    mkdirSync(join(tmp, 'agents', 'kernel'), { recursive: true })
     const d = decideAgentSandbox('kernel', paths, env())
     expect(d).toMatchObject({ kind: 'on', profile: 'kc-v4' })
     expect((d as { text: string }).text).toBe(renderSandboxProfile('kc-v4', { root: tmp, home: tmp, self: 'kernel' }))
@@ -183,7 +184,7 @@ describe('the launch prefix', () => {
     expect(sandboxLaunchPrefix({ kind: 'refused', reason: 'x' }, shSingleQuote)).toBe('')
   })
   it('on: the prefix stays far below the tmux command limit (measured 2026-11-26: 16000 characters run, 32000 "command too long"; a live launch line was 1419)', () => {
-    const d: SandboxDecision = { kind: 'on', profile: 'kc-v4', text: renderSandboxProfile('kc-v4', FIXED) }
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v4', text: renderSandboxProfile('kc-v4', FIXED), tmpDir: '/Users/klodel/marveen/agents/kernel/.sbx-tmp' }
     expect(sandboxLaunchPrefix(d, shSingleQuote).length).toBeLessThan(8000)
   })
   it.skipIf(process.platform !== 'darwin')('on: the shell passes the profile as one argument, and the profile holds (own key readable, another agent\'s not)', () => {
@@ -191,7 +192,7 @@ describe('the launch prefix', () => {
       mkdirSync(join(tmp, 'agents', a, '.claude-config'), { recursive: true })
       writeFileSync(join(tmp, 'agents', a, '.claude-config', 'agent-api-key'), `k-${a}\n`)
     }
-    const d: SandboxDecision = { kind: 'on', profile: 'kc-v4', text: renderSandboxProfile('kc-v4', { root: tmp, home: tmp, self: 'kernel' }) }
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v4', text: renderSandboxProfile('kc-v4', { root: tmp, home: tmp, self: 'kernel' }), tmpDir: join(tmp, 'agents', 'kernel', '.sbx-tmp') }
     const run = (target: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/cat ${shSingleQuote(target)}`], { encoding: 'utf8' })
     const own = run(join(tmp, 'agents', 'kernel', '.claude-config', 'agent-api-key'))
     expect(own.status).toBe(0)
@@ -233,6 +234,7 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
   })
   it('opted in as kc-v5: on, the rendered kc-v5 profile of this agent', () => {
     writeOptIn({ kernel: 'kc-v5' })
+    mkdirSync(join(tmp, 'agents', 'kernel'), { recursive: true })
     const d = decideAgentSandbox('kernel', paths, env())
     expect(d).toMatchObject({ kind: 'on', profile: 'kc-v5' })
     expect((d as { text: string }).text).toBe(renderSandboxProfile('kc-v5', { root: tmp, home: tmp, self: 'kernel' }))
@@ -247,7 +249,7 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     for (const f of dbFiles) writeFileSync(f, 'db\n')
     writeFileSync(join(tmp, 'store', 'other.json'), 'other\n')
     writeFileSync(join(tmp, 'agents', 'kernel', '.claude-config', 'agent-api-key'), 'k-kernel\n')
-    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home: tmp, self: 'kernel' }) }
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home: tmp, self: 'kernel' }), tmpDir: join(tmp, 'agents', 'kernel', '.sbx-tmp') }
     const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/sh -c ${shSingleQuote(cmd)}`], { encoding: 'utf8' })
     for (const f of dbFiles) {
       const q = shSingleQuote(f)
@@ -270,7 +272,7 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     writeFileSync(join(tmp, 'store', 'claudeclaw.db'), 'db\n')
     writeFileSync(join(tmp, 'backups', 'store-x', 'claudeclaw.db'), 'db\n')
     writeFileSync(join(home, '.claude', 'channels', 'telegram', '.env'), 'chan\n')
-    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home, self: 'kernel' }) }
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home, self: 'kernel' }), tmpDir: join(tmp, 'agents', 'kernel', '.sbx-tmp') }
     const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/sh -c ${shSingleQuote(cmd)}`], { encoding: 'utf8' })
     for (const [dir, inner] of [['store', 'claudeclaw.db'], ['backups', 'store-x/claudeclaw.db']] as const) {
       const from = join(tmp, dir)
@@ -299,7 +301,7 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     writeFileSync(join(tmp, 'backups', 'store-x', '.env'), 'env\n')
     writeFileSync(join(tmp, 'store', 'other.json'), 'other\n')
     writeFileSync(join(home, '.claude', 'channels', 'telegram', '.env'), 'chan\n')
-    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home, self: 'kernel' }) }
+    const d: SandboxDecision = { kind: 'on', profile: 'kc-v5', text: renderSandboxProfile('kc-v5', { root: tmp, home, self: 'kernel' }), tmpDir: join(tmp, 'agents', 'kernel', '.sbx-tmp') }
     const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, shSingleQuote)}/bin/sh -c ${shSingleQuote(cmd)}`], { encoding: 'utf8' })
     const q = shSingleQuote
     // clonefile(2) on a folder, the call itself (python3 -I + ctypes): refused, and nothing readable comes out of it

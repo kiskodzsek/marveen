@@ -140,8 +140,29 @@ export function readSeatQuotas(nowSec: number): SeatQuota[] {
   }))
 }
 
+// The quota fields of /api/overview alone (card d2c4f99c part 3): a narrow agent key that needs the plan's use reads
+// this one, not /api/overview, whose activity feed carries the first characters of other agents' memories and messages.
+function quotaFields(): { quota: ReturnType<typeof readFleetQuota>; quotaSeats: SeatQuota[]; quotaFable: ReturnType<typeof readFableSnapshot> } {
+  const quota = readFleetQuota(Math.floor(Date.now() / 1000))
+  const quotaSeats = readSeatQuotas(Math.floor(Date.now() / 1000))
+  // Separate source (scripts/usage-collect.py), separate freshness rule --
+  // see src/web/quota.ts for why this isn't folded into readQuotaSnapshot.
+  const fableMaxAgeSec = Number(process.env.QUOTA_FABLE_MAX_AGE_SEC) || DEFAULT_FABLE_MAX_AGE_SEC
+  const quotaFable = readFableSnapshot(
+    join(PROJECT_ROOT, 'store', 'usage-latest.json'),
+    Math.floor(Date.now() / 1000),
+    fableMaxAgeSec,
+  )
+  return { quota, quotaSeats, quotaFable }
+}
+
 export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
   const { req, res, path, method } = ctx
+
+  if (path === '/api/overview/quota' && method === 'GET') {
+    jsonMaybeGzip(req, res, quotaFields())
+    return true
+  }
 
   if (path === '/api/overview' && method === 'GET') {
     const subAgents = listAgentNames()
@@ -226,16 +247,7 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
         avatarUrl: `/api/agents/${encodeURIComponent(a)}/avatar`,
       })
     }
-    const quota = readFleetQuota(Math.floor(Date.now() / 1000))
-    const quotaSeats = readSeatQuotas(Math.floor(Date.now() / 1000))
-    // Separate source (scripts/usage-collect.py), separate freshness rule --
-    // see src/web/quota.ts for why this isn't folded into readQuotaSnapshot.
-    const fableMaxAgeSec = Number(process.env.QUOTA_FABLE_MAX_AGE_SEC) || DEFAULT_FABLE_MAX_AGE_SEC
-    const quotaFable = readFableSnapshot(
-      join(PROJECT_ROOT, 'store', 'usage-latest.json'),
-      Math.floor(Date.now() / 1000),
-      fableMaxAgeSec,
-    )
+    const { quota, quotaSeats, quotaFable } = quotaFields()
 
     jsonMaybeGzip(req, res, {
       agents: { total, running },

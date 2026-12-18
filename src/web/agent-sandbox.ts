@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
-import { realpathSync, writeFileSync, renameSync } from 'node:fs'
+import { realpathSync, writeFileSync, renameSync, mkdirSync, openSync, fstatSync, fchmodSync, closeSync, constants as fsc } from 'node:fs'
 import { join } from 'node:path'
 import { STORE_DIR } from '../config.js'
 import { readRegularFileSync } from './safe-read.js'
 import { KC_V4_TEMPLATE } from './sandbox/kc-v4-template.js'
 import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 import { KC_V5_JURO_TEMPLATE } from './sandbox/kc-v5-juro-template.js'
+import { KC_V6_TEMPLATE } from './sandbox/kc-v6-template.js'
+import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -29,7 +31,16 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   'kc-v5': { template: KC_V5_TEMPLATE, sha256: '132610ca60ca90381a97397ec67a194d3100c5a8a0a45ba240a2422683cc30a4' },
   // kc-v5 + block (13): Juro's three connector ports (card d2c4f99c P5, Viktor 60474 F3), rendered for juro only.
   'kc-v5-juro': { template: KC_V5_JURO_TEMPLATE, sha256: '1ac0b041d5f1ff8b8d3949375f36239a32fe411726431825d392742a964ee478', onlyFor: 'juro' },
+  // kc-v5 + blocks (14)-(16): the shared temporary folder not listable and its browser entries refused, other agents' own
+  // TMPDIR and other Claude Code project folders refused (card 869b949c). kc-v6-juro: the same block on kc-v5-juro.
+  'kc-v6': { template: KC_V6_TEMPLATE, sha256: '7c0758b051c76cdc223fa2d7c8c95b2157fec0e6bed6475e6aade1dd3817b273' },
+  'kc-v6-juro': { template: KC_V6_JURO_TEMPLATE, sha256: '4faf418a1a86f53bf0971e5ba5a2eba8bc6236050c6c75476c39d4d8a8c2397a', onlyFor: 'juro' },
 })
+
+// Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the
+// dashboard's user), whatever its profile; kc-v6 and later refuse the shared one. The launcher sets it right before
+// sandbox-exec, so the claude process and everything it runs inherits it.
+export const SANDBOX_TMP_DIRNAME = '.sbx-tmp'
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 export const SANDBOX_OPTIN_MAX_BYTES = 64 * 1024
@@ -46,7 +57,7 @@ export const DEFAULT_SANDBOX_PATHS: SandboxPaths = {
 
 export type SandboxDecision =
   | { kind: 'off'; downgradedFrom: string | null; warning: string | null }
-  | { kind: 'on'; profile: string; text: string }
+  | { kind: 'on'; profile: string; text: string; tmpDir: string }
   | { kind: 'refused'; reason: string }
 
 const AGENT_ID_RX = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -67,6 +78,12 @@ function sha256(text: string): string {
 
 // The profile of one agent. `root` and `home` must already be canonical (see canonicalPath); the error messages never
 // carry the template or the rendered text.
+// The Claude Code project folder name of a path: every character but a letter or a digit written as '-' (measured on
+// this host: /Users/klodel/marveen/agents/kernel -> -Users-klodel-marveen-agents-kernel under /private/tmp/claude-501/).
+export function claudeProjectName(path: string): string {
+  return path.replace(/[^A-Za-z0-9]/g, '-')
+}
+
 export function renderSandboxProfile(profile: string, v: { root: string; home: string; self: string }): string {
   const p = Object.hasOwn(SANDBOX_PROFILES, profile) ? SANDBOX_PROFILES[profile] : undefined
   if (p === undefined) throw new SandboxRenderError('unknown profile')
@@ -77,7 +94,8 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
   if (typeof v.self !== 'string' || !AGENT_ID_RX.test(v.self)) throw new SandboxRenderError('not an agent id')
   // A one-agent profile for anyone else is refused (the opt-in file is writable by every agent).
   if (p.onlyFor !== undefined && v.self !== p.onlyFor) throw new SandboxRenderError('profile is not for this agent')
-  const out = p.template.split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
+  const ownProj = claudeProjectName(`${v.root}/agents/${v.self}`)
+  const out = p.template.split('@OWNPROJ@').join(ownProj).split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
   if (out.replace(/;;[^\n]*/g, '').includes('@')) throw new SandboxRenderError('placeholder left')
   return out
 }
@@ -93,6 +111,40 @@ export function canonicalPath(path: string): string {
   }
   if (real !== path) throw new SandboxRenderError('path is not canonical')
   return real
+}
+
+// The agent's own TMPDIR (card 869b949c): created when missing, then opened without following a link and checked on the
+// open descriptor (a folder, owned by this user, its real path the expected one), and set to 0700 on that descriptor.
+// Anything else throws SandboxRenderError: the start is refused (fail closed), never launched with the shared TMPDIR.
+// The agent folder itself is canonical (root canonical, the agent id a plain name) and cannot be renamed from inside a
+// sandbox (kc-v4 block (7)).
+export function prepareSandboxTmpDir(root: string, self: string): string {
+  if (!AGENT_ID_RX.test(self)) throw new SandboxRenderError('not an agent id')
+  const dir = `${root}/agents/${self}/${SANDBOX_TMP_DIRNAME}`
+  try {
+    mkdirSync(dir, { mode: 0o700 })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw new SandboxRenderError('tmpdir cannot be created')
+  }
+  let fd: number
+  try {
+    fd = openSync(dir, fsc.O_RDONLY | fsc.O_DIRECTORY | fsc.O_NOFOLLOW)
+  } catch {
+    throw new SandboxRenderError('tmpdir is not a plain folder')
+  }
+  try {
+    const st = fstatSync(fd)
+    const uid = typeof process.getuid === 'function' ? process.getuid() : -1
+    if (!st.isDirectory() || st.uid !== uid) throw new SandboxRenderError('tmpdir is not a folder of this user')
+    if (realpathSync(dir) !== dir) throw new SandboxRenderError('tmpdir path is not canonical')
+    if ((st.mode & 0o7777) !== 0o700) fchmodSync(fd, 0o700)
+    if ((fstatSync(fd).mode & 0o7777) !== 0o700) throw new SandboxRenderError('tmpdir mode cannot be set')
+  } catch (err) {
+    throw err instanceof SandboxRenderError ? err : new SandboxRenderError('tmpdir check failed')
+  } finally {
+    closeSync(fd)
+  }
+  return dir
 }
 
 type OptIn = { kind: 'missing' } | { kind: 'bad'; reason: string } | { kind: 'ok'; agents: Readonly<Record<string, string>> }
@@ -165,16 +217,20 @@ export function decideAgentSandbox(
   if (wanted === undefined) return { kind: 'off', downgradedFrom: last, warning: null }
   if (env.isMain || env.isRemote) return { kind: 'refused', reason: 'only a local sub-agent can be sandboxed' }
   try {
-    const text = renderSandboxProfile(wanted, { root: canonicalPath(env.root), home: canonicalPath(env.home), self: name })
-    return { kind: 'on', profile: wanted, text }
+    const root = canonicalPath(env.root)
+    const text = renderSandboxProfile(wanted, { root, home: canonicalPath(env.home), self: name })
+    const tmpDir = prepareSandboxTmpDir(root, name)
+    return { kind: 'on', profile: wanted, text, tmpDir }
   } catch (err) {
     return { kind: 'refused', reason: err instanceof SandboxRenderError ? err.message : 'render failed' }
   }
 }
 
-// The launch prefix: empty, or sandbox-exec with the profile as one single-quoted argument.
+// The launch prefix: empty, or the agent's own TMPDIR (card 869b949c) and sandbox-exec with the profile, each one
+// single-quoted argument. The assignment stands right before sandbox-exec, so it holds for that command and everything
+// it starts, and nothing else in the launch line.
 export function sandboxLaunchPrefix(d: SandboxDecision, quote: (s: string) => string): string {
-  return d.kind === 'on' ? `${SANDBOX_EXEC} -p ${quote(d.text)} ` : ''
+  return d.kind === 'on' ? `TMPDIR=${quote(`${d.tmpDir}/`)} ${SANDBOX_EXEC} -p ${quote(d.text)} ` : ''
 }
 
 // Records the mode of this start (atomic: temp file + rename). A failure is reported to the caller, never thrown.

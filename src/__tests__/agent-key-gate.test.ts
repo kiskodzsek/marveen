@@ -528,8 +528,9 @@ describe('d2c4f99c P4 vault values by (agent, id), exact pairs', () => {
     magnes: ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'],
     mira: ['metricool-user', 'metricool-password'],
     juro: ['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav'],
+    dave: ['github-dave-github_personal_access_token', 'FAL_KEY'],
   }
-  const ALL = [...new Set([...Object.values(PAIRS).flat(), 'dataforseo-login', 'dataforseo-password', 'apify-password', 'YT_PUBLISH_REFRESH_TOKEN', 'google-marabel-password'])]
+  const ALL = [...new Set([...Object.values(PAIRS).flat(), 'dataforseo-login', 'dataforseo-password', 'apify-password', 'YT_PUBLISH_REFRESH_TOKEN', 'google-marabel-password', 'github-github_personal_access_token', 'github-dave', 'fal_key', 'FAL_KEY2'])]
   const AGENTS = ['kernel', 'radar', 'magnes', 'mira', 'juro', 'szigma', 'dave', 'viktor', 'pulzus', 'klodel', 'lex', 'majsztro', 'constructor', '__proto__', 'Radar', 'radar ', '']
 
   it('the table is exactly the listed pairs (every agent x every id)', () => {
@@ -552,6 +553,12 @@ describe('d2c4f99c P4 vault values by (agent, id), exact pairs', () => {
     no(judge('GET', '/api/vault/dataforseo-password', undefined, 'juro'))
     no(judge('GET', '/api/vault/dataforseo-login', undefined, 'radar'))
     no(judge('GET', '/api/vault/YT_PUBLISH_REFRESH_TOKEN', undefined, 'radar'))
+    // d2c4f99c part 4: dave's two values are dave's only; the main GitHub token (klodeldev) is nobody's
+    for (const a of ['kernel', 'radar', 'mira', 'juro', 'pulzus', 'viktor', 'szigma']) {
+      no(judge('GET', '/api/vault/github-dave-github_personal_access_token', undefined, a))
+      no(judge('GET', '/api/vault/FAL_KEY', undefined, a))
+    }
+    no(judge('GET', '/api/vault/github-github_personal_access_token', undefined, 'dave'))
   })
   it('one spelling per id: the raw @, another case of the escape, a double encoding, a query, a suffix are refused', () => {
     const id = 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'
@@ -624,5 +631,37 @@ describe('d2c4f99c P3-content: the content calendar READ only, magnes only (F2; 
     no(judge('PATCH', '/api/content/MRB-2026-001', { status: 'jovahagyva' }, 'magnes'))
     // a deeper path is no content route of the handler and no rule here
     expect(agentKeyRule('GET', '/api/content/MRB-2026-001/events')).toBeNull()
+  })
+})
+
+describe('d2c4f99c part 3: the fleet aggregate figures, READ only, for szigma only (the 60474 F2 pattern)', () => {
+  it('szigma: the five paths with the query keys its scripts use', () => {
+    for (const p of [
+      '/api/token-usage/timeline?bucket=60', '/api/token-usage/timeline?bucket=60&from=0', '/api/token-usage/timeline?bucket=60&from=1797500000&to=1797586800&agent=dave',
+      '/api/token-usage/summary', '/api/token-usage/summary?from=1797500000&to=1797586800',
+      '/api/overview/quota',
+      '/api/kanban/stuck', '/api/kanban/stuck?planned_days=7&active_days=3',
+      '/api/kanban/archived?limit=500', '/api/kanban/archived',
+    ]) ok(judge('GET', p, undefined, 'szigma'))
+  })
+  it('szigma: an unknown query key, another method: refused', () => {
+    for (const p of ['/api/token-usage/timeline?bucket=60&q=x', '/api/token-usage/summary?agent=dave', '/api/overview/quota?x=1', '/api/kanban/stuck?x=1', '/api/kanban/archived?q=secret']) {
+      no(judge('GET', p, undefined, 'szigma'))
+    }
+    for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      for (const p of ['/api/token-usage/timeline', '/api/token-usage/summary', '/api/overview/quota', '/api/kanban/stuck', '/api/kanban/archived']) no(judge(m, p, {}, 'szigma'))
+    }
+  })
+  it('not for szigma either: /api/overview (other agents\' memory and message text in its activity feed) and the per-call rows of /api/token-usage (content_preview)', () => {
+    no(judge('GET', '/api/overview', undefined, 'szigma'))
+    no(judge('GET', '/api/token-usage?agent=dave&limit=50', undefined, 'szigma'))
+    no(judge('GET', '/api/token-usage', undefined, 'szigma'))
+    expect(agentKeyRule('GET', '/api/overview')).toBeNull()
+    expect(agentKeyRule('GET', '/api/token-usage')).toBeNull()
+  })
+  it('every other agent key: refused on all five', () => {
+    for (const a of ['kernel', 'juro', 'radar', 'magnes', 'mira', 'pulzus', 'dave', 'viktor', 'szigma2', 'xszigma']) {
+      for (const p of ['/api/token-usage/timeline?bucket=60', '/api/token-usage/summary', '/api/overview/quota', '/api/kanban/stuck', '/api/kanban/archived?limit=500']) no(judge('GET', p, undefined, a))
+    }
   })
 })
