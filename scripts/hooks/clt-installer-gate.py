@@ -13,11 +13,16 @@ Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the cl
 are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
-Round 7 (card e2ee4107, Klodel B 70126): 14 fail-open cases of Viktor's fresh probe 3d01d0eb remain, split off to
-card 8ba2437d, NYITOTT (open, not a Known limit): short zsh forms in command position (repeat N, if [[ ]] CMD, a
-leading here-string), a variable written by read, line continuation in option words, .. after a link to a non-shim
-folder, past the made-folder cap an existing path replaced, a glob over the command's own copies, and a $(..) inside a
-double-quoted sh -c string counted twice.
+Round 8 (card 8ba2437d, split off e2ee4107 by Klodel B 70126; Viktor's fresh probe 3d01d0eb, 14 confirmed cases):
+closed by class. (a) A command word is read after repeat N, a [[ ]] / [ ] test (zsh "if [[ x ]] CMD") and a leading
+here-string. (b) A variable written by a builtin (read, typeset) is not trusted from the environment. (c) A
+backslash-newline is taken off before the literal text is read. (d) ".." through any link the command makes is
+physical; past the made-folder cap no path is known, past the cap of links into other folders no ".." is. (e) A glob
+also matches the shims the command copies into a folder. (f) A substitution inside a double-quoted string a shell
+runs is counted once. (g) Counter-probes on the round-8 head: a redirection operator holding "|", "&" or "!" (">|",
+">!", "2>&1", "<&0") is one operator before a command word, not a separator; coproc is a prefix word; several words
+before a ")" are a command, only one word is a case pattern; a quoted or escaped "<" / ">" is part of a file name,
+never a redirection (main dropped such a word, so a shim copied or linked under a name like ">o" passed).
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
@@ -148,6 +153,7 @@ Test: scripts/hooks/clt-installer-gate_test.py
 """
 import bisect
 import errno
+import fnmatch
 import glob as globmod
 import hashlib
 import json
@@ -261,8 +267,12 @@ OPT_DASH_NONLIT = re.compile(r'(?<!\S)[-+][^\s]*[$`*?\[]|(?<!\S)[-+]o\s+[^\s]*[$
 NONLIT_CMD_WORD = re.compile('[$`*?\\[{}\\\\\x02\x04\x05\ue020]')
 REDIR_WORD = re.compile(r'\d*[<>]')
 REDIR_BARE = re.compile(r'\d*(?:[<>]+|[<>]&|&>>?)')  # an operator alone: the next word is its target, not a command
+# round 8 (g): a redirection operator that holds a separator mark (">|", ">>|", ">&", "<&") or zsh's ">!" is one
+# operator, not a pipe or a background "&": folded to its plain form before the text is split into commands
+REDIR_FOLD = re.compile(r'(\d*)(>>?)[|!]|(\d*)([<>])&')
 # the command separators; a "{" / "}" only as a group word (a brace in a word is brace expansion: not literal)
 NL_SPLIT = re.compile(r'([;&|()\n]|(?<![^\s;&|()])\{(?=\s)|(?<![^\s;])\}(?![^\s;&|)]))')
+HERESTR_LEAD = re.compile(r'(^\s*|[;&|(){\n]\s*)(\d*<<<)')  # round 8 (a): a here-string before the command word
 PARAM_EXP = re.compile(r'\$\{[^{}]*\}')  # a ${...} expansion: one unknown part (\x05), not split at its braces
 EXT_PATH = re.compile(r'/[\w./@+-]+')
 NL_ASSIGN = re.compile(r'\w+(?:\[[^\]]*\])?\+?=')  # a=, a+=, a[i]=: an assignment, not a command word
@@ -280,6 +290,10 @@ def ext_var(w, text, env):
     for lst in re.findall(r'(?<![\w-])for\s+%s\s+in\s+([^;\n]*)' % n, text):
         vals += lst.split() or ['']
     if not vals:
+        # round 8 (b): a name written by a builtin (read HOME, typeset / local / export NAME, printf -v NAME) stands
+        # as a word of its own somewhere in the text: its environment value is not the one the command runs
+        if re.search(r'(?:^|(?<=[\s;&|(]))%s(?=$|[\s;&|)])' % n, text):
+            return False
         v = (env or {}).get(m.group(1))
         vals = [v] if isinstance(v, str) else []
     return bool(vals) and all(EXT_PATH.fullmatch(v) for v in vals)
@@ -292,7 +306,7 @@ MAX_CMD_CHARS = 131072
 
 def literal_text(cmd):
     """The text with every $'...' decoded and the quotes and backslashes taken off (linear)."""
-    return re.sub(r'[\'"\\]', '', ANSI_Q.sub(lambda m: decode_ansi(m.group(1)), cmd))
+    return re.sub(r'[\'"\\]', '', ANSI_Q.sub(lambda m: decode_ansi(m.group(1)), cmd.replace('\\\n', '')))
 
 
 def opt_unlit(lit):
@@ -316,10 +330,13 @@ def nonlit_cmd_word(cmd, depth=0, ctx=None):
     (round 7, K2)."""
     if ctx is not None:
         ctx.tick()
-    s = scan(cmd.replace('\\\n', ''), None)
+    # round 8 (a): scan erases a here-string operator, so in "<<< x CMD" the word x would read as the command word; a
+    # marker keeps a LEADING one (only there: next to a command word scan reads a here-string fed to a shell)
+    s = scan(HERESTR_LEAD.sub(lambda m: m.group(1) + ' \x0e ' + m.group(2), cmd.replace('\\\n', '')), None)
     t = ''.join(s.out)
     for _ in range(4):  # nested ${..${..}..}: innermost first
         t = PARAM_EXP.sub('\x05', t)
+    t = REDIR_FOLD.sub(lambda m: (m.group(1) or '') + m.group(2) if m.group(2) else m.group(3) + m.group(4), t)
     parts = NL_SPLIT.split(t)
     env = ctx.vars if ctx is not None else None
     prev = None
@@ -330,7 +347,9 @@ def nonlit_cmd_word(cmd, depth=0, ctx=None):
             arr = nxt != ')'
             prev = nxt
             continue
-        if nxt == ')' and prev != '(':  # "pattern)" of a case: not a command
+        # "pattern)" of a case: not a command; round 8 (g): only one word is a pattern, more words before a ")" are the
+        # last command of a group ("( >|f CMD)", "(true; CMD)") and are read
+        if nxt == ')' and prev != '(' and len(parts[k].split(None, 1)) <= 1:
             prev = nxt
             continue
         prev = nxt
@@ -346,7 +365,22 @@ def nonlit_cmd_word(cmd, depth=0, ctx=None):
             if REDIR_WORD.match(w):
                 j += 2 if REDIR_BARE.fullmatch(w) else 1
                 continue
-            if w not in ('[', '[[') and NONLIT_CMD_WORD.search(w) and not ext_var(w, cmd, env):
+            if w == '\x0e':  # a leading here-string: its word follows the marker
+                j += 2
+                continue
+            if w == 'repeat':  # zsh "repeat N CMD" (round 8 a)
+                j += 2
+                continue
+            if w == 'coproc':  # "coproc CMD" (round 8 g): the next word is the command word
+                j += 1
+                continue
+            if w in ('[[', '['):  # a test before the command: zsh "if [[ x ]] CMD" (round 8 a)
+                close = ']]' if w == '[[' else ']'
+                if close in ws[j + 1:]:
+                    j = ws.index(close, j + 1) + 1
+                    continue
+                break
+            if NONLIT_CMD_WORD.search(w) and not ext_var(w, cmd, env):
                 return True
             break
     if depth < 8:
@@ -356,17 +390,34 @@ def nonlit_cmd_word(cmd, depth=0, ctx=None):
     return False
 
 
-def cd_commands(cmd, depth=0, ctx=None):
+def glob_part_match(path, pattern):
+    """A path matches a glob part by part ("*" does not cross "/"), as the shell matches it (round 8 e)."""
+    a, b = path.split('/'), pattern.split('/')
+    return len(a) == len(b) and all(fnmatch.fnmatchcase(x, y) for x, y in zip(a, b))
+
+
+def cd_commands(cmd, depth=0, ctx=None, seen=None):
     """The cd / pushd / popd words that start a command where this reader judges shell text: the neutral text and,
-    inside it, every substitution and every string a named shell runs (round 6, K2; "W=$(cd d && pwd)" is daily)."""
+    inside it, every substitution and every string a named shell runs (round 6, K2; "W=$(cd d && pwd)" is daily).
+    A substitution inside a double-quoted string a shell runs is reported twice, by this scan and by the string's
+    own: the string's copy is not counted again (round 8 f: counted twice it hid a cd the reader does not follow;
+    14-day replay: two equal "$(cd run && pwd -P)" at one level are two). Fewer starts = a cd word unsure."""
     if ctx is not None:
         ctx.tick()
     s = scan(cmd.replace('\\\n', ''), None)
     n = cd_starts(''.join(s.out).replace('\x04', ''))
     if depth < 8:
+        mine = {}
         for kind, text in s.code:
-            if kind in ('sub', 'force', 'shell', 'cshell', 'zshell', 'czshell'):
+            if kind in ('sub', 'force'):
+                if seen and seen.get(text, 0) > 0:  # already counted by the reader one level up
+                    seen[text] -= 1
+                    continue
+                mine[text] = mine.get(text, 0) + 1
                 n += cd_commands(text, depth + 1, ctx)
+        for kind, text in s.code:
+            if kind in ('shell', 'cshell', 'zshell', 'czshell'):
+                n += cd_commands(text, depth + 1, ctx, mine)
     return n
 
 
@@ -451,7 +502,7 @@ PLAIN.update({ord(QS): ' ', ord(EMPTY): None})
 def qmark(ch):
     """A quoted character in the neutral text: a space or separator never splits a word or a command; a quoted or
     escaped "~" is marked too (QT), the shell does not expand it (card fb884720)."""
-    if ch in SEPS or ch.isspace() or ch == '~':
+    if ch in SEPS or ch.isspace() or ch in '~<>':
         return chr(QBASE + ord(ch)) if ord(ch) < 128 else QS
     return ch
 
@@ -1149,6 +1200,8 @@ class Ctx:
         # exist when the hook runs, so it is read as the source path it will be (round 5b: "ln -s /usr/bin l; cd l;
         # cp git x" passed on main too).
         self.made_dirs = []
+        self.made_links = []        # round 8 (d): links into folders without shims, for ".."
+        self.made_links_full = False
         self.made_dirs_full = False
         self.note_cwd(cwd)
 
@@ -1163,6 +1216,15 @@ class Ctx:
         return any(d.startswith(r) or r.startswith(d) for d in SHIM_DIRS) and os.path.isdir(p)
 
     def note_made_dir(self, new, src):
+        if new and src is not None and not self.shim(src) and not self.holds_shims(src):
+            # round 8 (d): a link into a folder without shims: kept for ".." (physical), its own cap; past it a ".."
+            # is unknown (14-day replay: a loop linking every node_modules entry, no "..")
+            if (new, src) not in self.made_links:
+                if len(self.made_links) >= 64:
+                    self.made_links_full = True
+                else:
+                    self.made_links.append((new, src))
+            return
         if new and len(self.made_dirs) >= 64 and (new, src) not in self.made_dirs:
             self.set_cd_unknown()  # round 6, K1: full = unknown
             self.made_dirs_full = True
@@ -1175,19 +1237,13 @@ class Ctx:
     def via_made(self, p):
         """The path a path under a made folder will be: the source folder's path (a shim there counts), None if
         the source is unknown, else p itself."""
-        for md, src in self.made_dirs:
+        for md, src in self.made_dirs + self.made_links:
             if p == md or p.startswith(md.rstrip('/') + '/'):
                 if src is None:
                     return None
-                c = os.path.normpath(src + '/' + p[len(md):])
-                if self.shim(c) or self.holds_shims(c):
-                    return c
-        if self.made_dirs_full:  # round 6, K1: past the cap a path that does not exist yet may be under a made folder
-            try:
-                if not os.path.lexists(p):
-                    return None
-            except (OSError, ValueError):
-                return None
+                return os.path.normpath(src + '/' + p[len(md):])  # round 8 (d): any made folder, not only a shim one
+        if self.made_dirs_full:  # round 8 (d), K1: past the cap any path may have been replaced (mv, ln -sfn)
+            return None
         return p
 
     def note_cwd(self, p):
@@ -1381,6 +1437,8 @@ class Ctx:
         parts = p.split('/')
         if '..' not in parts:
             return self.via_made(os.path.normpath(p))
+        if self.made_links_full:  # round 8 (d): past the cap of links into other folders a ".." is not known
+            return None
         cur = '/' if p.startswith('/') else ''
         for part in parts:
             if part in ('', '.'):
@@ -1529,6 +1587,16 @@ class Ctx:
                 head = pt[:re.search(r'[*?\[]', pt).start()].rsplit('/', 1)[0] or '/'
                 if self.via_made(os.path.normpath(head)) is None:
                     return [None]
+        for k, pt in enumerate(list(pats)):  # round 8 (e): ".." before the glob part: resolved physically first
+            parts = pt.split('/')
+            gi = next((i for i, x in enumerate(parts) if re.search(r'[*?\[]', x)), len(parts))
+            if '..' in parts[gi:]:
+                return [None]
+            if '..' in parts[:gi]:
+                head = self.phys('/'.join(parts[:gi]) or '/')
+                if head is None:
+                    return [None]
+                pats[k] = head.rstrip('/') + '/' + '/'.join(parts[gi:])
         for pt in list(pats):
             for md, src in self.made_dirs:  # a glob under a made folder matches in its source folder
                 if pt.startswith(md.rstrip('/') + '/'):
@@ -1536,7 +1604,7 @@ class Ctx:
                         return [None]
                     pats.append(os.path.normpath(src) + '/' + pt[len(md.rstrip('/')) + 1:])
         try:
-            out = []
+            out = [m for m in self.made_shims for pt in pats if glob_part_match(m, pt)]  # round 8 (e)
             for pt in pats:
                 g = self.glob(pt)
                 if len(g) > GLOB_CAP:
@@ -2008,7 +2076,8 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
             r = code_judge(script, ctx, depth)
             if r:
                 return r, None
-        own |= {argi[k2] for k2 in range(end) if k2 not in code_at and k2 not in glued_at}  # options and their values
+        # options and their values ("sh -c" with no string: end is past the words)
+        own |= {argi[k2] for k2 in range(min(end, len(argi))) if k2 not in code_at and k2 not in glued_at}
         codes = [plain(args[k2]) for k2 in code_at if k2 < len(args)] + [plain(args[k2])[2:] for k2 in glued_at]
         if codes and not any(code_runs(c) or WRITE_ANY.search(QSTR.sub(' ', c)) or
                              (READB_RX.search(c) and (outs or later)) for c in codes):
@@ -2483,7 +2552,8 @@ def link_copy(name, args, ctx, xargs=None, ins=()):
             for p in ctx.sources(s_, link_base):
                 if p is not None and ctx.shim(p):
                     ctx.made_shims.add(os.path.join(dp, base(p)) if dest_is_dir else dp)
-                elif folders and (p is None or ctx.holds_shims(p)):
+                elif folders and (p is None or ctx.holds_shims(p) or (symbolic and not os.path.isfile(p))):
+                    # round 8 (d): every made link to a folder (or to a path that is not a file yet)
                     # a folder that reaches shims (round 5b): the new path, and the new path inside an existing
                     # folder, both read as the source (a folder made earlier in the command is not known here)
                     for new in (dp, os.path.join(dp, base(p) if p else '')):
