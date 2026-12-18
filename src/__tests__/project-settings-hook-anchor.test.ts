@@ -88,6 +88,7 @@ const EXPECTED: Record<string, string[]> = {
     'tmux-kill-gate.py', // card ad7edaec (Viktor 43117): no live tmux kill-server / agent session kill, every Bash call
     'proc-env-gate.py', // card b689393d (Klodel 55346): --env-only, no process environment printed (pgrep -l, ps E / e), every Bash call
     'git-token-argv-gate.py', // card c00ecd63 (Klodel 68912, 68984): no git extraheader key in the command text, every Bash call
+    'clt-installer-gate.py', // card efeedb88 (Klodel 69603): no unannounced Command Line Developer Tools installer window, every Bash call
     'zsh-trap-gate.py', // retro 2026-11-13 R6 (card cf287c2c): zsh traps + rm -r on a variable, every Bash call
     'prod-tree-write-gate.py', // card aa9363b8 (Klodel 47341): main agent log-only, except a skill-file write with no fresh .bak
   ],

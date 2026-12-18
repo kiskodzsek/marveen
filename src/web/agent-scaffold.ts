@@ -919,6 +919,7 @@ export function writeAgentSettingsFromProfile(name: string, profile: ProfileTemp
   if (agentGetsTmuxKillGate(name)) injectTmuxKillGate(existing)
   if (agentGetsProcEnvGate(name)) injectProcEnvGate(existing)
   if (agentGetsBigReadGate(name)) injectBigReadGate(existing)
+  if (agentGetsCltInstallerGate(name)) injectCltInstallerGate(existing)
   atomicWriteFileSync(settingsPath, JSON.stringify(existing, null, 2))
   // Card d4180ec8: no hook kill switch survives a spawn, in this file or the agent's other two (ensureNoHookKillSwitch).
   if (name !== MAIN_AGENT_ID) ensureNoHookKillSwitch(name)
@@ -2214,6 +2215,52 @@ export function ensureBigReadGate(name: string): boolean {
   if (hookEntriesSettled(settings, 'PreToolUse', 'big-read-gate.py', injectBigReadGate)) return false
   if (isUnsafeHookCommand(command)) return false
   injectBigReadGate(settings)
+  atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2))
+  return true
+}
+
+// Card efeedb88 (Klodel 69603; hibanapló 2026-12-18, Viktor): the CLT-installer gate. An agent shell never starts the
+// macOS "Install Command Line Developer Tools" dialog: no link or copy of a /usr/bin or /usr/libexec binary under
+// another name (an Xcode shim run under an unknown name asks to install the tools), no exec -a of a shim under another
+// name, no xcode-select --install, no softwareupdate install, no direct start of the installer. Message text and data
+// heredocs are not judged (the script header has the scan rules). The root CLAUDE.md allows an admin or installer window only when announced (ADMIN-ABLAK).
+// An accident guard, not a boundary (the script header lists what it does not see). Every sub-agent; the main agent
+// carries the same hook in the repo-shipped project settings.
+export function agentGetsCltInstallerGate(name: string): boolean {
+  return name !== MAIN_AGENT_ID
+}
+
+export function injectCltInstallerGate(existing: Record<string, unknown>): void {
+  const hooks = (existing.hooks && typeof existing.hooks === 'object'
+    ? existing.hooks
+    : (existing.hooks = {})) as Record<string, unknown>
+  const command = pythonHookCommand(join(PROJECT_ROOT, 'scripts', 'hooks', 'clt-installer-gate.py'))
+  // Registration guard: a /tmp or missing path must never enter shared settings.
+  if (isUnsafeHookCommand(command)) return
+  const entry = {
+    matcher: 'Bash',
+    hooks: [{ type: 'command', command, timeout: 10 }],
+  }
+  const prev = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : []
+  // One canonical entry: a prior one under another matcher or with a stale command is a gate that never fires.
+  hooks.PreToolUse = [
+    ...prev.filter((e) => !JSON.stringify(e).includes('clt-installer-gate.py')),
+    entry,
+  ]
+}
+
+// Idempotent migration for the running fleet (same shape as ensureKeychainReadGate). Returns true if written; a
+// settings file that is not there is not created (a never-spawned agent gets the hook on its first spawn).
+export function ensureCltInstallerGate(name: string): boolean {
+  if (!agentGetsCltInstallerGate(name)) return false
+  const settingsPath = agentSettingsPath(name)
+  if (!existsSync(settingsPath)) return false
+  let settings: Record<string, unknown> = {}
+  try { settings = JSON.parse(readRegularFileSync(settingsPath)) } catch { return false }
+  const command = pythonHookCommand(join(PROJECT_ROOT, 'scripts', 'hooks', 'clt-installer-gate.py'))
+  if (hookEntriesSettled(settings, 'PreToolUse', 'clt-installer-gate.py', injectCltInstallerGate)) return false
+  if (isUnsafeHookCommand(command)) return false
+  injectCltInstallerGate(settings)
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2))
   return true
 }

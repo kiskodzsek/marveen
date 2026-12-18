@@ -212,6 +212,9 @@ jobs:
       # TMUXKILLGATE1115 (card ad7edaec, Viktor 43117): no agent shell stops the LIVE tmux server or an agent's
       # session; TMUX_TMPDIR does not isolate, only -L/-S. Hermetic: commands are text only, no tmux call.
       - run: python3 -I scripts/hooks/tmux-kill-gate_test.py
+      # CLTGATE1218 (card efeedb88, Klodel 69603): no agent shell starts the Command Line Developer Tools installer
+      # (a renamed /usr/bin shim, xcode-select --install, softwareupdate install, the installer app). Commands are text only.
+      - run: python3 -I scripts/hooks/clt-installer-gate_test.py
       # PROCENVGATE1128 (card b689393d, Viktor 51181): no agent shell prints process environments (pgrep/pkill -l,
       # ps -E / BSD e) or the unfiltered full process list. Hermetic table + hook protocol; the env-marker ground truth
       # runs on macOS with node only (skipped on ubuntu).

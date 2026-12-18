@@ -1,0 +1,2390 @@
+#!/usr/bin/env python3
+"""clt-installer-gate.py -- PreToolUse(Bash): an agent shell never starts the macOS "Install Command Line Developer
+Tools" dialog (card efeedb88, Klodel 69603/69604; hibanapló 2026-12-18, Viktor).
+
+Why: the root CLAUDE.md allows an admin or installer window on the owner's Mac only when it is announced first (ADMIN-
+ABLAK CSAK BEJELENTVE, against phishing: an unannounced system window trains the owner to click "Install"). On
+2026-12-18 a measurement ran "ln -sf /usr/bin/git ./foo && ./foo --version": an Xcode shim picks its tool by the name it
+is run under, and for an unknown name it printed "requesting installation of command line developer tools" and the
+system installer dialog started (pid 85360). Viktor's own guard (agents/viktor/tools/shim-name-gate.py) covered one
+agent; this is the fleet's, built from it.
+
+Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
+command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
+the reader PROVES that the word stands in a data position or in a shape it fully understands; anything else with a
+trigger, an unknown runner or an unknown option included, is refused ("unproven", fail-closed).
+Round 3, after an independent probe (a fresh writer who did not see the tests): sh/bash/zsh -c anywhere in the options
+(-cx, -c -x; the command is the first operand), node -pe, perl -l/-0 with digits only, the stdin reader read with the
+same per-family option table (-o, --rcfile, ruby -E/-C, osascript -l, "| (sh)"); xcode-select and softwareupdate with an
+argument this reader cannot see ("$@", $F, $(..), xargs) are unproven; a runner word held in $X / ${X:-word} is judged;
+$(..) inside $((..)) and nested in an expanding heredoc runs; the output of a substitution run by eval, sh -c or as
+the command word is code; a decoder (base64 -d, xxd -r, gunzip, tr ..) piped into a shell or interpreter is unproven;
+raw file primitives (io.FileIO, os.open/read/write, File.new, perl open FH / print FH / readline, node fs, cpSync,
+getBuiltinModule, open() with a variable mode) are sinks; os.exec* under an import alias; JXA doShellScript is a shell
+call; PATH lookup by the mode bits (a sandbox that denies exec makes access() lie).
+
+What is refused (exit 2):
+  link_copy      a shim's bytes or a link to it under ANOTHER file name: ln, cp, ditto, rsync, install, link, mv, and
+                 cat/tee/dd/head/tail/pv/curl file:// into a file, a pipeline that carries the bytes into a file
+                 (cat shim | tee f), and in code symlink/link/copy*/FileUtils/Path.symlink_to (either argument
+                 order), an argument list naming a command, or a shim read as bytes (open rb, readFileSync,
+                 createReadStream ...) with any write, copy, pipe or stream in the same code. Options are read per tool
+                 from the local man pages (ln, cp, mv, install, ditto, openrsync): which letters take a value; an option
+                 the table does not know leaves the command unproven. The SOURCE decides, not its folder: is_shim()
+                 reads the file (a regular Mach-O file naming libxcselect.dylib). Paths are resolved against the
+                 payload's cwd, the command's own cd and VAR= / export (${VAR:-word} too), the environment, for-loop
+                 words (source and destination substituted together), brace lists, globs, $(which X) / $(command -v X)
+                 (looked up on PATH), find START -name PAT -exec .. {} (the matches), $(mktemp ..) (a new empty path).
+                 A relative symlink target is resolved against the link's own folder (a dangling link runs nothing).
+                 A partial copy (head/tail -c N, dd count= smaller than the file) is not a runnable shim. An unknown
+                 part ($(..), an unset variable, {} of xargs -I / find without -name) counts as a possible shim ONLY
+                 if the command also names a shim folder (/usr/bin, /usr/libexec, /usr), which / command -v / whence
+                 / type -p / xcrun, or runs from under /usr (Viktor 69744: else the daily find -exec cp {} and
+                 cp "$(ls ..)" would be refused).
+  rename         a shim run under another argv[0]: exec -a (an empty name too), exec -l and the "-" precommand (a
+                 leading dash), an EXPORTED zsh ARGV0 (a prefix assignment or export / typeset -x; bash and sh ignore
+                 it), bash hash -p, zsh hash name=path, a command word whose file is a shim of another name (GIT on a
+                 case-insensitive disk, a renamed link); in code os.exec*/os.spawn*/posix_spawn, executable=, node
+                 argv0, perl exec/system {..}, ruby exec/spawn/system/popen([path, name]) -- unless argv[0] is the
+                 shim's own name. A bare name counts when PATH finds a shim.
+  xcode_install  xcode-select --install (any case, -install, --inst..., $'..' escapes decoded).
+  swupdate       softwareupdate with an install flag (-i in a short cluster, --install).
+  installer      the installer app, its bundle id com.apple.dt.CommandLineTools.installondemand or its on-demand
+                 daemon started: open (-a, -b, path, glob, prefix of the name, a variable holding it), the
+                 Contents/MacOS binary, launchctl other than its read and stop verbs (asuser and submit: the command
+                 they run is judged), AppleScript/JXA/Cocoa tell / launch / run / activate / open application (id)
+                 "..", Application(".."), launchApplication.., a bundle-id lookup.
+  unproven       a trigger outside a proven position (see below).
+  unclosed       text the scan cannot close (a quote, heredoc or substitution) that holds a danger word.
+
+Proven positions. Shell: the data commands (echo, printf, grep, cat/head/tail without a copy, shasum, base64 and xxd
+encoding, ls, stat, file, otool, wc, find without -exec, which ...) whose output flows only into non-running sinks (no
+shell, interpreter, xargs, awk system(), decoder; sed and raw shim bytes into no file); git and gh (not alias, config,
+rebase/bisect/submodule exec forms, -c with "!"); the handlers above when they understood every word; a shim run under
+its own name; assignments, cd, for, export; the code argument of an interpreter (-c/-e, glued -c'..' too), which is
+judged as code (options read per interpreter family from its man page: python3, perl, ruby, node, sh/bash/zsh,
+osascript, php; the first operand ends them); the argv of such code when the code has no sink, no write, and no byte
+read into a redirect or pipe; a sed script and an awk program that runs no command (no system(), getline or single |); a
+script file's arguments (NOT MODELLED) after the runner check below. Heredoc and here-string bodies: an interpreter
+reading stdin judges them as code; a known data consumer (cat, tee, git, curl, a script file) reads them as data; any
+other consumer with a trigger in the body is refused. A process substitution read as a script (source <(..), bash <(..),
+sh < <(..), python3 <(..)) with a trigger inside is refused. Code: every trigger occurrence (a string or bare text
+naming a shim, the installer words) must lie inside a span a code rule proved: a same-name link or copy, an own-name
+exec, a byte read with no write in the code, a shell string judged as shell (system, popen, exec, perl/ruby backtick,
+qx, %x, a JavaScript template literal only as a shell call's argument), an argument list judged as a command, a
+print/len/stat/exists-like call, a quit-only tell or an "is running" test. os.chdir/process.chdir/Dir.chdir with a
+literal is followed. A comment naming a shim path counts as unproven.
+
+How the command is read: a quote-, comment- and heredoc-aware scan ($'..' decoded: \\xHH, octal, \\u, \\c; an empty
+quoted word kept as an argument), then pipelines of simple commands. Prefix words with their option arguments are
+skipped (sudo -u X, env -u X / -S str / -Sstr, nice -n N, xargs -I X, arch -arch X, repeat N, script [opts] file, exec
+-c, if/then/while/until/!/eval/builtin/command/noglob/coproc/time/caffeinate, sandbox-exec -f/-n/-p/-D X, perl -e 'alarm
+N; exec @ARGV', find -exec; a prefix by its path too). An unknown command word or a script file: each later word that
+could start a command (found on PATH, or a path to an executable file) is judged as one, three runner levels deep (16,
+6, 3 words); xcode-select, softwareupdate and the installer words in code that has a sink must lie in a proven span too.
+Allowed on purpose: quitting the dialog, pgrep/ps/grep of its name, xcode-select -p, launchctl print/kill/disable,
+open -R (reveal), reading or hashing a binary, a shim under its own name, a copy of a non-shim (/usr/bin/true,
+/bin/sleep), exec -a of a non-shim.
+Shims measured 2026-12-18 on the mini (macOS 27.0.1, files naming libxcselect.dylib): /usr/bin 107 of 923,
+/usr/libexec 3 of 397, /bin /sbin /usr/sbin 0; the marker at most at byte 21209. Not shims: a folder, socket or FIFO
+(never opened), a file the agent may not read, a OneDrive/iCloud dataless stub, a name too long to exist.
+Time: every path, PATH lookup, glob and copy decision is cached per command; past 1.5 s the command is refused
+("budget", fail-closed), under the hook's 10 s limit.
+
+NOT MODELLED (an accident guard, not a boundary: every agent runs as the same macOS user; the sandbox profile is the
+boundary for sandboxed agents, card 0031d482): a script file the command runs (python3 x.py, bash f.sh, a file written
+by cat <<X and run later) and what such a script reads on stdin, a variable holding a whole command (sh -c "$CMD",
+eval "$X"), names and paths built in code at run time (an f-string or template whose START is a code variable), an
+unknown part with no shim-folder / which hint (see link_copy), xcrun <unknown tool>, a link made by an earlier Bash
+call and run later, archive tools (tar, pax, cpio, ditto -c/-x), nesting deeper than 6 code contexts, a runner chain
+deeper than 3 levels (a script that runs a script that runs a script ...; each level's command words are judged).
+Code with no sink (nothing that can run, link, copy, open an app or read bytes: SINK_RX, READB_RX) is data: its
+strings are not checked; every sink keeps the proven-position check.
+Deny log: store/clt-installer-gate/deny.jsonl (time, rule, sha256 of the command; never the command). A malformed
+payload passes (as the other Bash gates); an error inside the gate refuses (fail-closed).
+Test: scripts/hooks/clt-installer-gate_test.py
+"""
+import bisect
+import errno
+import glob as globmod
+import hashlib
+import json
+import os
+import re
+import shlex
+import stat
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+STATE = os.path.join(ROOT, 'store', 'clt-installer-gate')
+DENY_LOG = os.path.join(STATE, 'deny.jsonl')
+MAX_DEPTH = 6
+QS = '\x01'      # a quoted space or separator after the scan (non-ASCII ones): never splits a word or a command
+QBASE = 0xE000   # a quoted ASCII space or separator c is chr(QBASE + ord(c)): kept in its word, restored by plain()
+QRX = re.compile('[\x01\ue000-\ue07f]')
+UNK = '\x02'     # a substitution's value inside a word: unknown
+MKT = '\x03'     # $(mktemp ...): a path that did not exist before this command, so it holds no shim
+EMPTY = '\x04'   # an empty quoted word ('' or ""): a real, empty argument
+WHL, WHR = '\x05', '\x06'  # $(which NAME): the PATH lookup of NAME
+MKTEMP_RX = re.compile(r'\s*(?:/usr/bin/)?mktemp(?:\s|$)')
+WHICH_RX = re.compile(r'^\s*(?:(?:/usr/bin/)?which|command\s+-[vV]|type\s+-[pP]|whence\s+-p|(?:/usr/bin/)?xcrun\s+'
+                      r'(?:-f|--find))\s+([\w.+-]{1,100})\s*$')
+SEPS = set(';&|()`\n')
+
+SHIM_MARK = b'libxcselect.dylib'
+SHIM_DIRS = ('/usr/bin/', '/usr/libexec/')  # where shims were measured (see the docstring); only for unknown parts
+SHIM_READ = 1 << 20
+SF_DATALESS = 0x40000000  # sys/stat.h
+MACHO_MAGIC = {bytes.fromhex(h) for h in ('cafebabe', 'cafebabf', 'feedface', 'feedfacf', 'cefaedfe', 'cffaedfe',
+                                                 'bebafeca', 'bfbafeca')}
+# the trigger words (Viktor 69744): the installer's name and id, xcode-select, softwareupdate
+INST_WORD = re.compile(r'(?i)xcode-select|softwareupdate|installondemand|commandlinetools|command\s+line\s+developer\s+'
+                       r'tools')
+SHIM_ABS = re.compile(r'/usr/+(?:bin|libexec)/+[\w.+-]{1,100}')
+# a hint that an unknown part may be a shim: a shim folder, a PATH lookup, xcrun, or the installer words
+HINT_RX = re.compile(r'(?i)(?:^|[^\w])usr(?:/+(?:bin|libexec)|/*(?=[\s;&|)<>]|$))|libexec|\b(?:which|whence|xcrun|'
+                     r'xcode-select)\b|command\s+-[vV]|type\s+-[pPa]|commandlinetools|installondemand|command\s+line\s+'
+                     r'developer')
+RENAME_TEXT = re.compile(r'\bexec\s+(?:-\w+\s+)*-\w*[al]\b|\bARGV0=|\bargv0\b|\bhash\s+-p\b|\bexecutable\s*=|^\s*-\s+\w')
+
+
+def is_shim(path):
+    """True if the file is an Xcode shim: a regular Mach-O file that names libxcselect.dylib. A missing file is not one
+    (nothing to run); a folder, a socket or a FIFO is not one (and a FIFO is never opened: that would hang the hook);
+    a file this process may not read is not one either: the hook runs in the agent's own process tree (same user,
+    same sandbox profile), so the command cannot read or copy it either, and the shims sit in world-readable folders.
+    A text file that only quotes the marker (this gate, its tests) is not one: the Mach-O magic comes first. A name
+    too long to exist or a symlink loop is not one. Any other error counts as one (fail-closed)."""
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        with open(path, 'rb') as f:
+            if f.read(4) not in MACHO_MAGIC:
+                return False
+            head = f.read(SHIM_READ)
+        return SHIM_MARK in head
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError, PermissionError, ValueError):
+        return False  # ValueError: a NUL in the name (no such file can exist)
+    except OSError as e:
+        if e.errno in (errno.ENAMETOOLONG, errno.ELOOP):
+            return False
+        # a cloud stub (OneDrive / iCloud dataless file: the read fails with EDEADLK until it is downloaded) is not a
+        # shim: the shims live on the sealed system volume, never dataless
+        try:
+            if getattr(os.stat(path), 'st_flags', 0) & SF_DATALESS:
+                return False
+        except OSError:
+            pass
+        return True
+
+
+def which(name, path_var):
+    for d in (path_var or '/usr/bin:/bin:/usr/sbin:/sbin').split(':'):
+        p = os.path.join(d or '.', name)
+        try:  # the mode bits, not access(X_OK): a sandbox profile that denies exec makes access() say no (measured
+            st = os.stat(p)  # 2026-12-18 under kc-v6: /usr/bin/open), while an unsandboxed agent runs the file
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and st.st_mode & 0o111:
+            return p
+    return None
+
+
+def base(path):
+    return path.rstrip('/').rsplit('/', 1)[-1]
+
+
+REAL_BASE = {}
+
+
+def real_base(p):
+    if p not in REAL_BASE:
+        REAL_BASE[p] = _real_base(p)
+    return REAL_BASE[p]
+
+
+def _real_base(p):
+    """The file name the program really has: symlinks resolved, and the directory entry's own spelling (a case-
+    insensitive disk opens /usr/bin/GIT as git, and the shim then sees "GIT")."""
+    try:
+        r = os.path.realpath(p)
+    except (OSError, ValueError):
+        r = p
+    b = base(r)
+    if b != b.lower():
+        try:
+            for e in os.listdir(os.path.dirname(r) or '/'):
+                if e.lower() == b.lower():
+                    return e
+        except (OSError, ValueError):
+            pass
+    return b
+
+
+PLAIN = {QBASE + i: chr(i) for i in range(128)}
+PLAIN.update({ord(QS): ' ', ord(EMPTY): None})
+
+
+def qmark(ch):
+    """A quoted character in the neutral text: a space or separator never splits a word or a command."""
+    if ch in SEPS or ch.isspace():
+        return chr(QBASE + ord(ch)) if ord(ch) < 128 else QS
+    return ch
+
+
+def plain(tok):
+    return tok.translate(PLAIN)
+
+
+def words(text):
+    """Words for a name check: a quoted space splits too (the old stdin-reader reading)."""
+    return plain(text).split()
+
+
+def tokens(text):
+    """Shell words: a quoted space or separator (QS) stays inside its word."""
+    return [t.replace(EMPTY, '') or EMPTY for t in text.split()]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# $'..' escapes
+# ---------------------------------------------------------------------------------------------------------------
+ANSI = {'n': '\n', 't': '\t', '\\': '\\', "'": "'", '"': '"', 'e': '\x1b', 'E': '\x1b', 'a': '\a', 'r': '\r',
+        'b': '\b', 'f': '\f', 'v': '\v', '?': '?'}
+
+
+def ansi_escape(s, j):
+    """s[j] is a backslash inside $'..': (the decoded text, the index of the last character used). bash and zsh:
+    \\xHH (1-2 digits), \\NNN octal (1-3), \\uHHHH, \\UHHHHHHHH, \\cX."""
+    c = s[j + 1]
+    m, radix, off = None, 16, 2
+    if c == 'x':
+        m = re.match(r'[0-9a-fA-F]{1,2}', s[j + 2:j + 4])
+    elif c == 'u':
+        m = re.match(r'[0-9a-fA-F]{1,4}', s[j + 2:j + 6])
+    elif c == 'U':
+        m = re.match(r'[0-9a-fA-F]{1,8}', s[j + 2:j + 10])
+    elif c in '01234567':
+        m, radix, off = re.match(r'[0-7]{1,3}', s[j + 1:j + 4]), 8, 1
+    elif c == 'c' and j + 2 < len(s):
+        return chr(ord(s[j + 2]) & 0x1f), j + 2
+    if m:
+        try:
+            ch = chr(int(m.group(0), radix))
+        except (ValueError, OverflowError):
+            ch = ''
+        return ch, j + off + len(m.group(0)) - 1
+    return ANSI.get(c, c), j + 1
+
+
+def decode_ansi(body):
+    out, j, n = [], 0, len(body)
+    while j < n:
+        if body[j] == '\\' and j + 1 < n:
+            ch, j = ansi_escape(body, j)
+            out.append(ch)
+        else:
+            out.append(body[j])
+        j += 1
+    return ''.join(out)
+
+
+def hint_text(cmd):
+    t = re.sub(r"\$'((?:\\.|[^'\\])*)'", lambda m: decode_ansi(m.group(1)), cmd)
+    return re.sub(r'[\\\'"]', '', t)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# prefix words (shared by the stdin-reader check and the simple-command check)
+# ---------------------------------------------------------------------------------------------------------------
+PREFIX_OPTS = {
+    'sudo': {'-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T', '-U', '-r', '-t'},
+    'env': {'-u', '-P', '-C'},
+    'nice': {'-n'},
+    'caffeinate': {'-t', '-w'},
+    'xargs': {'-I', '-J', '-L', '-n', '-P', '-s', '-E', '-R', '-S', '-d', '-a'},
+    'doas': {'-u'},
+    'exec': set(),
+    'arch': {'-arch', '-d', '-e'},  # arch(1): -arch arch_name, -d envname, -e envname=value
+    'script': {'-t', '-T'},          # script(1): [-aeFkqr] [-t time] [file [command ...]]
+    'sandbox-exec': {'-f', '-n', '-p', '-D'},  # sandbox-exec(1): [-f file] [-n name] [-p string] [-D k=v] command
+}
+# perl -e 'alarm N; exec @ARGV' (a timeout runner): the words after the code are the command, argv[0] unchanged
+PERL_EXEC_ARGV = re.compile(r'^\s*(?:alarm\s*\(?\s*\d+\s*\)?\s*;\s*)?exec\s*\(?\s*@ARGV\s*\)?\s*;?\s*$')
+PREFIX_PLAIN = {'timeout', 'gtimeout', 'nohup', 'time', 'command', 'builtin', 'noglob', 'nocorrect', 'coproc',
+                'eval', 'stdbuf', 'unbuffer', 'chronic', 'then', 'else', 'elif', 'do', 'if', 'while', 'until', '!',
+                '{', '}', 'done', 'fi', 'esac', 'in', 'repeat'}
+REDIR_RX = re.compile(r'^(\d*|&)(&>>|&>|>&|<&|>>|>\||<>|>|<)(.*)$')
+
+
+def is_redir(t):
+    m = REDIR_RX.match(t)
+    return bool(m and (m.group(1) or t[0] in '<>&'))
+
+
+def skip_prefix(toks, on_env_s=None):
+    """Index of the command word after prefix words, their option arguments, assignments and redirections.
+    Returns (index, assignments, redirections, xargs): xargs is None, 'append' (names appended) or 'replace' (-I/-J)."""
+    i, assigns, redirs, xargs = 0, {}, [], None
+    while i < len(toks):
+        t = toks[i]
+        lt = plain(t).lower()
+        if '/' in lt and base(lt) in PREFIX_OPTS.keys() | {'timeout', 'gtimeout', 'nohup', 'time', 'stdbuf'}:
+            lt = base(lt)  # /usr/bin/env, /usr/bin/sandbox-exec ...: the same prefix by its path
+        if re.match(r'^(?:.*/)?perl[\d.]*$', lt) and i + 2 < len(toks) and toks[i + 1] == '-e' \
+                and PERL_EXEC_ARGV.match(plain(toks[i + 2])):
+            i += 3
+            continue
+        m = REDIR_RX.match(t)
+        if m and (m.group(1) or t[0] in '<>&'):
+            target = m.group(3)
+            if not target and i + 1 < len(toks):
+                i += 1
+                target = toks[i]
+            redirs.append((m.group(2), target))
+            i += 1
+            continue
+        a = re.match(r'^([A-Za-z_]\w*)=(.*)$', t)
+        if a:
+            assigns[a.group(1)] = a.group(2)
+            i += 1
+            continue
+        if lt == 'exec':
+            opts = []
+            k = i + 1
+            while k < len(toks) and toks[k].startswith('-') and toks[k] != '-':
+                opts.append(toks[k])
+                k += 1
+            if any('a' in o[1:] or 'l' in o[1:] for o in opts):
+                break  # exec -a / -l: the command itself (rename check)
+            i = k
+            continue
+        if lt in PREFIX_OPTS or lt in PREFIX_PLAIN:
+            opts = PREFIX_OPTS.get(lt, set())
+            if lt == 'xargs':
+                xargs = xargs or 'append'
+            i += 1
+            while i < len(toks) and toks[i].startswith('-') and toks[i] != '-':
+                o = toks[i]
+                if lt == 'env' and o.startswith('-S'):
+                    val = o[2:] if len(o) > 2 else (toks[i + 1] if i + 1 < len(toks) else '')
+                    if on_env_s:
+                        on_env_s(val)
+                    i += 1 if len(o) > 2 else 2
+                    continue
+                if lt == 'xargs' and (o[:2] in ('-I', '-J')):
+                    xargs = 'replace'
+                    i += 1 if len(o) > 2 else 2
+                    continue
+                i += 2 if o in opts else 1
+            if lt in ('timeout', 'gtimeout', 'nice', 'repeat') and i < len(toks) and re.match(r'^-?\d', toks[i]):
+                i += 1
+            if lt == 'script' and i < len(toks):
+                i += 1  # the typescript file; the command follows
+            continue
+        break
+    return i, assigns, redirs, xargs
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# scan: quotes, comments, heredocs, here-strings, substitutions
+# ---------------------------------------------------------------------------------------------------------------
+CODE_OPT_RX = re.compile(r'^(?:-[A-Za-z]*[ceEp]|--eval|--print|--command)$')
+GLUED_CODE_RX = re.compile(r'^-[A-Za-z]*[ceE](?=.)')
+CODE_ARG_RX = re.compile(r'(?:^|[\s;&|(`])(?:(?:-[A-Za-z]*[ceEp](?:\s+--)?|--eval|--print|--command|eval)\s+|'
+                         r'-[A-Za-z]*[ceE]|--(?:eval|print|command)=)$')
+INTERP_RX = re.compile(r'^(?:(?:ba|z|da|k|c|tc|fi)?sh|python[\d.]*|node|deno|bun|ruby|perl[\d.]*|php|osascript|swift|'
+                       r'pwsh|tclsh|lua|irb)$')
+SHELL_RX = re.compile(r'^(?:(?:ba|z|da|k)?sh)$')
+OPT_ARG_INTERP = {'-X', '-W', '-m', '-O', '-r', '--require', '-I', '-x', '-l'}
+STDIN_PATHS = ('-', '/dev/stdin', '/dev/fd/0')
+
+
+def stdin_reader(segment):
+    """Who reads stdin of this simple command as code: 'shell', 'zshell', 'code' or None (data)."""
+    toks = words(segment)
+    while toks and toks[0] in ('&',):
+        toks = toks[1:]  # "|&"
+    while toks and toks[0] in ('(', '{', '((', '!'):
+        toks = toks[1:]
+    toks = [t for t in (re.sub(r'^\(+|\)+$', '', t) for t in toks) if t not in ('', '}')]  # "| (sh)", "| { sh; }"
+    i = skip_prefix(toks)[0]
+    if i >= len(toks):
+        return None
+    name = base(toks[i]).lower()
+    if name in ('source', '.'):
+        rest = [t for t in toks[i + 1:] if not is_redir(t)]
+        return 'zshell' if rest and rest[0] in STDIN_PATHS else None
+    if not INTERP_RX.match(name):
+        return None
+    args, from_file, skip = [], False, False
+    for t in toks[i + 1:]:
+        if skip:
+            skip = False
+            continue
+        m = REDIR_RX.match(t)
+        if m and (m.group(1) or t[0] in '<>&'):
+            if m.group(2) in ('<', '<>'):
+                from_file = True  # stdin from a file: read as code (fail-closed)
+            skip = not m.group(3)
+            continue
+        if t in (';', '&&', '||', '&'):
+            break
+        args.append(t)
+    code_at, glued_at, end = interp_opts(name, args)
+    stdin_flag = SHELL_RX.match(name) and any(re.match(r'^-[A-Za-z]*s', a) for a in args[:end])
+    if not from_file and not stdin_flag and (code_at or glued_at or (end < len(args) and args[end] not in STDIN_PATHS)):
+        return None  # code given as an argument, or a script file: stdin is its data
+    if SHELL_RX.match(name):
+        return 'zshell' if name == 'zsh' else 'shell'
+    return 'code'
+
+
+def seg_interp(segment):
+    """Whose -c/-e argument this is: 'shell' / 'zshell' (bash -c, zsh -c, eval, find -exec sh -c), 'osa' (osascript:
+    its -e lines are one script), 'code' (python3 -c, node -e ...) or None (grep -c, git commit -e: not code). The
+    last interpreter word before the option wins."""
+    kind = None
+    for t in words(segment):
+        b = base(t).lower()
+        if b == 'eval':
+            kind = 'zshell'
+        elif SHELL_RX.match(b):
+            kind = 'zshell' if b == 'zsh' else 'shell'
+        elif b == 'osascript':
+            kind = 'osa'
+        elif INTERP_RX.match(b):
+            kind = 'code'
+    return kind
+
+
+def heredoc_skip(cmd, k, n):
+    """At '<<' (k): the index after the heredoc body this operator opens, measured from the end of its line."""
+    m = re.match(r'<<(-?)\s*(?:\'([^\']*)\'|"([^"]*)"|\\?([^\s;&|<>()\'"]+))', cmd[k:])
+    if not m:
+        return None
+    tag = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else m.group(4)
+    if tag.isdigit():
+        return None
+    e = cmd.find('\n', k)
+    if e < 0:
+        return n
+    p = e + 1
+    while p < n:
+        q = cmd.find('\n', p)
+        q = n if q < 0 else q
+        ln = cmd[p:q]
+        if (ln.lstrip('\t') if m.group(1) else ln) == tag:
+            return q
+        p = q + 1
+    return n
+
+
+def find_close(cmd, k, n, closer=')'):
+    """Index of the ')' closing a '$(' (or the '`' closing a backtick) whose body starts at k; quote-, comment- and
+    heredoc-aware; n if not closed."""
+    depth, q = 1, None
+    word = True
+    while k < n:
+        ch = cmd[k]
+        if q:
+            if ch == '\\' and q == '"':
+                k += 2
+                continue
+            if ch == q:
+                q = None
+        elif closer == '`' and ch == '`':
+            return k
+        elif ch in '\'"':
+            q = ch
+        elif ch == '\\':
+            k += 2
+            continue
+        elif ch == '#' and word:
+            e = cmd.find('\n', k)
+            k = n if e < 0 else e
+            continue
+        elif cmd.startswith('<<', k) and not cmd.startswith('<<<', k):
+            e = heredoc_skip(cmd, k, n)
+            if e is not None:
+                # the rest of the operator's line still counts (a ')' after <<EOF on the same line closes)
+                line_end = cmd.find('\n', k)
+                line_end = n if line_end < 0 else line_end
+                seg_close = cmd.find(')', k, line_end) if closer == ')' else -1
+                if seg_close >= 0 and depth == 1:
+                    return seg_close
+                k = e
+                continue
+        elif closer == ')' and ch == '(':
+            depth += 1
+        elif closer == ')' and ch == ')':
+            depth -= 1
+            if depth == 0:
+                return k
+        word = ch.isspace() or ch in ';&|('
+        k += 1
+    return n
+
+
+def read_word(cmd, k, n):
+    """The value of the shell word starting at k (quotes, $'..' and backslashes resolved), and its end."""
+    buf = []
+    while k < n:
+        ch = cmd[k]
+        if ch.isspace() or ch in ';&|()<>':
+            break
+        if ch == '\\' and k + 1 < n:
+            buf.append(cmd[k + 1])
+            k += 2
+            continue
+        if ch == '$' and k + 1 < n and cmd[k + 1] == "'":
+            e = k + 2
+            while e < n and cmd[e] != "'":
+                e += 2 if cmd[e] == '\\' else 1
+            buf.append(decode_ansi(cmd[k + 2:min(e, n)]))
+            k = e + 1
+            continue
+        if ch in '\'"':
+            e = k + 1
+            while e < n and cmd[e] != ch:
+                e += 2 if (ch == '"' and cmd[e] == '\\') else 1
+            buf.append(cmd[k + 1:min(e, n)])
+            k = e + 1
+            continue
+        buf.append(ch)
+        k += 1
+    return ''.join(buf), k
+
+
+RUNPOS_RX = re.compile(r'^\s*(?:(?:eval|exec|command|builtin|nohup|time|sudo|env|xargs|then|do|if|while|!)\s+)*$')
+
+
+def nested_substs(text, s):
+    """The $(..) and `..` bodies in text (an arithmetic expansion, an expanding heredoc body), nesting-aware."""
+    found, k, n = [], 0, len(text)
+    while k < n:
+        if text.startswith('$((', k):
+            k += 3
+            continue
+        if text.startswith('$(', k) or text[k] == '`':
+            closer = ')' if text[k] == '$' else '`'
+            b = k + (2 if closer == ')' else 1)
+            e = find_close(text, b, n, closer)
+            if e >= n:
+                s.unclosed.append(text[k:])
+            found.append(text[b:e])
+            k = e + 1
+            continue
+        k += 1
+    return found
+
+
+class Scan:
+    def __init__(self):
+        self.out = []          # the neutral text
+        self.code = []         # (kind, text): 'cshell'/'czshell' (a shell's -c argument), 'shell'/'zshell', 'code',
+        #                        'force' (heredocs too)
+        self.unclosed = []     # raw text the scan could not close
+        self.quoted = []       # (line number, raw quoted text) for the pipe-into-a-shell rule
+        self.bodies = []       # (segment, body) heredoc / here-string bodies read as data by their command
+        self.procsubst = []    # (segment, inner, '<' or '>')
+
+
+def scan(cmd, force_heredoc=None):
+    s = Scan()
+    out = s.out
+    pending = []
+    i, n, line_start, line_no = 0, len(cmd), 0, 0
+    word_start = True
+    seg_start = 0
+
+    def tail():
+        return ''.join(out[max(line_start, len(out) - 64):])
+
+    def subst(start, closer):
+        body0 = start + (2 if closer == ')' else 1)
+        k = find_close(cmd, body0, n, closer)
+        if k >= n:
+            s.unclosed.append(cmd[start:])
+        return k, cmd[body0:k]
+
+    def sub_mark(inner):
+        if MKTEMP_RX.match(inner):
+            return MKT
+        w = WHICH_RX.match(inner)
+        return WHL + w.group(1) + WHR if w else UNK
+
+    while i < n:
+        c = cmd[i]
+        ansi = c == '$' and i + 1 < n and cmd[i + 1] == "'"
+        if c in '\'"' or ansi:
+            if ansi:
+                i += 1
+            q, j, buf = cmd[i], i + 1, []
+            interp = seg_interp(''.join(out[seg_start:])) if CODE_ARG_RX.search(tail()) else None
+            is_code = interp is not None
+            closed = False
+            while j < n:
+                ch = cmd[j]
+                if ch == q:
+                    closed = True
+                    break
+                if ansi and ch == '\\' and j + 1 < n:
+                    dec, j = ansi_escape(cmd, j)
+                    for ch in dec:
+                        buf.append(ch)
+                        out.append(qmark(ch))
+                elif q == '"' and ch == '\\' and j + 1 < n and cmd[j + 1] in '"\\$`\n':
+                    j += 1
+                    ch = cmd[j]
+                    buf.append(ch)
+                    out.append(qmark(ch))
+                elif q == '"' and (cmd.startswith('$(', j) or ch == '`'):
+                    k, inner = subst(j, ')' if ch == '$' else '`')
+                    s.code.append(('force' if is_code else 'sub', inner))
+                    if is_code and interp != 'code':
+                        s.code.append(('runout', inner))  # eval "$(..)", sh -c "$(..)": the output runs
+                    buf.append(cmd[j:k + 1])
+                    out.append(sub_mark(inner))
+                    j = k
+                else:
+                    buf.append(ch)
+                    out.append(qmark(ch))
+                j += 1
+            raw = ''.join(buf)
+            if not closed:
+                s.unclosed.append(cmd[i:])
+            elif not raw:
+                out.append(EMPTY)
+            if is_code and interp != 'osa':
+                s.code.append(({'shell': 'cshell', 'zshell': 'czshell'}.get(interp, 'code'), raw))
+            s.quoted.append((line_no, raw))
+            i = j + 1
+            word_start = False
+            continue
+        if c == '\\' and i + 1 < n:
+            ch = cmd[i + 1]
+            out.append(qmark(ch))
+            i += 2
+            word_start = False
+            continue
+        if c == '#' and word_start:
+            k = cmd.find('\n', i)
+            i = n if k < 0 else k
+            continue
+        if cmd.startswith('$((', i):  # arithmetic: no heredoc, no command of its own; a $(..) / `..` inside runs
+            k = find_close(cmd, i + 2, n)
+            if k >= n:
+                s.unclosed.append(cmd[i:])
+            s.code += [('sub', t) for t in nested_substs(cmd[i + 3:k - 1], s)]
+            i = n if k >= n else k + 1
+            out.append(UNK)
+            word_start = False
+            continue
+        if cmd.startswith('$(', i) or c == '`':
+            k, inner = subst(i, ')' if c == '$' else '`')
+            s.code.append(('force' if force_heredoc else 'sub', inner))
+            if RUNPOS_RX.search(''.join(out[seg_start:])):
+                s.code.append(('runout', inner))  # $(..) as the command word, eval $(..): the output runs
+            out.append(sub_mark(inner))
+            i = k + 1
+            word_start = False
+            continue
+        if c in '<>' and i + 1 < n and cmd[i + 1] == '(':  # process substitution
+            k, inner = subst(i, ')')
+            s.code.append(('sub', inner))
+            s.procsubst.append((''.join(out[seg_start:]), inner, c))
+            out.append(UNK)
+            i = k + 1
+            word_start = False
+            continue
+        if cmd.startswith('<<<', i):
+            seg = ''.join(out[seg_start:])
+            reader = stdin_reader(seg)
+            k = i + 3
+            while k < n and cmd[k] in ' \t':
+                k += 1
+            word = read_word(cmd, k, n)[0]
+            if reader:
+                s.code.append((reader, word))
+            else:
+                s.bodies.append((seg, word))
+            out.append(' ')
+            i += 3
+            continue
+        if cmd.startswith('<<', i):
+            m = re.match(r'<<(-?)\s*(?:\'([^\']*)\'|"([^"]*)"|\\?([^\s;&|<>()\'"]+))', cmd[i:])
+            if m:
+                tag = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else m.group(4)
+                if not tag.isdigit():
+                    seg = ''.join(out[seg_start:])
+                    reader = force_heredoc or stdin_reader(seg)
+                    if not reader:  # cat <<X | bash: the reader stands after the operator, in the pipe
+                        e = cmd.find('\n', i)
+                        rest = cmd[i + m.end():n if e < 0 else e]
+                        for st in re.split(r'(?<![|>])\|(?!\|)', rest)[1:]:
+                            reader = reader or stdin_reader(st)
+                    pending.append((bool(m.group(1)), tag, m.group(4) is not None and cmd[i + 2:i + m.end()].find('\\') < 0,
+                                    reader, seg))
+                    out.append(' ')
+                    i += m.end()
+                    continue
+        if c == '\n':
+            out.append('\n')
+            i += 1
+            line_no += 1
+            for dash, tag, expands, reader, seg in pending:
+                body, found = [], False
+                while i < n:
+                    k = cmd.find('\n', i)
+                    k = n if k < 0 else k
+                    ln = cmd[i:k]
+                    i = k + 1
+                    if (ln.lstrip('\t') if dash else ln) == tag:
+                        found = True
+                        break
+                    body.append(ln)
+                text = '\n'.join(body)
+                if not found:
+                    s.unclosed.append(text)
+                if reader:
+                    s.code.append((reader, text))
+                else:
+                    s.bodies.append((seg, text))
+                    if expands:  # an unquoted tag: $(...) and `...` in the body run (nested parens too)
+                        s.code += [('sub', t) for t in nested_substs(text, s)]
+            pending = []
+            line_start = seg_start = len(out)
+            word_start = True
+            continue
+        out.append(c)
+        if c in ';|(`' or (c == '&' and not (i > 0 and cmd[i - 1] in '<>') and not cmd.startswith('&>', i)):
+            seg_start = len(out)  # a redirection's & (2>&1, &>f, >&2) does not start a new command
+        word_start = c.isspace() or c in SEPS or c in '{}!'
+        i += 1
+    return s
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# tables
+# ---------------------------------------------------------------------------------------------------------------
+LINKERS = {'ln', 'gln', 'zf_ln', 'cp', 'gcp', 'ditto', 'rsync', 'install', 'ginstall', 'link', 'clonefile', 'mv'}
+# per tool, from the local man pages (2026-12-18): (letters without a value, letters taking a value, long options
+# without a value, long options taking a value). ln/cp/mv/install/link use getopt: options end at the first operand.
+RSYNC_LONG = {'--archive', '--append', '--backup', '--blocking-io', '--cache', '--no-cache', '--checksum', '--compress',
+              '--copy-links', '--copy-unsafe-links', '--copy-dirlinks', '--cvs-exclude', '--del', '--delete',
+              '--delay-updates', '--delete-before', '--delete-during', '--delete-delay', '--delete-after',
+              '--delete-excluded', '--dirs', '--extended-attributes', '--executability', '--force', '--ignore-errors',
+              '--fuzzy', '--ignore-existing', '--ignore-non-existing', '--existing', '--ignore-times', '--devices',
+              '--group', '--hard-links', '--human-readable', '--help', '--links', '--inplace', '--keep-dirlinks',
+              '--list-only', '--dry-run', '--no-motd', '--numeric-ids', '--omit-dir-times', '--owner', '--perms',
+              '--partial', '--prune-empty-dirs', '--quiet', '--progress', '--recursive', '--remove-source-files',
+              '--relative', '--no-implied-dirs', '--size-only', '--safe-links', '--sparse', '--specials', '--stats',
+              '--super', '--times', '--update', '--verbose', '--one-file-system', '--version', '--whole-file',
+              '--no-detach'}
+RSYNC_LONG_ARG = {'--address', '--backup-dir', '--block-size', '--bwlimit', '--checksum-seed', '--chmod',
+                  '--compare-dest', '--compress-level', '--contimeout', '--copy-dest', '--exclude', '--exclude-from',
+                  '--filter', '--include', '--include-from', '--rsh', '--link-dest', '--log-file',
+                  '--log-file-format', '--max-delete', '--max-size', '--min-size', '--modify-window', '--partial-dir',
+                  '--password-file', '--port', '--protocol', '--read-batch', '--rsync-path', '--sockopts', '--suffix',
+                  '--temp-dir', '--timeout', '--only-write-batch', '--write-batch', '--config'}
+DITTO_LONG = {'--help', '--keepParent', '--rsrc', '--norsrc', '--extattr', '--noextattr', '--qtn', '--noqtn', '--acl',
+              '--noacl', '--nocache', '--hfsCompression', '--nohfsCompression', '--preserveHFSCompression',
+              '--nopreserveHFSCompression', '--sequesterRsrc', '--password', '--persistRootless',
+              '--nopersistRootless', '--nonAtomicCopies', '--segmentLargeFiles', '--keepBinaries'}
+LINK_TOOLS = {
+    'ln': ('LPsFfiwhnv', '', set(), set(), True),
+    'link': ('', '', set(), set(), True),
+    'zf_ln': ('dfhins', '', set(), set(), True),
+    'cp': ('RHLPfinaclNpSsvXx', '', set(), set(), True),
+    'mv': ('finhv', '', set(), set(), True),
+    'install': ('bCcpSsUvd', 'BDfghlMmoT', set(), set(), True),
+    'ditto': ('vVXczjkxh', '', DITTO_LONG, {'--arch', '--bom', '--zlibCompressionLevel', '--keepBinariesList'}, False),
+    'rsync': ('abcLkCDdEFgHhlnOoPpmqrRSWtuvxVyIKz', 'BefT', RSYNC_LONG, RSYNC_LONG_ARG, False),
+}
+GENERIC_OPT_ARG = {'-m', '-o', '-g', '-S', '-B', '-e', '-T', '--rsh', '--chmod', '--chown', '--exclude', '--suffix',
+                   '--include', '--filter'}
+WRITER_OPT_ARG = {'-n', '-c', '-b', '-H', '-d', '-X', '-u', '-A', '-e', '-w', '-r', '-m', '-K', '--lines', '--bytes'}
+WRITERS = {'cat', 'gcat', 'tee', 'head', 'tail', 'dd', 'curl', 'pv'}   # what they print or write is the source's bytes
+APP = 'install command line developer tools'
+NOT_FILES = {'/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty', '/dev/fd/1', '/dev/fd/2'}
+BID = 'com.apple.dt.commandlinetools'
+LCTL_SAFE = {'print', 'list', 'blame', 'dumpstate', 'print-disabled', 'print-cache', 'error', 'help', 'version',
+             'procinfo', 'hostinfo', 'resolveport', 'examine', 'managerpid', 'manageruid', 'managername', 'limit',
+             'kill', 'disable', 'stop', 'remove', 'bootout', 'unload'}  # none of these starts a job
+XCS_SAFE = {'-p', '--print-path', '-v', '--version', '-h', '--help', '-r', '--reset', '-s', '--switch'}
+SWU_SAFE = {'-l', '--list', '--list-full-installers', '--history', '-h', '--help', '-d', '--download', '-a', '--all',
+            '-r', '--recommended', '--no-scan', '--product-types', '--products', '--os-only', '--safari-only',
+            '--verbose', '--include-config-data', '--dump-state', '--background', '--schedule', 'on', 'off',
+            '--fetch-full-installer', '--full-installer-version'}  # a macOS installer app download, not the CLT
+# commands whose words are data: they read, hash, list or print, and run nothing named in their arguments
+DATA = {'echo', 'printf', 'print', 'true', 'false', ':', 'test', '[', '[[', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack',
+        'less', 'more', 'wc', 'shasum', 'sha256sum', 'sha1sum', 'sha512sum', 'md5', 'md5sum', 'cksum', 'sum',
+        'base64', 'xxd', 'od', 'hexdump', 'strings', 'file', 'otool', 'ls', 'gls', 'stat', 'gstat', 'du', 'df',
+        'realpath', 'readlink', 'dirname', 'basename', 'which', 'whereis', 'type', 'whence', 'man', 'apropos',
+        'whatis', 'mdls', 'mdfind', 'cmp', 'diff', 'sdiff', 'comm', 'codesign', 'spctl', 'xattr', 'plutil', 'ps',
+        'pgrep', 'pkill', 'kill', 'killall', 'lsof', 'sw_vers', 'uname', 'sysctl', 'date', 'sleep', 'jq', 'sort',
+        'uniq', 'cut', 'tr', 'column', 'nl', 'fold', 'rev', 'paste', 'fmt', 'iconv', 'pbcopy', 'printenv', 'nm'}
+# non-running sinks of a pipeline: they do not pass the input's bytes on unchanged
+NONPRES = {'wc', 'shasum', 'sha256sum', 'sha1sum', 'sha512sum', 'md5', 'md5sum', 'cksum', 'sum', 'xxd', 'od',
+           'hexdump', 'strings', 'file', 'base64', 'sort', 'uniq', 'cut', 'tr', 'column', 'nl', 'fold', 'rev',
+           'paste', 'comm', 'fmt', 'iconv', 'jq', 'grep', 'egrep', 'fgrep', 'rg', 'awk', 'pbcopy', 'diff', 'cmp',
+           'col', 'colrm', 'expand', 'unexpand', 'pr', 'tac', 'look', 'ul', 'nm'}
+PRES = {'cat', 'gcat', 'head', 'tail', 'less', 'more', 'pv', 'tee', 'dd'}  # pass the bytes on
+AWK_RUN = re.compile(r'system|getline|(?<!\|)\|(?!\|)')  # a single | is a pipe to/from a command; || is a logical or
+GIT_SAFE = {'commit', 'log', 'show', 'status', 'diff', 'add', 'rm', 'mv', 'restore', 'checkout', 'switch', 'branch',
+            'tag', 'notes', 'blame', 'grep', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'cat-file',
+            'hash-object', 'fetch', 'push', 'pull', 'merge', 'stash', 'reset', 'worktree', 'remote', 'describe',
+            'shortlog', 'reflog', 'apply', 'am', 'cherry-pick', 'revert', 'init', 'clone', 'format-patch',
+            'range-diff', 'merge-base', 'show-ref', 'for-each-ref', 'symbolic-ref', 'update-ref', 'check-ignore',
+            'check-attr', 'count-objects', 'fsck', 'gc', 'prune', 'clean', 'var', 'version', 'help',
+            'sparse-checkout', 'verify-commit', 'name-rev', 'whatchanged', 'cherry', 'diff-tree', 'diff-index',
+            'diff-files', 'mktree', 'write-tree', 'read-tree', 'update-index', 'commit-tree', 'archive', 'bundle'}
+GIT_UNSAFE_OPT = {'--upload-pack', '--receive-pack', '--exec', '--template', '--ext-diff', '-u'}
+STDIN_DATA = DATA | {'cat', 'gcat', 'tee', 'head', 'tail', 'git', 'gh', 'curl', 'dd', 'pv'}
+
+
+class OverBudget(Exception):
+    pass
+
+
+BUDGET_S = 1.5  # the hook's time limit is 10 s; a command that needs more than this is refused, not let through
+ALL = frozenset(['*'])  # every word of the command stands in a proven position
+
+
+class Ctx:
+    def __init__(self, cwd, env):
+        self.deadline = time.monotonic() + BUDGET_S
+        self.cwd = cwd
+        self.vars = dict(env)
+        self.exported = set()     # names exported by this command (export, typeset -x, a prefix assignment)
+        self.shell = 'zsh'        # the shell reading the current text (ARGV0 is zsh's)
+        self.hint = None          # an unknown part may be a shim (see link_copy in the docstring)
+        self.inst_hint = False
+        self.made_shims = set()   # files this command creates from a shim (a copy of a copy)
+        self.loops = {}           # for VAR in WORDS: the words (each one is a value of the variable)
+        self.shim_cache, self.which_cache, self.glob_cache, self.renames_cache = {}, {}, {}, {}
+        self.trig_cache, self.lit_cache = {}, {}
+        self.made_seen = set()
+
+    def set_hint(self, cmd):
+        h = hint_text(cmd)
+        cwd = os.path.realpath(self.cwd) if self.cwd else ''
+        self.hint = bool(HINT_RX.search(h)) or cwd == '/usr' or cwd.startswith('/usr/') or cwd == '/'
+        self.inst_hint = bool(INST_WORD.search(h))
+
+    def tick(self):
+        if time.monotonic() > self.deadline:
+            raise OverBudget
+
+    def glob(self, pattern):
+        if pattern not in self.glob_cache:
+            self.tick()
+            try:
+                self.glob_cache[pattern] = globmod.glob(pattern)
+            except (OSError, ValueError):
+                self.glob_cache[pattern] = []
+        return self.glob_cache[pattern]
+
+    def partial(self, tok):
+        """The token with $VAR / ${VAR} / ${VAR:-word} / ~ / $(which X) expanded where known; an unknown part becomes
+        UNK."""
+        t = plain(tok).replace(
+            MKT, os.path.join(self.vars.get('TMPDIR') or '/tmp', 'clt-gate-mktemp-new'))
+        if WHL in t:
+            def wh(m):
+                p = self.prog_path(m.group(1))
+                return UNK if p in (None, '?') else p
+            t = re.sub(WHL + '([^' + WHR + ']*)' + WHR, wh, t)
+        if t.startswith('~'):
+            t = (self.vars.get('HOME') or UNK) + t[1:]
+
+        def sub(m):
+            name = m.group(1) or m.group(4)
+            v = self.vars.get(name)
+            if v is None and m.group(2) is not None:
+                v = m.group(3)
+            return UNK if v is None else v
+        return re.sub(r'\$\{(\w+)(?:(:?-)([^{}$`]*))?\}|\$(\w+)', sub, t)
+
+    def expand(self, tok):
+        """The token's value with $VAR / ${VAR} / ~ expanded, or None if anything stays unknown."""
+        t = self.partial(tok)
+        if re.search(r'[$`*?\[\]{}' + UNK + ']', t):
+            return None
+        return t
+
+    def path(self, tok, base_dir=None):
+        v = self.expand(tok)
+        if v is None:
+            return None
+        if not v.startswith('/'):
+            b = base_dir or self.cwd
+            if b is None:
+                return None
+            v = os.path.join(b, v)
+        return os.path.normpath(v)
+
+    def shim(self, p):
+        if p is None or p in self.made_shims:
+            return True
+        if p not in self.shim_cache:  # one stat/read per path per command (a 400 KB command repeats them)
+            self.tick()
+            self.shim_cache[p] = len(p) < 1024 and is_shim(p)
+        return self.shim_cache[p]
+
+    def may_be_shim(self, tok, base_dir=None):
+        """A path word with an unknown part ($X, {x}, a substitution, a glob): can it name a shim? Only its static
+        prefix is known; a prefix that cannot reach a shim folder (and no "..") cannot. A leading unknown, a ".."
+        after one or an unknown cwd can only if the command hints at a shim (Viktor 69744)."""
+        t = self.partial(tok).replace(UNK, '\x00')
+        m = re.search(r'[\x00$`*?\[\]{}]', t)
+        prefix = t[:m.start()] if m else t
+        if not prefix or '..' in t[len(prefix):]:
+            return bool(self.hint)
+        if not prefix.startswith('/'):
+            b = base_dir or self.cwd
+            if b is None:
+                return bool(self.hint)
+            prefix = os.path.join(b, prefix)
+        prefix = os.path.normpath(prefix) + ('/' if prefix.endswith('/') else '')
+        return any(prefix.startswith(d) or d.startswith(prefix) for d in SHIM_DIRS)
+
+    def runnable(self, p):
+        """An executable regular file (a shim too); an error reads as runnable (fail-closed)."""
+        try:
+            st = os.stat(p)
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            return False
+        except OSError:
+            return True
+        return stat.S_ISREG(st.st_mode) and bool(st.st_mode & 0o111)
+
+    def prog_path(self, tok):
+        """The file a command word runs: a path, the PATH lookup of a bare name (None if not found), '?' unknown."""
+        v = self.expand(tok)
+        if v is None:
+            return '?'
+        if '/' in v:
+            return self.path(tok) or '?'
+        key = (v, self.vars.get('PATH'))
+        if key not in self.which_cache:
+            self.which_cache[key] = which(v, self.vars.get('PATH'))
+        return self.which_cache[key]
+
+    def sources(self, tok, base_dir=None):
+        """The files a source word names: a glob is expanded on the filesystem (no match: none), anything not
+        resolvable is [None] (fail-closed, see may_be_shim)."""
+        for var, wds in self.loops.items():
+            rx = re.compile(r'\$\{%s\}|\$%s(?!\w)' % (var, var))
+            if rx.search(tok):
+                out = []
+                for w in wds[:64]:
+                    out += self.sources(rx.sub(lambda m: w, tok), base_dir)
+                return out
+        b = re.search(r'\{([^{}$`]*,[^{}$`]*)\}', tok)
+        if b:  # a simple brace list: each word on its own
+            out = []
+            for w in b.group(1).split(',')[:64]:
+                out += self.sources(tok[:b.start()] + w + tok[b.end():], base_dir)
+            return out
+        t = plain(tok)
+        if not re.search(r'[*?\[]', t):
+            p = self.path(tok, base_dir)
+            if p is None:
+                return [None] if self.may_be_shim(tok, base_dir) else []
+            return [p]
+        if re.search(r'[`{}' + UNK + WHL + ']', t):
+            return [None] if self.may_be_shim(tok, base_dir) else []
+        if t.startswith('~'):
+            t = (self.vars.get('HOME') or '~') + t[1:]
+        try:
+            t = re.sub(r'\$\{(\w+)\}|\$(\w+)', lambda m: self.vars[m.group(1) or m.group(2)], t)
+        except (KeyError, TypeError):
+            return [None] if self.hint else []
+        if not t.startswith('/'):
+            b = base_dir or self.cwd
+            if b is None:
+                return [None] if self.hint else []
+            t = os.path.join(b, t)
+        try:
+            return [os.path.normpath(x) for x in self.glob(t)[:256]]
+        except Exception:
+            return [None]
+
+    def globs(self, tok):
+        """Matches of a glob token (variables expanded, relative to the cwd), [] if none or not resolvable."""
+        t = plain(tok)
+        try:
+            t = re.sub(r'\$\{(\w+)\}|\$(\w+)', lambda m: self.vars[m.group(1) or m.group(2)], t)
+        except KeyError:
+            return []
+        if not t.startswith('/') and self.cwd:
+            t = os.path.join(self.cwd, t)
+        try:
+            return self.glob(t)[:64]
+        except Exception:
+            return []
+
+
+def lit_shim(ctx, lit):
+    """A path literal in code. f-strings, ${} templates, %s and $VAR are unknown parts; a path whose START is built at
+    run time is NOT MODELLED (see the docstring), a known start goes through the static-prefix rule."""
+    key = (lit, ctx.cwd)
+    if key in ctx.lit_cache:
+        return ctx.lit_cache[key]
+    if len(lit) > 1024 or '\n' in lit:
+        r = False
+    else:
+        t = re.sub(r'%[sdr]|\$\{[^{}]*\}|\{[^{}]*\}', '\x00', lit)
+        t = ctx.partial(t).replace(UNK, '\x00')
+        if re.search(r'[*?\[\]]', t):
+            r = False  # code does not glob: "[A-Za-z]+" or "/usr/bin/g*" names no file (glob.glob(..) is a run-time name)
+        elif '\x00' in t:
+            r = False if t.startswith('\x00') else ctx.may_be_shim(t.replace('\x00', '$\x00'))
+        else:
+            p = ctx.path(lit)
+            r = p is not None and ctx.shim(p)
+    ctx.lit_cache[key] = r
+    return r
+
+
+def shim_prog(ctx, prog):
+    return prog is not None and (prog == '?' or ctx.shim(prog))
+
+
+def trigger_word(ctx, tok):
+    """Does this word name a shim (by any spelling the reader resolves) or the installer?"""
+    if tok == EMPTY:
+        return False
+    key = (tok, ctx.cwd, len(ctx.made_shims))
+    if key in ctx.trig_cache:
+        return ctx.trig_cache[key]
+    r = _trigger_word(ctx, tok)
+    ctx.trig_cache[key] = r
+    return r
+
+
+def _trigger_word(ctx, tok):
+    t = plain(tok)
+    v = ctx.partial(tok)
+    if INST_WORD.search(t) or INST_WORD.search(v):
+        return True
+    for m in SHIM_ABS.finditer(v):
+        if ctx.shim(os.path.normpath(m.group(0))):
+            return True
+    cands = [tok]
+    if '=' in t:
+        cands.append(tok.split('=', 1)[1])
+    if re.match(r'^-[A-Za-z]', t) and len(t) > 2:
+        cands.append(tok[2:])
+    if t.lower().startswith('file://'):
+        cands.append(tok[7:])
+    for c in cands:
+        ct = plain(c)
+        if not ct or len(ct) > 1024 or '\n' in ct or (' ' in ct and '/' not in ct):
+            continue
+        for p in ctx.sources(c):
+            if p is not None and ctx.shim(p):
+                return True  # an unknown part is no trigger by itself (Viktor 69744 (2): a shim path, the installer)
+    return False
+
+
+def text_trigger(ctx, text):
+    """Raw text (a heredoc body, a process substitution) that names a shim, a shim folder or the installer, or renames
+    argv[0]."""
+    if INST_WORD.search(text) or RENAME_TEXT.search(text) or re.search(r'usr/+(?:bin|libexec)', text):
+        return True
+    return any(ctx.shim(os.path.normpath(m.group(0))) for m in SHIM_ABS.finditer(text))
+
+
+KEEP = object()  # the destination is a folder: each file keeps the name it has in its own folder
+
+
+def renames(ctx, src_tok, dest_name, link_base=None):
+    """A shim (src) that will run under dest_name (or KEEP), another file name than its own. dest_name None: the name
+    is not known (xargs appends it). Cached on everything it reads (a long command repeats the same copy)."""
+    key = (ctx.partial(src_tok), 'KEEP' if dest_name is KEEP else dest_name, link_base, ctx.cwd, len(ctx.made_shims),
+           tuple(sorted((k, tuple(v)) for k, v in ctx.loops.items())))
+    if key not in ctx.renames_cache:
+        ctx.renames_cache[key] = _renames(ctx, src_tok, dest_name, link_base)
+    return ctx.renames_cache[key]
+
+
+def _renames(ctx, src_tok, dest_name, link_base):
+    cands = ctx.sources(src_tok, link_base)
+    t = plain(src_tok).rstrip('/')
+    last = t.rsplit('/', 1)[-1] if '/' in t else None
+    static_last = last if last and not re.search(r'[$`*?\[\]{}~' + UNK + WHL + ']', last) else None
+    for p in cands:
+        if not ctx.shim(p):
+            continue
+        if p is None and static_last and (dest_name is KEEP or dest_name == static_last):
+            continue  # the path already runs under this name: the link adds no new one
+        if p is None or dest_name is None:
+            return True
+        if (base(p) if dest_name is KEEP else dest_name) != real_base(p):
+            return True
+    return False
+
+
+class Later:
+    """The later stages of a pipeline, as a view (a copy per stage made a long pipeline quadratic)."""
+    __slots__ = ('stages', 'start')
+
+    def __init__(self, stages, start):
+        self.stages, self.start = stages, start
+
+    def __bool__(self):
+        return self.start < len(self.stages)
+
+    def __iter__(self):
+        return (self.stages[k] for k in range(self.start, len(self.stages)))
+
+
+def split_pipelines(neutral):
+    """(simple command words, the later stages of its pipeline)."""
+    for line in neutral.split('\n'):
+        for lst in re.split(r'[;()`]|&&|\|\||(?<![<>&|])&(?![>&|])', line):
+            stages = [tokens(st) for st in re.split(r'(?<![>])\|&?', lst)]
+            stages = [st for st in stages if st]
+            for k, toks in enumerate(stages):
+                yield toks, Later(stages, k + 1)
+
+
+def redir_outs(redirs):
+    return [t for op, t in redirs if (op.startswith('>') or op.startswith('&>') or op == '<>')
+            and plain(t) not in NOT_FILES and not re.match(r'^(?:\d+-?|-)$', t)]
+
+
+def flow_ok(later, ctx, raw):
+    """What a stage prints flows only into non-running sinks; raw: the bytes are a source file's, and then no later
+    stage may write them to a file unchanged."""
+    for toks in later:
+        i, assigns, redirs, xargs = skip_prefix(toks)
+        if xargs:
+            return False
+        if i >= len(toks):
+            if raw and redir_outs(redirs):
+                return False
+            continue
+        word = toks[i]
+        nm = base(plain(ctx.expand(word) or word)).lower()
+        args, k = [], i + 1
+        while k < len(toks):
+            t = toks[k]
+            m = REDIR_RX.match(t)
+            if m and (m.group(1) or t[0] in '<>&'):
+                target = m.group(3)
+                if not target and k + 1 < len(toks):
+                    k += 1
+                    target = toks[k]
+                redirs.append((m.group(2), target))
+            else:
+                args.append(plain(t).lower())
+            k += 1
+        outs = redir_outs(redirs)
+        if nm == 'base64' and any(a in ('-d', '-D', '--decode') or re.match(r'^-[a-zA-Z]*[dD]', a) for a in args):
+            return False
+        if nm == 'xxd' and any(a == '-revert' or re.match(r'^-[a-z]*r', a) for a in args):
+            return False
+        if nm in ('grep', 'egrep', 'fgrep', 'rg') and raw and any(a in ('-a', '--text') or re.match(r'^-[A-Za-z]*a', a)
+                                                                for a in args):
+            if outs:
+                return False
+            continue
+        if nm == 'awk' and AWK_RUN.search(' '.join(args)):
+            return False
+        if nm in NONPRES:
+            raw = False
+            continue
+        if nm == 'sed':  # prints its input (edited); a raw source could leave through its w command: refused
+            if raw:
+                return False
+            continue
+        if nm in PRES:
+            if raw and (outs or (nm == 'tee' and any(not a.startswith('-') for a in args)) or
+                        (nm == 'dd' and any(a.startswith('of=') and a[3:] not in NOT_FILES for a in args))):
+                return False
+            continue
+        if INTERP_RX.match(nm) and stdin_reader(' '.join(toks)) is None:
+            continue  # a script file reading data on stdin (NOT MODELLED)
+        if '/' in plain(word) and not INTERP_RX.match(nm) and not shim_prog(ctx, ctx.prog_path(word)):
+            continue  # a script by its path (NOT MODELLED)
+        return False
+    return True
+
+
+def data_consumer(seg, ctx):
+    """A heredoc / here-string body that its command reads as data (not as code)."""
+    toks = words(seg)
+    while toks and toks[0] == '&':
+        toks = toks[1:]
+    i, assigns, redirs, xargs = skip_prefix(toks)
+    if xargs:
+        return False
+    if i >= len(toks):
+        return True
+    word = toks[i]
+    nm = base(plain(ctx.expand(word) or word)).lower()
+    if nm in STDIN_DATA:
+        return True
+    if INTERP_RX.match(nm) and stdin_reader(seg) is None:
+        return True  # a script file reading data (NOT MODELLED)
+    prog = ctx.prog_path(word)
+    if prog is None:
+        return True  # not found: nothing runs
+    if re.search(r'\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl)$', nm):
+        return not shim_prog(ctx, prog)  # a script by its name (NOT MODELLED)
+    return '/' in plain(word) and not shim_prog(ctx, prog)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# simple commands
+# ---------------------------------------------------------------------------------------------------------------
+LOOPVAR = {}
+
+
+def judge_cmd(toks, later, ctx, depth, nested=0):
+    """The rule refusing one simple command, or None."""
+    ctx.tick()
+    for v in ctx.loops:
+        rx = LOOPVAR.get(v) or LOOPVAR.setdefault(v, re.compile(r'\$\{%s\}|\$%s(?!\w)' % (v, v)))
+        if any(rx.search(t) for t in toks):
+            wds = ctx.loops.pop(v)
+            try:  # the loop's words substituted into every word of the command together (source and destination)
+                for w in wds[:64]:
+                    r = judge_cmd([rx.sub(lambda m: w, t) for t in toks], later, ctx, depth, nested)
+                    if r:
+                        return r
+                if len(wds) > 64 and ctx.hint:
+                    return 'unproven'
+            finally:
+                ctx.loops[v] = wds
+            return None
+    rule, proven = judge_simple(toks, ctx, depth, later, nested)
+    if rule:
+        return rule
+    if proven is not ALL:
+        for k, t in enumerate(toks):
+            if k not in proven and trigger_word(ctx, t):
+                return 'unproven'
+    if later:
+        i = skip_prefix(toks)[0]
+        nm = base(plain(toks[i])).lower() if i < len(toks) else ''
+        if any(trigger_word(ctx, t) for k, t in enumerate(toks) if k != i) and not flow_ok(later, ctx, nm in WRITERS):
+            return 'unproven'
+    return None
+
+
+# Interpreter options, per family (the local man pages: python3(1), perlrun(1), ruby(1), node(1), bash(1), zsh(1),
+# osascript(1), php(1)): the letters that take the code as their argument, the options that take a value, and the
+# options that end the option list (the module operand). The first operand (the script file) ends the options too:
+# a later "-c" belongs to the script, not to the interpreter.
+INTERP_FAMILY = (
+    (re.compile(r'^python[\d.]*$'), 'c', {'-W', '-X', '--check-hash-based-pycs'}, {'-m'}, 'WXm'),
+    (re.compile(r'^perl[\d.]*$'), 'eE', set(), set(), 'MmIxil0CdDVF'),
+    (re.compile(r'^(?:ruby|irb)$'), 'e', {'-I', '-r', '-C', '-E', '-F', '--encoding'}, set(), 'IrCEFxK0TW'),
+    (re.compile(r'^(?:node|deno|bun)$'), 'ep', {'-r', '--require', '--import', '-C', '--conditions', '--input-type',
+                                               '--loader', '--experimental-loader'}, set(), 'rC'),
+    (SHELL_RX, 'c', {'-o', '+o', '-O', '+O'}, set(), 'oO'),
+    (re.compile(r'^osascript$'), 'e', {'-l', '-s'}, set(), 'ls'),
+    (re.compile(r'^php$'), 'r', {'-c', '-d', '-f', '-z'}, set(), 'cdfz'),
+)
+
+
+REPEAT_CODE = re.compile(r'^(?:perl[\d.]*|ruby|irb|osascript)$')
+PERL_RX = re.compile(r'^perl[\d.]*$')
+SHELL_LONG_VAL = {'--rcfile', '--init-file'}
+
+
+def shell_opts(args):
+    """sh/bash/zsh (bash(1), zsh(1)): -c is a flag anywhere in the options (-cx, -c -x, -xc); the command string is the
+    first operand and the words after it are $0 $1 ...; o and O in a cluster take the next word (-o pipefail, -euo
+    x); --rcfile/--init-file take one. Without -c the first operand is a script file."""
+    k, c_seen, need = 0, False, 0
+    while k < len(args):
+        a = plain(args[k])
+        if need:
+            need -= 1
+            k += 1
+            continue
+        if a in ('--', '-'):
+            k += 1
+            break
+        if a == EMPTY or not a.startswith(('-', '+')):
+            break
+        if a.startswith('--'):
+            need = 1 if a in SHELL_LONG_VAL else 0
+            k += 1
+            continue
+        body = a[1:]
+        c_seen = c_seen or 'c' in body
+        need = body.count('o') + body.count('O')
+        k += 1
+    if c_seen:
+        return ([k] if k < len(args) else []), [], k + 1
+    return [], [], k
+
+
+def interp_opts(name, args):
+    """(code positions in args, glued-code positions, end): end is the index of the first operand (the script or the
+    module); the words from there on are the script's arguments. Unknown interpreters: the generic reading."""
+    letters, valued, ending, glued_val = 'ceE', OPT_ARG_INTERP, set(), ''
+    for rx, lt, va, en, gv in INTERP_FAMILY:
+        if rx.match(name):
+            letters, valued, ending, glued_val = lt, va, en, gv
+            break
+    if SHELL_RX.match(name):
+        return shell_opts(args)
+    code, glued, k = [], [], 0
+    while k < len(args):
+        a = plain(args[k])
+        if a == '--' or a == '-' or not a.startswith(('-', '+')) or a == EMPTY:
+            return code, glued, (k + 1 if a == '--' else k)
+        if a.startswith('--'):
+            if a in ('--eval', '--print', '--command') and 'e' in letters:
+                code.append(k + 1)
+                return code, glued, k + 2
+            k += 2 if a in valued else 1
+            continue
+        if a in ending:
+            return code, glued, k + 1  # -m module: the module is the script
+        if a in valued:
+            k += 2
+            continue
+        body = a[1:]
+        if name in ('node', 'deno', 'bun') and len(body) > 1 and set(body) <= set('pe'):
+            code.append(k + 1)  # node -pe 'code' (and -ep): both letters take the next word as the code
+            return code, glued, k + 2
+        j = -1
+        while j + 1 < len(body):
+            j += 1
+            ch = body[j]
+            if ch in 'l0' and PERL_RX.match(name):  # perl -l[octal], -0[octal|xHEX]: only digits are the value
+                m = re.match(r'x[0-9a-fA-F]*|[0-7]*', body[j + 1:]) if ch == '0' else re.match(r'[0-7]*', body[j + 1:])
+                j += len(m.group(0))
+                continue
+            if ch in glued_val:
+                if ch == 'm' and 'm' in ''.join(ending).replace('-', ''):
+                    return code, glued, k + (1 if j + 1 < len(body) else 2)  # python -mmod / -m mod: the module
+                break  # -Mmod, -Idir, -Wd ...: the rest of the word is the option's value
+            if ch in letters:
+                if j + 1 < len(body):
+                    glued.append(k)  # -cCODE / -e'..': the code is glued to the option
+                    if not REPEAT_CODE.match(name):
+                        return code, glued, k + 1
+                    break
+                code.append(k + 1)
+                if not REPEAT_CODE.match(name):
+                    return code, glued, k + 2  # the words after the code are its argv (sys.argv, $0 $1 ...)
+                k += 1  # perl, ruby, osascript: -e can repeat; the code's argv starts at the first operand
+                break
+        k += 1
+    return code, glued, k
+
+
+def judge_simple(toks, ctx, depth, later=(), nested=0):
+    """(rule, None) refuses; (None, proven) lets the command through as far as this reader sees: proven is ALL or the
+    set of word indexes whose position is understood; judge_cmd checks the others for a trigger."""
+    hits = []
+    i, assigns, redirs, xargs = skip_prefix(
+        toks, on_env_s=lambda t: hits.append(judge(plain(t), ctx, depth + 1)))
+    hits = [h for h in hits if h]
+    if hits:
+        return hits[0], None
+    if i >= len(toks):
+        for k, v in assigns.items():  # a standalone assignment: later commands see it (not exported)
+            ctx.vars[k] = ctx.partial(v)
+        return None, ALL
+    word = toks[i]
+    args, argi = [], []
+    k = i + 1
+    while k < len(toks):  # redirections after the command word
+        t = toks[k]
+        m = REDIR_RX.match(t)
+        if m and (m.group(1) or t[0] in '<>&'):
+            target = m.group(3)
+            if not target and k + 1 < len(toks):
+                k += 1
+                target = toks[k]
+            redirs.append((m.group(2), target))
+        else:
+            b = re.search(r'\{([^{}$`\x01\ue000-\ue07f' + UNK + r']*,[^{}$`\x01\ue000-\ue07f' + UNK + r']*)\}', t)
+            for w in ([t[:b.start()] + w + t[b.end():] for w in b.group(1).split(',')[:64]] if b else [t]):
+                args.append(w)
+                argi.append(k)
+        k += 1
+    ex = ctx.expand(word)
+    name = base(plain(ex if ex is not None else word)).lower()
+    low_args = [plain(a).lower() for a in args]
+    outs = redir_outs(redirs)
+    ins = [t for op, t in redirs if op == '<']
+    own = {k for k in range(i) if re.match(r'^[A-Za-z_]\w*=', toks[k])}  # prefix assignments: environment data
+
+    # rename: the "-" precommand, an exported zsh ARGV0, a command word that is a shim of another name
+    if word == '-':
+        if args and shim_prog(ctx, ctx.prog_path(args[0])):
+            return 'rename', None
+        return None, {i}
+    prog = ctx.prog_path(word) if name not in ('cd', 'export', 'exec', 'hash') else None
+    zsh = ctx.shell == 'zsh'
+    a0 = assigns.get('ARGV0') if 'ARGV0' in assigns else (ctx.vars.get('ARGV0') if 'ARGV0' in ctx.exported else None)
+    if zsh and a0 is not None and shim_prog(ctx, prog):
+        if prog == '?' or base(ctx.partial(a0)) != real_base(prog):
+            return 'rename', None
+    if prog and prog != '?' and ctx.shim(prog):
+        if base(ex if ex is not None else word) != real_base(prog):
+            return 'rename', None
+        own.add(i)  # a shim under its own name
+
+    # interpreters: the code arguments are judged as code; an escaped (unquoted) one too
+    if INTERP_RX.match(name):
+        code_at, glued_at, end = interp_opts(name, args)
+        for k2 in code_at:
+            if k2 >= len(args):
+                continue
+            txt = plain(args[k2])
+            if name != 'osascript':
+                r = judge(txt, ctx, depth + 1, shell=name) if SHELL_RX.match(name) else code_judge(txt, ctx, depth)
+                if r:
+                    return r, None
+            own.add(argi[k2])
+        for k2 in glued_at:
+            if not SHELL_RX.match(name):
+                own.add(argi[k2])
+        if name == 'osascript':
+            script = '\n'.join(plain(args[k2]) for k2 in code_at if k2 < len(args))
+            r = code_judge(script, ctx, depth)
+            if r:
+                return r, None
+        own |= {argi[k2] for k2 in range(end) if k2 not in code_at and k2 not in glued_at}  # options and their values
+        codes = [plain(args[k2]) for k2 in code_at if k2 < len(args)] + [plain(args[k2])[2:] for k2 in glued_at]
+        if codes and not any(code_runs(c) or WRITE_ANY.search(QSTR.sub(' ', c)) or
+                             (READB_RX.search(c) and (outs or later)) for c in codes):
+            own |= {argi[k2] for k2 in range(end, len(args))}  # code that only reads and prints: its argv is data
+        if not code_at and not glued_at:
+            if nested >= len(SUFFIX_CAP):
+                return None, ALL  # a runner chain deeper than the runner levels (NOT MODELLED)
+            r = suffix_check(args, ctx, depth, nested)  # a script file and its args (NOT MODELLED): a runnable suffix
+            return (r, None) if r else (None, ALL)
+        return None, own | sentences(args, argi)  # code with arguments: the words are checked
+    if name in ('source', '.'):
+        return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
+    if name == 'cd':
+        ctx.cwd = ctx.path(args[0]) if args else ctx.vars.get('HOME')
+        return None, ALL
+    if name in ('for', 'select') and len(args) >= 2 and args[1] == 'in' and re.match(r'^[A-Za-z_]\w*$', args[0]):
+        ctx.vars.pop(args[0], None)
+        ctx.loops[args[0]] = args[2:]
+        return None, ALL
+    if name in ('export', 'typeset', 'declare', 'local', 'readonly', 'setopt', 'unset', 'set', 'shift', 'alias'):
+        x = name == 'export' or any(a.startswith('-') and 'x' in a for a in args)
+        for a in args:
+            m = re.match(r'^([A-Za-z_]\w*)(?:=(.*))?$', a)
+            if m:
+                if m.group(2) is not None:
+                    ctx.vars[m.group(1)] = ctx.partial(m.group(2))
+                if x:
+                    ctx.exported.add(m.group(1))
+        if name == 'alias':
+            return None, set()
+        return None, ALL
+    if name == 'exec':
+        k2, nm, dash = 0, None, False
+        while k2 < len(args) and args[k2].startswith('-') and args[k2] != '-':
+            o = args[k2]
+            if o == '--':
+                k2 += 1
+                break
+            if 'l' in o[1:]:
+                dash = True
+            if 'a' in o[1:]:
+                nm = args[k2 + 1] if k2 + 1 < len(args) else ''
+                k2 += 2
+                continue
+            k2 += 1
+        if k2 >= len(args):
+            return None, ALL
+        p = ctx.prog_path(args[k2])
+        if shim_prog(ctx, p) and (nm is not None or dash):
+            if nm is None:
+                n0 = base(plain(ctx.expand(args[k2]) or args[k2]))
+            else:
+                n0 = '' if nm == EMPTY else base(plain(ctx.expand(nm) or UNK))
+            if dash:
+                n0 = '-' + n0
+            if p == '?' or not n0 or n0 != real_base(p):
+                return 'rename', None
+        r = judge_cmd(args[k2:], later, ctx, depth, nested)
+        return r, (None if r else ALL)
+    if name == 'hash':
+        if len(args) >= 3 and args[0] == '-p':
+            if renames(ctx, args[1], base(args[2])):
+                return 'rename', None
+        for a in args:
+            m = re.match(r'^([^=-][^=]*)=(.+)$', a)
+            if m and renames(ctx, m.group(2), base(m.group(1))):
+                return 'rename', None
+        return None, ALL
+    if name == 'find':
+        return find_exec(args, ctx, depth)
+    if name in LINKERS:
+        return link_copy(name, args, ctx, xargs, ins)
+    if name in WRITERS:
+        return writers(name, args, outs, ins, ctx)
+    if name in ('xcode-select', 'softwareupdate'):
+        if xargs:
+            return 'unproven', None  # xargs appends words read from stdin: the flags are not known here
+        low_args = [ctx.partial(a).lower() for a in args]
+        if any(UNK in a or '$' in a or '`' in a for a in low_args):
+            return 'unproven', None  # "$@", $F, $(..): an argument this reader cannot see
+    if name == 'xcode-select':
+        if any(a in ('-install', '--install') or a.startswith('--inst') or a.startswith('-inst') for a in low_args):
+            return 'xcode_install', None
+        prev = None
+        for a in low_args:
+            if a not in XCS_SAFE and prev not in ('-s', '--switch'):
+                return None, own
+            prev = a
+        return None, ALL
+    if name == 'softwareupdate':
+        for a in low_args:
+            if a == '--install' or (re.match(r'^-[a-z]+$', a) and 'i' in a):
+                return 'swupdate', None
+        if all(a in SWU_SAFE or not a.startswith('-') for a in low_args):
+            return None, ALL
+        return None, own
+    if name == 'open':
+        vals = [ctx.partial(a).lower() for a in args]
+        if any(a in ('-r', '--reveal') for a in low_args):
+            return None, ALL  # open -R reveals in the Finder, it launches nothing
+        joined = ' '.join(vals)
+        if 'install command line' in joined or BID in joined or 'installondemand' in joined:
+            return 'installer', None
+        if UNK in joined and ctx.inst_hint:
+            return 'installer', None
+        for a in args:
+            if any(ch in a for ch in '*?['):
+                if any(APP in g.lower() for g in ctx.globs(a)):
+                    return 'installer', None
+        return None, ALL
+    if name == 'launchctl':
+        sub = low_args[0] if low_args else ''
+        if sub == 'asuser' and len(args) >= 3:
+            r = judge_cmd(args[2:], later, ctx, depth, nested)
+            return r, (None if r else ALL)
+        if sub == 'submit':
+            rest = args[args.index('--') + 1:] if '--' in args else []
+            for k2, a in enumerate(args[:-1]):
+                if a == '-p':
+                    rest = [args[k2 + 1]] + rest[1:]
+            if rest:
+                r = judge_cmd(rest, later, ctx, depth, nested)
+                if r:
+                    return r, None
+            return None, own
+        joined = ' '.join(ctx.partial(a).lower() for a in args)
+        if sub in LCTL_SAFE:
+            return None, ALL
+        if 'installondemand' in joined or 'commandlinetools' in joined:
+            return 'installer', None
+        return None, own
+    if name == 'git':
+        return None, (ALL if git_safe(low_args) else own)
+    if name == 'gh':
+        return None, (own if low_args and low_args[0] in ('alias', 'extension', 'ext') else ALL)
+    if name in ('awk', 'gawk', 'nawk', 'mawk'):  # the program is data unless it runs a command (system, pipe, getline)
+        k2, prog_k = 0, None  # awk(1): -F fs, -v var=value, -f progfile (glued or not); case matters
+        while k2 < len(args):
+            a = plain(args[k2])
+            if a == '--':
+                prog_k = k2 + 1 if k2 + 1 < len(args) else None
+                break
+            if a.startswith('-f'):
+                return None, own  # a program file (NOT MODELLED): the words are checked
+            if a in ('-F', '-v'):
+                k2 += 2
+                continue
+            if a.startswith('-') and a != '-' and a != EMPTY:
+                k2 += 1
+                continue
+            prog_k = k2
+            break
+        if prog_k is None or prog_k >= len(args) or AWK_RUN.search(plain(args[prog_k])):
+            return None, own  # -v values stay checked: a program that runs a command may run them
+        return None, own | {argi[k3] for k3 in range(prog_k + 1)}  # options and the program; file operands checked
+    if name in ('sed', 'gsed'):  # sed(1): [-Ealnru] [-e command] [-f command_file] [-i extension] [file ...]
+        k2, prog_seen = 0, False
+        while k2 < len(args):
+            a = plain(args[k2])
+            if a in ('-e', '-f', '-i', '-I', '--expression'):
+                if a == '-f':
+                    return None, own  # a command file (NOT MODELLED): the words are checked
+                own = own | {argi[k2]} | ({argi[k2 + 1]} if k2 + 1 < len(args) else set())
+                prog_seen = prog_seen or a in ('-e', '--expression')
+                k2 += 2
+                continue
+            if a.startswith('-'):
+                own = own | {argi[k2]}
+                k2 += 1
+                continue
+            if not prog_seen:
+                own = own | {argi[k2]}  # the first operand is the sed script
+                prog_seen = True
+            k2 += 1  # file operands: checked (a shim read by sed and written by w or > is a copy)
+        return None, own
+    if name in DATA:
+        if name == 'base64' and any(a in ('-d', '-D', '--decode') or re.match(r'^-[a-zA-Z]*[dD]', a)
+                                    for a in low_args):
+            return None, own
+        if name == 'xxd' and any(a == '-revert' or re.match(r'^-[a-z]*r', a) for a in low_args):
+            return None, own
+        return None, ALL
+    raw = plain(word)
+    if prog is None and ' ' in raw and '/' not in raw:
+        return None, ALL  # a quoted multi-word command name that PATH does not find: nothing runs
+    full = (raw if raw.startswith('/') else os.path.join(ctx.cwd or '', raw)).lower()
+    if (APP + '.app') in full:
+        return 'installer', None
+    if any(ch in raw for ch in '*?[') and any(APP in g.lower() for g in ctx.globs(word)):
+        return 'installer', None
+    return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
+
+
+def sentences(args, argi):
+    """A script run's quoted multi-word arguments (a message text): data for the script, which is NOT MODELLED."""
+    return {argi[k] for k, a in enumerate(args) if re.search('[\x01\ue020\ue009\ue00a]', a)}
+
+
+SUFFIX_CAP = (16, 6, 3)  # words judged as a command start, per runner level (a runner's runner ...)
+
+
+def suffix_check(args, ctx, depth, level=0):
+    """Each later word that could start a command is judged as one (a runner: repeat, script, ssh, bg-run.py ...)."""
+    cnt = 0
+    for j, a in enumerate(args):
+        if '$' in a:
+            a = ctx.expand(a) or a  # $X / ${X:-word}: a known value is the word that runs
+        if a.startswith('-') or a == EMPTY or not re.match(r'^[\w./+:@%=-]+$', plain(a)):
+            continue
+        pp = ctx.prog_path(a)
+        if pp is None and plain(a) not in PREFIX_PLAIN and plain(a) not in RUNNER_WORDS:
+            continue  # not found on PATH: no command starts here
+        if pp not in (None, '?') and '/' in plain(a) and not ctx.runnable(pp):
+            continue  # a path that is no executable file (a folder, a data file, nothing): no command starts here
+        cnt += 1
+        if cnt > SUFFIX_CAP[level]:
+            break
+        r = judge_cmd(args[j:], (), ctx, depth, nested=level + 1)
+        if r:
+            return r
+    return None
+
+
+RUNNER_WORDS = {'exec', 'eval', 'source', '.', 'repeat', 'builtin', 'command', 'nohup', 'time', 'noglob', 'hash'}
+SCRIPT_EXT = re.compile(r'\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl)$')
+
+
+def unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later):
+    """A command this reader does not know may run its arguments (repeat, script, ssh ...): each later word that could
+    start a command is judged as one. A script file (a path or a script name, not a shim) is NOT MODELLED: after the
+    suffix check its arguments are its data."""
+    word = plain(ctx.expand(toks[i]) or toks[i])  # $TR holding a script path: the script decides, as when written out
+    if nested >= len(SUFFIX_CAP):
+        return None, ALL  # a runner chain deeper than the runner levels (NOT MODELLED)
+    r = suffix_check(args, ctx, depth, nested)
+    if r:
+        return r, None
+    if ('/' in word or SCRIPT_EXT.search(word)) and not shim_prog(ctx, ctx.prog_path(toks[i])) and ctx.prog_path(toks[i]):
+        return None, ALL
+    return None, own
+
+
+def git_safe(low_args):
+    k, sub = 0, None
+    while k < len(low_args):
+        a = low_args[k]
+        if a in ('-c', '-C', '--git-dir', '--work-tree', '--namespace'):
+            if a == '-c' and k + 1 < len(low_args) and ('!' in low_args[k + 1] or 'alias' in low_args[k + 1]):
+                return False
+            k += 2
+            continue
+        if a.startswith('--exec-path') or a.startswith('-c') and len(a) > 2:
+            return False
+        if a.startswith('-'):
+            k += 1
+            continue
+        sub = a
+        break
+    if sub not in GIT_SAFE:
+        return False
+    rest = low_args[k + 1:]
+    if sub == 'clone' and any(a in ('-u', '--upload-pack', '--template') or a.startswith(('--upload-pack=', '--template='))
+                              for a in rest):
+        return False
+    return not any(a.split('=', 1)[0] in GIT_UNSAFE_OPT - {'-u'} for a in rest)
+
+
+def find_exec(args, ctx, depth):
+    """find with -exec/-execdir/-ok: the command is judged; {} stands for the matches of START... -name PAT when the
+    command hints at a shim, else it is an unknown part (see may_be_shim)."""
+    starts = []
+    for a in args:
+        if a.startswith('-') or a in ('!', '(', ')'):
+            break
+        starts.append(a)
+    pats = [args[k + 1] for k, a in enumerate(args[:-1]) if a in ('-name', '-iname')]
+    for k2, a in enumerate(args):
+        if a in ('-exec', '-execdir', '-ok', '-okdir'):
+            sub = []
+            for b in args[k2 + 1:]:
+                if plain(b) in (';', '+', '\\;'):
+                    break
+                sub.append(b)
+            if not sub:
+                continue
+            if ctx.hint and any('{}' in s_ for s_ in sub):
+                matches = []
+                if starts and pats and all(ctx.expand(x) is not None for x in starts + pats):
+                    for s_ in starts:
+                        for pt in pats:
+                            sp = ctx.path(s_)
+                            if sp is None:
+                                matches = None
+                                break
+                            for lvl in ('', '*/'):
+                                matches += ctx.glob(os.path.join(sp, lvl + plain(pt)))[:64]
+                        if matches is None:
+                            break
+                if not matches or not (starts and pats) or len(matches) > 64:
+                    r = judge_cmd(sub, (), ctx, depth)
+                else:
+                    r = None
+                    for mt in matches:
+                        r = r or judge_cmd([x.replace('{}', mt) for x in sub], (), ctx, depth)
+            else:
+                r = judge_cmd(sub, (), ctx, depth)
+            if r:
+                return r, None
+    return None, ALL
+
+
+def link_args(name, args):
+    """(operands, flags, target dir, every option known). Per tool from the man pages; unknown tools (GNU) get a generic
+    parse and are never proven."""
+    spec = LINK_TOOLS.get(name)
+    pos, flags, target_dir, known, k = [], set(), None, spec is not None, 0
+    while k < len(args):
+        a = args[k]
+        if a == '--':
+            pos += args[k + 1:]
+            break
+        if spec is None:
+            if a in ('-t', '--target-directory') and k + 1 < len(args):
+                target_dir = args[k + 1]
+                k += 2
+                continue
+            if a.startswith('--target-directory='):
+                target_dir = a.split('=', 1)[1]
+            elif a in GENERIC_OPT_ARG:
+                k += 1
+            elif a.startswith('-') and a != '-':
+                flags.update(a.lstrip('-')[:1])
+            else:
+                pos.append(a)
+            k += 1
+            continue
+        if pos and spec[4]:  # getopt: an option after the first operand is an operand
+            pos.append(a)
+        elif a.startswith('--'):
+            nm, eq, _ = a.partition('=')
+            if nm in spec[3]:
+                if not eq:
+                    k += 1
+            elif nm not in spec[2] or eq:
+                known = False
+            flags.add(nm)
+        elif a.startswith('-') and a != '-':
+            for j, c in enumerate(a[1:]):
+                if c in spec[1]:
+                    if j == len(a) - 2:
+                        k += 1  # the value is the next word
+                    break
+                if c not in spec[0]:
+                    known = False
+                flags.add(c)
+        else:
+            pos.append(a)
+        k += 1
+    return pos, flags, target_dir, known
+
+
+def link_copy(name, args, ctx, xargs=None, ins=()):
+    pos, flags, target_dir, known = link_args(name, args)
+    if name == 'ditto' and flags & {'c', 'x'}:
+        return None, ALL  # an archive (NOT MODELLED, see the docstring)
+    if name == 'install' and 'd' in flags:
+        return None, ALL  # install -d makes folders
+    if xargs == 'append' and target_dir is None:
+        srcs, dest, dest_is_dir = pos, None, False  # xargs appends names: the destination is not known
+    elif target_dir is not None:
+        srcs, dest, dest_is_dir = pos, target_dir, True
+    elif len(pos) == 1:
+        srcs, dest, dest_is_dir = pos, '.', True
+    elif len(pos) >= 2:
+        srcs, dest = pos[:-1], pos[-1]
+        d = plain(dest)
+        dp0 = ctx.path(dest)
+        dest_is_dir = d.endswith('/') or base(d) in ('.', '..') or (dp0 is not None and os.path.isdir(dp0))
+    else:
+        return None, (ALL if known else set())
+    symbolic = name in ('ln', 'gln', 'zf_ln') and ('s' in flags or '--symbolic' in flags)
+    dp = ctx.path(dest) if dest is not None else None
+    link_base = (dp if dest_is_dir else (os.path.dirname(dp) if dp else None)) if symbolic else None
+    for s_ in srcs:
+        if plain(s_) in STDIN_PATHS:
+            if ins:
+                s_ = ins[-1]
+            elif ctx.hint:
+                return 'link_copy', None
+            else:
+                continue
+        if dest is None:
+            new_name = None
+        else:
+            de = ctx.expand(dest)
+            dl = base(plain(dest))
+            static = dl if dl and not re.search(r'[$`*?\[\]{}~' + UNK + WHL + MKT + ']', dl) else None
+            new_name = KEEP if dest_is_dir else (base(plain(de)) if de is not None else static)
+        if renames(ctx, s_, new_name, link_base):
+            return 'link_copy', None
+        if dp is not None and not dest_is_dir and any(p == dp for p in ctx.sources(s_, link_base) if p and ctx.shim(p)):
+            return 'link_copy', None  # onto the shim's own path (fail-closed; ln and cp refuse it anyway)
+        mk = (ctx.partial(s_), link_base, dp, dest_is_dir)
+        if dp is not None and mk not in ctx.made_seen:
+            ctx.made_seen.add(mk)
+            for p in ctx.sources(s_, link_base):
+                if p is not None and ctx.shim(p):
+                    ctx.made_shims.add(os.path.join(dp, base(p)) if dest_is_dir else dp)
+    return None, (ALL if known else set())
+
+
+SIZE_RX = re.compile(r'^(\d+)([kKmMgGbw]?)$')
+MULT = {'': 1, 'b': 512, 'k': 1024, 'm': 1 << 20, 'g': 1 << 30, 'w': 4}
+
+
+def nbytes(v):
+    m = SIZE_RX.match(v or '')
+    return int(m.group(1)) * MULT[m.group(2).lower()] if m else None
+
+
+def writers(name, args, outs, ins, ctx):
+    srcs, skip, count = [], False, None
+    for k2, a in enumerate(args):  # option arguments (head -n N, tail -c N, curl -H X) are not sources
+        if skip:
+            skip = False
+        elif a in WRITER_OPT_ARG:
+            skip = True
+            if a in ('-c', '--bytes') and name in ('head', 'tail') and k2 + 1 < len(args):
+                count = nbytes(args[k2 + 1].lstrip('+'))
+        elif re.match(r'^-c\d', a) and name in ('head', 'tail'):
+            count = nbytes(a[2:])
+        elif not a.startswith('-'):
+            srcs.append(a)
+    if name == 'dd':
+        srcs = [a[3:] for a in args if a.startswith('if=')]
+        outs = outs + [a[3:] for a in args if a.startswith('of=') and a[3:] not in NOT_FILES]
+        bs = nbytes(next((a[3:] for a in args if a.startswith('bs=')), '512')) or 512
+        cnt = next((a[6:] for a in args if a.startswith('count=')), None)
+        count = bs * int(cnt) if cnt and cnt.isdigit() else None
+    if name == 'curl':
+        srcs = [a[7:] for a in args if a.lower().startswith('file://')]
+        for k2, a in enumerate(args[:-1]):
+            if a == '--output' or (a.startswith('-') and not a.startswith('--') and a.endswith('o')):
+                outs = outs + [args[k2 + 1]]
+        outs = outs + [a.split('=', 1)[1] for a in args if a.startswith('--output=')]
+    if name == 'tee':
+        outs = outs + srcs
+        srcs = []
+    srcs += ins
+    for s_ in srcs:
+        for o in outs:
+            if count is not None:
+                p = ctx.path(s_)
+                try:
+                    if p is not None and count < os.path.getsize(p):
+                        continue  # a partial copy is not a runnable shim
+                except (OSError, ValueError):
+                    pass
+            if renames(ctx, s_, base(plain(ctx.expand(o) or o))):
+                return 'link_copy', None
+            p = ctx.path(o)
+            if p and ctx.shim(ctx.path(s_)):
+                ctx.made_shims.add(p)
+    return None, ALL
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# code rules (python, node, perl, ruby, osascript, JXA): every trigger occurrence must lie in a proven span
+# ---------------------------------------------------------------------------------------------------------------
+LIT = r'[bBrRuUfF]{0,2}(["\'`])([^"\'`\n]{1,4096})\1'
+STRX = r'[bBrRuUfF]{0,2}(["\'])((?:\\.|(?!\1)[^\\\n]){0,4096})\1'
+KW = r'(?:\w+\s*=\s*)?'
+CODE_LINK = re.compile(r'(?:\b(?:symlink(?:Sync|_to)?|link(?:Sync)?|hardlink_to|copy(?:file|2|tree|FileSync|File|_file|'
+                       r'_stream)?|cpSync|cp|ln_sf?|ln|install|copy_entry|move|rename|renameSync)\s*\(\s*'
+                       # without a paren only perl's symlink/link and ruby's FileUtils (shell text in a string is not this)
+                       r'|(?:\bFileUtils\.(?:ln_sf?|ln|cp|copy_file|copy_entry|install|mv)|(?<![\w.$-])(?:symlink|link))\s+)'
+                       + KW + LIT)
+SECOND = re.compile(r'\s*,\s*' + KW + LIT)
+PATH_LINK = re.compile(r'Path\s*\(\s*' + LIT + r'\s*\)\s*\.\s*(?:symlink_to|hardlink_to)\s*\(\s*' + KW +
+                       LIT.replace('\\1', '\\3'))
+QUIT_RX = re.compile(r'(?is)tell\s+(?:application|app)\s+(?:id\s+)?["\'][^"\'\n]{1,200}["\']\s*'
+                     r'(?:to\s+quit\b|\n\s*quit\s*\n\s*end\s+tell)')
+RUNNING_RX = re.compile(r'(?i)(?:application|app)\s+(?:id\s+)?["\'][^"\'\n]{1,200}["\']\s+is\s+running')
+CMD_NAME = re.compile(r'^(?:ln|gln|zf_ln|cp|gcp|ditto|rsync|install|ginstall|link|clonefile|mv|cat|tee|dd|curl|'
+                      r'xcode-select|softwareupdate|open|launch' r'ctl|osascript|env|sudo|exec|nice|xargs|find|hash|'
+                      r'(?:ba|z|da|k)?sh|python[\d.]*|node|perl[\d.]*|ruby)$')
+# AppleScript / JXA / Cocoa constructs that start the installer app (sending it any event launches it)
+INST_CODE = re.compile(r'(?i)(?:(?:tell|launch|run|activate|open|reopen)\s+(?:application|app)\s+(?:id\s+)?|application\s+id\s+|\bapp\s+(?:id\s+)?|Application\s*\(\s*|'
+                       r'launchApplication\w*\s*[:(]?\s*@?|bundleIdentifier\s*[:=]\s*@?|'
+                       r'WithBundleIdentifier\s*[:(]\s*@?)["\'](?:install command line developer tools|'
+                       r'com\.apple\.dt\.commandlinetools)')
+CODE_EXEC_TPL = r'(?:\b(?:%s)\.(?:exec\w*|spawn\w*|posix_spawn\w*)|(?<![\w.])(?:%s))\s*\(\s*(?:\w+\.P_\w+\s*,\s*)?' + LIT
+CODE_EXEC = re.compile(CODE_EXEC_TPL % ('os|posix', 'posix_spawnp?'))
+
+
+def code_exec_rx(text):
+    """os.exec*/os.spawn* under an import alias too (import os as o; from os import execv [as x])."""
+    mods = ['os', 'posix'] + re.findall(r'\bimport\s+(?:os|posix)\s+as\s+(\w+)', text)
+    funcs = ['posix_spawnp?']
+    for names in re.findall(r'\bfrom\s+(?:os|posix)\s+import\s+([\w\s,()]+)', text):
+        for nm in re.split(r'[\s,()]+', names):
+            if re.match(r'^(?:exec|spawn|posix_spawn)', nm):
+                funcs.append(nm)
+        funcs += re.findall(r'\b(?:exec|spawn|posix_spawn)\w*\s+as\s+(\w+)', names)
+    if len(mods) == 2 and len(funcs) == 1:
+        return CODE_EXEC
+    return re.compile(CODE_EXEC_TPL % ('|'.join(map(re.escape, mods)), '|'.join(funcs)))
+ARGV_FIRST = re.compile(r'\s*,\s*[\[(]?\s*' + LIT)
+CODE_EXE = re.compile(r'\bexecutable\s*[=:]\s*' + LIT)
+CODE_PERL = re.compile(r'\b(?:exec|system)\s*\{\s*' + LIT + r'\s*\}\s*(?:' + LIT.replace('\\1', '\\3') + r')?')
+CODE_RUBY = re.compile(r'\b(?:exec|spawn|system|popen)\s*\(?\s*\[\s*\[?\s*' + LIT + r'\s*,\s*' +
+                       LIT.replace('\\1', '\\3') + r'\s*\]')
+CODE_NODE = re.compile(r'\b(?:spawn|spawnSync|execFile|execFileSync|fork)\s*\(\s*' + LIT)
+NODE_ARGV0 = re.compile(r'\bargv0\s*:\s*' + LIT)
+# a byte read (a text-mode Python open() of a Mach-O raises UnicodeDecodeError, so it copies nothing)
+CODE_READ = re.compile(r'\b(?:open\s*\(\s*' + LIT + r'\s*,\s*(?:mode\s*=\s*)?["\']r?b|(?:readFileSync|readFile|binread|'
+                       r'File\.read|IO\.binread|IO\.read|copyFileSync|createReadStream|File\.open)\s*\(\s*' +
+                       LIT.replace('\\1', '\\3') + r'|Path\s*\(\s*' + LIT.replace('\\1', '\\5') +
+                       r'\s*\)\s*\.\s*(?:read_bytes|open\s*\(\s*["\']rb))')
+WRITE_ANY = re.compile(r'(?i)write|copy|pipe|stream|sendfile|dump|save|rename|link|\bmv\b|\bcp\b|chmod|>>|'
+                       r'["\'][wax]b?\+?["\']|IO\.copy')
+CODE_SHELL = re.compile(r'\b(?:system|popen|getoutput|getstatusoutput|check_output|check_call|call|run|Popen|exec|'
+                        r'execSync|shell\s+script|spawnSync|spawn|doShellScript)\s*\(?\s*[bBrRfF]{0,2}(["\'`])'
+                        r'((?:\\.|(?!\1)[^\\\n]){1,8192})\1')
+BACKTICK = re.compile(r'`((?:\\.|[^`\\]){1,8192})`')
+QX = re.compile(r'(?:\bqx|%x)\s*(?:\{([^{}]{0,8192})\}|\(([^()]{0,8192})\)|\[([^\[\]]{0,8192})\]|<([^<>]{0,8192})>|'
+                r'([/|!#])((?:(?!\5).){0,8192})\5)', re.S)
+TOOL_WORD = re.compile(r'(?i)xcode-select|softwareupdate')
+JS_RX = re.compile(r'\b(?:const|let|var)\s+[\w{\[]|\bconsole\.\w+|\bprocess\.(?:argv|env|exit|stdout)|'
+                   r'\brequire\s*\(\s*["\']node:')  # JavaScript (perl and ruby run a backtick, JavaScript does not)
+TRIPLE = re.compile(r'("""|\'\'\')((?:.|\n){0,8192}?)\1')
+SHELL_CALL_BEFORE = re.compile(r'\b(?:system|popen|getoutput|getstatusoutput|check_output|check_call|call|run|Popen|'
+                               r'exec|execSync|spawnSync|spawn|doShellScript)\s*\(\s*[bBrRfF]{0,2}$')
+SAFE_CALL = re.compile(r'(?:\b(?:print|puts|pp|say|len|stat|lstat|statSync|lstatSync|existsSync|exists|isfile|isdir|'
+                       r'islink|is_file|is_dir|realpath|realpathSync|abspath|access|accessSync|getsize|getmtime|'
+                       r'basename|dirname|which|sha256|md5|file_digest|warn|die|log|error|info|debug|exist\??|file\?|'
+                       r'directory\?|executable\?|symlink\?|readable\?|size\?|zero\?|ftype|mtime)|console\.\w+)\s*'
+                       r'\(?\s*' + STRX)
+PATH_SAFE = re.compile(r'Path\s*\(\s*' + STRX + r'\s*\)\s*\.\s*(?:read_bytes|read_text|stat|lstat|exists|is_file|'
+                       r'is_dir|is_symlink|resolve|name|stem|suffix|parent|owner)\b')
+RE_PATTERN = re.compile(r'\bre\.(?:search|match|fullmatch|findall|finditer|sub|subn|split|compile)\s*\(\s*(?:pattern\s*=\s*)?'
+                        + STRX)  # a Python regex pattern only matches text: data
+REGEX_LIT = re.compile(r'(?<![\w$@%])(?:m|qr)\s*(?:\{[^{}\n]{0,1024}\}|/[^/\n]{0,1024}/|\([^()\n]{0,1024}\)|'
+                       r'#[^#\n]{0,1024}#)|=~\s*/[^/\n]{0,1024}/')  # perl/ruby match patterns: data, never a sink
+CODE_CHDIR = re.compile(r'\b(?:os\.chdir|process\.chdir|Dir\.chdir|chdir)\s*\(?\s*' + LIT)
+STR_ANY = re.compile(r'"""(?:.|\n){0,8192}?"""|\'\'\'(?:.|\n){0,8192}?\'\'\'|"(?:\\.|[^"\\\n]){0,4096}"|'
+                     r'\'(?:\\.|[^\'\\\n]){0,4096}\'|`(?:\\.|[^`\\]){0,8192}`')
+ARG_GAP = re.compile(r'\s*,\s*\[?\s*$')
+STR = re.compile(STRX)
+
+
+def arg_lists(text):
+    """Runs of string literals separated by commas (an optional '[' after the first): ("ln", "-s", a, b),
+    system "ln", "-s", ..., execFileSync("ln", ["-s", ...]). Yields (values, start, end)."""
+    run, start, end = [], None, None
+    for m in STR.finditer(text):
+        if run and ARG_GAP.match(text[end:m.start()]):
+            run.append(m.group(2))
+        else:
+            if len(run) >= 2:
+                yield run, start, end
+            run, start = [m.group(2)], m.start()
+        end = m.end()
+    if len(run) >= 2:
+        yield run, start, end
+
+
+def code_judge(text, ctx, depth):
+    """The rule refusing this code, or None. With os.chdir("/x") and the like the code is judged from every such
+    folder too (fail-closed: the order of the calls is not followed)."""
+    if depth > MAX_DEPTH:
+        return None
+    saved = ctx.cwd
+    dirs = [saved]
+    for m in CODE_CHDIR.finditer(text):
+        p = ctx.path(m.group(2))
+        if p and p not in dirs:
+            dirs.append(p)
+    try:
+        for d in dirs[:8]:
+            ctx.cwd = d
+            r = _code_judge(text, ctx, depth)
+            if r:
+                return r
+    finally:
+        ctx.cwd = saved
+    return None
+
+
+# A sink: a call or a module that can run a program, link or copy a file, start an app, or build a call from a string
+# (searched outside the string literals). A binary read (searched in the whole text). Code with neither can only
+# compute and write text: a shim path or the installer name in it is data (Viktor 69744 (2), the proven position).
+SINK_RX = re.compile(r'(?:\b|_)(?:system|exec(?:[vl]p?e?|Sync|File(?:Sync)?)?|spawn\w*|[pP]open\w*|fork|subprocess|getoutput|'
+                     r'getstatusoutput|check_output|check_call|commands|symlink\w*|\w*link\w*|copy\w*|shutil|sendfile|'
+                     r'splice|ctypes|cffi|objc|AppKit|Foundation|NSWorkspace|LSOpen\w*|webbrowser|pty|importlib|'
+                     r'__(?:import|dict|builtins|getattribute|globals|subclasses|code|class)__|getattr|setattr|vars|'
+                     r'globals|locals|methodcaller|attrgetter|eval|child_process|require|import\s*\(|vm|Worker|dlopen|'
+                     r'binding|Open3|Process|Kernel|send|public_send|instance_eval|class_eval|FileUtils|Fiddle|'
+                     r'syscall|qx|tell|application|activate|launch\w*|doShellScript|ObjC|shell\s+script|run\s+script|'
+                     r'open\s+location|pipe\w*|binmode|sysread|mmap|asyncio|multiprocessing|os\.(?:posix_)?spawn|'
+                     # file primitives (independent probe, round 3): raw descriptors, handles, node fs
+                     r'FileIO|(?:os|posix)\.(?:open|read|write|pread|pwrite|fdopen|dup2?|copy_file_range|sendfile)|'
+                     r'File\.new|IO\.(?:new|sysopen|copy_stream|binread|read|write)|sysopen|syswrite|readline|'
+                     r'fs|cpSync|cp|getBuiltinModule|openSync|writeSync|readSync|writeFile\w*|createWriteStream)\b'
+                     r'|%x|`|<\$?[A-Za-z_]\w*>|\bopen\b[^;\n]*\||\b(?:cp|mv|move|ln|syscopy)\s*[(\s]'
+                     r'|\bopen\s*\(?\s*(?:my\s+)?(?:\$\w+|[A-Z_][A-Z_0-9]*)\s*,'  # perl open(FH / $fh, ..): a handle
+                     r'|\bopen\s*\([^()\n]*,\s*(?:mode\s*=\s*)?[A-Za-z_]\w*\s*[,)]'  # open(p, mode_var): mode unknown
+                     r'|\bprint\s+\{?\$?[A-Z_]\w*\}?\s+(?![,;=)])')  # perl print FH ..: writes to a handle
+READB_RX = re.compile(r'(?:,\s*(?:mode\s*=\s*)?|\bopen\s*\(\s*)["\'](?:[rwax]\+?b|b[rwax])\+?["\']\s*[,)]|read_bytes|readFileSync|readFile|createReadStream|binread|IO\.read|'
+                      r'File\.read|latin|surrogateescape|iso-?8859|errors\s*=')
+QSTR = re.compile(r'"""(?:.|\n){0,65536}?"""|' + r"'''(?:.|\n){0,65536}?'''" + r'|"(?:\\.|[^"\\\n])*"|' +
+                  r"'(?:\\.|[^'\\\n])*'")
+
+
+def code_runs(text):
+    """Can this code run, link, copy or open anything? Unclosed quotes: yes (fail-closed)."""
+    outside = QSTR.sub(lambda m: ' ' * len(m.group(0)), text)
+    if re.search('["\']', outside):
+        return True
+    return bool(SINK_RX.search(outside))
+
+
+def code_has_sink(text):
+    """code_runs, or a read of a file as bytes (a copy needs one)."""
+    return bool(READB_RX.search(text)) or code_runs(text)
+
+
+def _code_judge(text, ctx, depth):
+    strs = [(m.start(), m.end()) for m in STR_ANY.finditer(text)]
+    starts = [a for a, _ in strs]
+
+    def in_str(p):
+        k = bisect.bisect_right(starts, p) - 1
+        return k >= 0 and strs[k][0] < p < strs[k][1]
+
+    proven = []
+    blank = text
+    for rx in (QUIT_RX, RUNNING_RX):
+        for m in rx.finditer(text):
+            proven.append((m.start(), m.end()))
+            blank = blank[:m.start()] + ' ' * (m.end() - m.start()) + blank[m.end():]
+    if INST_CODE.search(blank):
+        return 'installer'
+    if not code_has_sink(text):
+        return None  # nothing in this code can run, link, copy, open anything or read bytes: its strings are data
+    for lits, a, b in arg_lists(text):  # ["cmd", "arg", ...] / system "cmd", "arg": a command line
+        if CMD_NAME.match(base(lits[0]).lower()) or any(lit_shim(ctx, x) or INST_WORD.search(x) for x in lits):
+            r = judge(' '.join(shlex.quote(x) for x in lits), ctx, depth + 1)
+            if r:
+                return r
+            if re.match(r'^[\w./+-]+$', lits[0]):
+                proven.append((a, b))  # not open(F, "<", path): a list led by a mode is no command line
+    pl_spans = []
+    for m in PATH_LINK.finditer(text):
+        pl_spans.append((m.start(), m.end()))
+        dst, src = m.group(2), m.group(4)
+        if lit_shim(ctx, src) or lit_shim(ctx, dst):
+            sp, dp = ctx.path(src), ctx.path(dst)
+            if sp is None or dp is None:
+                return 'link_copy'
+            if lit_shim(ctx, src) and base(dst) != real_base(sp):
+                return 'link_copy'
+        proven.append((m.start(), m.end()))
+    for m in CODE_LINK.finditer(text):
+        if in_str(m.start()) or any(a <= m.start() < b for a, b in pl_spans):
+            continue
+        m2 = SECOND.match(text, m.end())
+        lits = [m.group(2)] + ([m2.group(2)] if m2 else [])
+        shims = [x for x in lits if lit_shim(ctx, x)]
+        if not shims:
+            continue
+        if len(lits) < 2:
+            return 'link_copy'
+        for x in shims:  # either argument order (keyword arguments): the other one is the new name
+            other = lits[1] if x is lits[0] else lits[0]
+            p, op = ctx.path(x), ctx.path(other)
+            if p is None:
+                return 'link_copy'
+            new = base(x) if other.endswith('/') or (op is not None and os.path.isdir(op)) else base(other)
+            if new != real_base(p):
+                return 'link_copy'
+        proven.append((m.start(), (m2.end() if m2 else m.end())))
+    for m in code_exec_rx(text).finditer(text):
+        if in_str(m.start()):
+            continue
+        prog = ctx.prog_path(m.group(2))
+        if shim_prog(ctx, prog):
+            a0 = ARGV_FIRST.match(text, m.end())
+            if prog == '?' or not a0 or base(a0.group(2)) != real_base(prog):
+                return 'rename'
+            proven.append((m.start(), a0.end()))
+    for m in CODE_EXE.finditer(text):
+        if in_str(m.start()):
+            continue
+        prog = ctx.prog_path(m.group(2))
+        if shim_prog(ctx, prog):
+            op = text.rfind('(', 0, m.start())
+            first = STR.search(text, op + 1, m.start()) if op >= 0 else None
+            if prog == '?' or not first or base(first.group(2)) != real_base(prog):
+                return 'rename'
+            proven.append((m.start(), m.end()))
+    for m in CODE_PERL.finditer(text):
+        if in_str(m.start()):
+            continue
+        prog = ctx.prog_path(m.group(2))
+        if shim_prog(ctx, prog):
+            if prog == '?' or not m.group(4) or base(m.group(4)) != real_base(prog):
+                return 'rename'
+            proven.append((m.start(), m.end()))
+    for m in CODE_RUBY.finditer(text):
+        if in_str(m.start()):
+            continue
+        prog = ctx.prog_path(m.group(2))
+        if shim_prog(ctx, prog):
+            if prog == '?' or base(m.group(4)) != real_base(prog):
+                return 'rename'
+            proven.append((m.start(), m.end()))
+    for m in CODE_NODE.finditer(text):
+        if in_str(m.start()):
+            continue
+        prog = ctx.prog_path(m.group(2))
+        if shim_prog(ctx, prog) and 'argv0' in text:
+            line_end = text.find('\n', m.end())
+            seg = text[m.end():len(text) if line_end < 0 else line_end]
+            a0 = NODE_ARGV0.search(seg)
+            if prog == '?' or not a0 or base(a0.group(2)) != real_base(prog):
+                return 'rename'
+        if shim_prog(ctx, prog):
+            proven.append((m.start(), m.end()))
+    write = WRITE_ANY.search(text)
+    for m in CODE_READ.finditer(text):
+        lit = m.group(2) or m.group(4) or m.group(6)
+        if lit_shim(ctx, lit):
+            if write:
+                return 'link_copy'
+            proven.append((m.start(), m.end()))
+    shells = []
+    for m in CODE_SHELL.finditer(text):
+        if in_str(m.start()):
+            continue
+        shells.append((m.start(2), m.end(2), m.group(2)))
+    js = bool(JS_RX.search(text))
+    for m in BACKTICK.finditer(text):
+        if js and not SHELL_CALL_BEFORE.search(text[max(0, m.start() - 40):m.start()]):
+            continue  # a JavaScript template literal is a string; only a shell call's argument is a command line
+        shells.append((m.start(1), m.end(1), m.group(1)))
+    for m in QX.finditer(text):
+        g = next((x for x in (m.group(1), m.group(2), m.group(3), m.group(4), m.group(6)) if x is not None), '')
+        shells.append((m.start(), m.end(), g))
+    for m in TRIPLE.finditer(text):
+        if SHELL_CALL_BEFORE.search(text[max(0, m.start() - 40):m.start()]):
+            shells.append((m.start(2), m.end(2), m.group(2)))
+    for a, b, body in shells:
+        body = body.replace('\\"', '"').replace("\\'", "'").replace('\\`', '`').replace('\\\\', '\\')
+        r = judge(body, ctx, depth + 1)
+        if r:
+            return r
+        proven.append((a - 1, b + 1))  # with its quotes: a string occurrence below spans them
+    for rx in (SAFE_CALL, PATH_SAFE, RE_PATTERN):
+        for m in rx.finditer(text):
+            if not in_str(m.start()):
+                proven.append((m.start(2) - 1, m.end(2) + 1))
+    proven += [(m.start(), m.end()) for m in REGEX_LIT.finditer(text) if not in_str(m.start())]
+    # every trigger occurrence must lie in a proven span
+    occ = [(m.start(), m.end()) for m in INST_WORD.finditer(text)]
+    occ += [(m.start(), m.end()) for m in TOOL_WORD.finditer(text)]  # a command line held in a string (Viktor 69744 (2))
+    occ += [(m.start(), m.end()) for m in SHIM_ABS.finditer(text) if ctx.shim(os.path.normpath(m.group(0)))]
+    for m in STR_ANY.finditer(text):
+        v = m.group(0).strip('"\'`')
+        if v and len(v) <= 1024 and '\n' not in v and lit_shim(ctx, v):
+            occ.append((m.start(), m.end()))
+    if occ:
+        proven.sort()
+        for a, b in occ:
+            if not any(pa <= a and b <= pb for pa, pb in proven):
+                return 'unproven'
+    return None
+
+
+KEY_RX = re.compile(r'(?i)xcode-select[^\n]{0,64}?-{1,2}install|installondemand|install command line developer tools'
+                    r'|\bargv0\s*=|\bexec\s+-\w*[al]\b|\bhash\s+-p\b|softwareupdate[^\n]{0,64}?-\w*i')
+KEY_LINK = re.compile(r'(?i)(?:^|[\s;&|(`"\'])(?:ln|gln|cp|gcp|ditto|rsync|install|cat|dd|mv|tee)\s')
+
+
+def keyword_check(text):
+    """Fail-closed look at text the scan could not close: the danger words, per line."""
+    for line in text.split('\n'):
+        if KEY_RX.search(line):
+            return 'unclosed'
+        if re.search(r'usr/+(?:bin|libexec)/', line) and KEY_LINK.search(line):
+            return 'unclosed'
+    return None
+
+
+DECODER_RX = re.compile(r'(?:^|\s)(?:(?:g?base64|b64decode|openssl\s+(?:base64|enc))\s(?:[^|]*\s)?(?:-[a-zA-Z]*[dD]|--decode)'
+                        r'\b|xxd\s(?:[^|]*\s)?-[a-z]*r|uudecode|(?:g|z)?unzip|gunzip|zcat|gzip\s+-[a-z]*d|bunzip2|xz\s+-d|'
+                        r'unxz|rev(?:\s|$)|tr\s)')
+
+
+def pipe_into_shell(s, neutral):
+    """Lines whose pipeline ends in a shell or interpreter reading stdin: what the earlier stages print is code."""
+    out = []
+    for no, line in enumerate(neutral.split('\n')):
+        stages = re.split(r'(?<![|>])\|(?!\|)', line)
+        if len(stages) < 2:
+            continue
+        readers = [stdin_reader(st) for st in stages[1:]]
+        reader = next((x for x in ('zshell', 'shell', 'code') if x in readers), None)
+        if not reader:
+            continue
+        if any(DECODER_RX.search(plain(st)) for st in stages[:-1]):
+            out.append(('decoded', ''))  # base64 -d | sh: the code is not in the command's text
+        for st in stages[:-1]:
+            toks = words(st)
+            if toks and base(toks[0]).lower() in ('echo', 'printf', 'print', 'cat'):
+                out.append((reader, ' '.join(t for t in toks[1:] if not QRX.search(t) and UNK not in t)))
+        out += [(reader, raw) for ln_no, raw in s.quoted if ln_no == no]
+    return out
+
+
+def judge(cmd, ctx=None, depth=0, force_heredoc=None, shell=None):
+    """The first rule that refuses the command, or None. Past the time budget: 'budget' (fail-closed)."""
+    if ctx is None:
+        ctx = Ctx(os.getcwd(), os.environ)
+    if ctx.hint is None:
+        ctx.set_hint(cmd)
+    saved = ctx.shell
+    if shell:
+        ctx.shell = 'zsh' if shell == 'zsh' else 'sh'
+    try:
+        if depth:
+            return _judge(cmd, ctx, depth, force_heredoc)
+        try:
+            return _judge(cmd, ctx, depth, force_heredoc)
+        except OverBudget:
+            return 'budget'
+    finally:
+        ctx.shell = saved
+
+
+def _judge(cmd, ctx, depth, force_heredoc):
+    if depth > MAX_DEPTH:
+        return None
+    s = scan(cmd.replace('\\\n', ''), force_heredoc)
+    neutral = ''.join(s.out)
+    for toks, later in split_pipelines(neutral):
+        r = judge_cmd(toks, later, ctx, depth)
+        if r:
+            return r
+    for kind, text in s.code + pipe_into_shell(s, neutral):
+        if kind == 'decoded':
+            return 'unproven'
+        if kind == 'runout':
+            if not WHICH_RX.match(text) and not MKTEMP_RX.match(text) and text_trigger(ctx, text):
+                return 'unproven'
+            continue
+        if kind == 'code':
+            r = code_judge(text, ctx, depth)
+        else:  # 'sub' (a substitution: the current shell), 'force', a named shell reading the text
+            sh = {'shell': 'sh', 'cshell': 'sh', 'zshell': 'zsh', 'czshell': 'zsh'}.get(kind)
+            r = judge(text, ctx, depth + 1, 'shell' if kind in ('cshell', 'czshell', 'force') else None, shell=sh)
+        if r:
+            return r
+    for seg, body in s.bodies:
+        if not data_consumer(seg, ctx) and text_trigger(ctx, body):
+            return 'unproven'
+    for seg, inner, kind in s.procsubst:
+        reads = stdin_reader(seg + ' /dev/stdin') if kind == '<' else stdin_reader(inner)
+        if reads and text_trigger(ctx, inner if kind == '<' else cmd):
+            return 'unproven'
+    for text in s.unclosed:
+        r = keyword_check(text)
+        if r:
+            return r
+    return None
+
+
+def log_deny(digest, rule):
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        fd = os.open(DENY_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'a') as f:
+            f.write(json.dumps({'ts': int(time.time()), 'rule': rule, 'sha256': digest}) + '\n')
+    except OSError:
+        pass
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except Exception:
+        return 0
+    if not isinstance(data, dict) or data.get('tool_name') != 'Bash':
+        return 0
+    cmd = (data.get('tool_input') or {}).get('command') or ''
+    if not isinstance(cmd, str):
+        return 0
+    cwd = data.get('cwd') if isinstance(data.get('cwd'), str) and data.get('cwd').startswith('/') else os.getcwd()
+    rule = judge(cmd, Ctx(cwd, os.environ))
+    if rule is None:
+        return 0
+    log_deny(hashlib.sha256(cmd.encode()).hexdigest(), rule)
+    if rule == 'budget':
+        print('CLT-TELEPITO-KAPU (card efeedb88): budget. A parancs túl nagy ahhoz, hogy a kapu %.1f mp alatt '
+              'végigolvassa; bontsd kisebb hívásokra (a kapu ilyenkor tilt, nem enged).' % BUDGET_S, file=sys.stderr)
+        return 2
+    if rule == 'unproven':
+        print('CLT-TELEPITO-KAPU (card efeedb88, ADMIN-ABLAK): unproven. A parancsban egy Xcode-shim útja, a '
+              'telepítő neve, xcode-select vagy softwareupdate áll olyan helyen, amit a kapu nem tud adatként '
+              'igazolni (ismeretlen futtató, kapcsoló vagy kódhely). Írd egyszerűbben (adat: echo, grep, cat, '
+              'git commit -m, heredoc egy fájlba), vagy a shimet saját nevén futtasd. Ha telepítés valóban kell: '
+              'Klodel jelenti be Patriknak.', file=sys.stderr)
+        return 2
+    print(f'CLT-TELEPITO-KAPU (card efeedb88, ADMIN-ABLAK): {rule}. A parancs a macOS "Install Command Line Developer '
+          'Tools" ablakát indíthatja (egy Xcode-shim más néven vagy más argv[0]-val futtatva, vagy a telepítő '
+          'közvetlenül), és bejelentetlen ablak a gazda gépén tilos. A shim viselkedését szövegből olvasd (xcode-select, '
+          'xcrun man), ne futtatással mérd; saját néven futtatni (/usr/bin/git) szabad. Ha telepítés valóban kell: '
+          'Klodel jelenti be Patriknak.', file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Exception as e:  # fail-closed
+        print(f'CLT-TELEPITO-KAPU error: {type(e).__name__}', file=sys.stderr)
+        sys.exit(2)

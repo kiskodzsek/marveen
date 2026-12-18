@@ -82,6 +82,8 @@ const EXEMPT: Record<string, string> = {
     'the unit test of prod-tree-write-gate.py (run: python3 -I scripts/hooks/prod-tree-write-gate_test.py); not itself a hook (11c4a5fe)',
   'tmux-kill-gate_test.py':
     'the unit test of tmux-kill-gate.py (run: python3 -I scripts/hooks/tmux-kill-gate_test.py); not itself a hook (ad7edaec)',
+  'clt-installer-gate_test.py':
+    'the unit test of clt-installer-gate.py (run: python3 -I scripts/hooks/clt-installer-gate_test.py); not itself a hook (efeedb88)',
   'proc-env-gate_test.py':
     'the unit test of proc-env-gate.py (run: python3 -I scripts/hooks/proc-env-gate_test.py); not itself a hook (b689393d)',
   'big-read-gate_test.py':
