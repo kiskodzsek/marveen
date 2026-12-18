@@ -8,7 +8,6 @@ import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 import { KC_V5_JURO_TEMPLATE } from './sandbox/kc-v5-juro-template.js'
 import { KC_V6_TEMPLATE } from './sandbox/kc-v6-template.js'
 import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
-import { KC_V6_PWMCP_TEMPLATE } from './sandbox/kc-v6-pwmcp-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -36,10 +35,6 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // TMPDIR and other Claude Code project folders refused (card 869b949c). kc-v6-juro: the same block on kc-v5-juro.
   'kc-v6': { template: KC_V6_TEMPLATE, sha256: '7c0758b051c76cdc223fa2d7c8c95b2157fec0e6bed6475e6aade1dd3817b273' },
   'kc-v6-juro': { template: KC_V6_JURO_TEMPLATE, sha256: '4faf418a1a86f53bf0971e5ba5a2eba8bc6236050c6c75476c39d4d8a8c2397a', onlyFor: 'juro' },
-  // kc-v6 + block (17): the agent's own Playwright MCP browser socket (card d2c4f99c part 2, Viktor 69435); one template,
-  // each name rendered for its one agent.
-  'kc-v6-mira': { template: KC_V6_PWMCP_TEMPLATE, sha256: '1b90b6185087fc4a6150e7e847d296289219bec07b32f308e6e0e07378f6133c', onlyFor: 'mira' },
-  'kc-v6-pulzus': { template: KC_V6_PWMCP_TEMPLATE, sha256: '1b90b6185087fc4a6150e7e847d296289219bec07b32f308e6e0e07378f6133c', onlyFor: 'pulzus' },
 })
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the

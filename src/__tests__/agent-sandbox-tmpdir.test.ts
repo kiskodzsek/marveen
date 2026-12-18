@@ -76,6 +76,22 @@ describe('kc-v6: the profile text', () => {
   })
 })
 
+// Viktor 69516 (1): the SBPL regex has no counted repetition. `[0-9a-f]{8}` compiles, but the rule then matches
+// nothing, silently (an allow that never opens, a deny that never refuses). Measured twice (12-04 and 12-18), so a gate.
+const SBPL_REGEX = /#"((?:[^"\\]|\\.)*)"/g
+const countedRepetition = (template: string): string[] =>
+  [...template.matchAll(SBPL_REGEX)].map((m) => m[1]!).filter((rx) => /\{\s*\d/.test(rx))
+
+describe('SBPL regexes: no counted repetition {n}', () => {
+  it('the check finds the form that failed live (positive control)', () => {
+    expect(countedRepetition('(allow x (regex #"^/a/pw-[0-9a-f]{8}/b$"))')).toEqual(['^/a/pw-[0-9a-f]{8}/b$'])
+    expect(countedRepetition('(deny x (regex #"^/a/(b|c)(/|$)"))')).toEqual([])
+  })
+  it('no profile template has one', () => {
+    for (const [name, p] of Object.entries(SANDBOX_PROFILES)) expect([name, countedRepetition(p.template)]).toEqual([name, []])
+  })
+})
+
 describe('the own TMPDIR (prepareSandboxTmpDir, fail closed)', () => {
   it('created 0700 below the agent folder; an existing folder is set to 0700', () => {
     mkdirSync(join(tmp, 'agents', 'kernel'), { recursive: true })
