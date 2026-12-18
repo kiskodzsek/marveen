@@ -67,7 +67,9 @@ describe('CLT-installer gate wiring (efeedb88)', () => {
     // platform-independent shapes: CI is not macOS, and a variable source counts as a shim there too
     expect(runHook(command, 'ln -sf /usr/bin/git "$S/foo" && "$S/foo" --version')).toBe(2)
     expect(runHook(command, 'xcode-select --install')).toBe(2)
-    expect(runHook(command, 'bash -c "exec -a foo git --version"')).toBe(2)
+    // not a bare "git": its PATH lookup decides, and a git hook runs with git's exec-path (a real, non-shim git) first
+    // on PATH, and on ubuntu CI /usr/bin/git is no shim; an unknown name in a shim folder is a possible shim anywhere
+    expect(runHook(command, 'bash -c "exec -a foo /usr/bin/$T --version"')).toBe(2)
     expect(runHook(command, `osascript -e 'tell application "Install Command Line Developer Tools" to quit'`)).toBe(0)
     expect(runHook(command, 'xcode-select -p')).toBe(0)
     expect(runHook(command, '/usr/bin/git status')).toBe(0)
