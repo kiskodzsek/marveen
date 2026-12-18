@@ -13,6 +13,9 @@ Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the cl
 are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
+NYITOTT fail-open: card fb884720 (20 shapes in these four classes: dd ibs=/count=/hex/product sizes, cd -P/-q/--,
+CDPATH, cd -, cd +N, $PWD, dirs DIR, grouped xargs -0I/-tI options, quoted or escaped ~), Viktor 69882; not an accepted
+limit (Klodel 69884).
 
 Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
 command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
