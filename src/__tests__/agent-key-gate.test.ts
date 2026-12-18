@@ -290,8 +290,8 @@ describe('a0d61d8b ONE vault value for ONE agent: GET /api/vault/gsc-readonly-sa
     ok(judge('GET', '/api/vault/gsc-readonly-sa?'))
   })
   it('another agent\'s key is refused', () => {
-    // radar and magnes read it since d2c4f99c P4, szigma since its kc-v6 switch (the SEO MCP servers); the full pair
-    // table is tested below
+    // radar and magnes read it since d2c4f99c P4 (the SEO MCP servers), szigma since its kc-v6 switch (GSC only); the
+    // full pair table is tested below
     for (const a of ['dave', 'viktor', 'klodel', 'mira', 'juro', 'Kernel', 'KERNEL', 'kernel ', '']) {
       no(judge('GET', '/api/vault/gsc-readonly-sa', undefined, a))
     }
@@ -527,7 +527,7 @@ describe('d2c4f99c P4 vault values by (agent, id), exact pairs', () => {
     kernel: ['gsc-readonly-sa'],
     radar: ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com', 'YOUTUBE_DATA_API_KEY'],
     magnes: ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'],
-    szigma: ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'],
+    szigma: ['gsc-readonly-sa'],
     mira: ['metricool-user', 'metricool-password'],
     juro: ['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav'],
     dave: ['github-dave-github_personal_access_token', 'FAL_KEY'],
@@ -555,6 +555,8 @@ describe('d2c4f99c P4 vault values by (agent, id), exact pairs', () => {
     no(judge('GET', '/api/vault/dataforseo-password', undefined, 'juro'))
     no(judge('GET', '/api/vault/dataforseo-login', undefined, 'radar'))
     no(judge('GET', '/api/vault/YT_PUBLISH_REFRESH_TOKEN', undefined, 'radar'))
+    // szigma: GSC only; its ads MCP runs dry, so the ads service account is not its pair (Viktor 69575)
+    no(judge('GET', `/api/vault/${encodeURIComponent('ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com')}`, undefined, 'szigma'))
     // d2c4f99c part 4: dave's two values are dave's only; the main GitHub token (klodeldev) is nobody's
     for (const a of ['kernel', 'radar', 'mira', 'juro', 'pulzus', 'viktor', 'szigma']) {
       no(judge('GET', '/api/vault/github-dave-github_personal_access_token', undefined, a))

@@ -66,9 +66,11 @@ function decodeId(raw: string): string | null {
 // (the CLAUDE.md gives Metricool to Mira only). juro: the three Bearer tokens of the mcpsvc connectors
 // (vault-headers-helper.mjs). dave (card d2c4f99c part 4, decision Klodel re 69476): the GitHub token of its own
 // github-dave MCP server (agents/dave/.mcp.json, vault-env-wrapper) and the fal.ai key of tools/fal/fal-gen.mjs
-// (vault-env-wrapper); nothing else of the vault. szigma (card d2c4f99c, its kc-v6 switch, Szigma 69568): the same
-// SEO MCP servers as magnes (agents/szigma/.mcp.json), so the same two ids; without them gsc_search_analytics stops
-// with "the vault has no usable gsc-readonly-sa" under the profile.
+// (vault-env-wrapper); nothing else of the vault. szigma (card d2c4f99c, its kc-v6 switch, Szigma 69568): the GSC
+// service account only, as kernel; without it gsc_search_analytics stops with "the vault has no usable
+// gsc-readonly-sa" under the profile. Its ads MCP runs dry (tools/ads-mcp/ads-mcp.mjs reads the ads key only with
+// ADS_MODE=live, which no .mcp.json sets; Viktor 69575), so the ads id is not listed; live ads is a new pair and a new
+// review.
 // dataforseo-login/-password (dfs-mcp) are NOT listed: measured 12-04, the vault holds no entry with those ids (the
 // DataForSEO MCP has no credentials, with or without a profile); a value added later is a new pair and a new review.
 const SEO_MCP_VAULT_IDS = ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'] as const
@@ -76,7 +78,7 @@ const VAULT_IDS_BY_AGENT: Readonly<Record<string, readonly string[]>> = Object.f
   kernel: Object.freeze(['gsc-readonly-sa']),
   radar: Object.freeze([...SEO_MCP_VAULT_IDS, 'YOUTUBE_DATA_API_KEY']),
   magnes: Object.freeze([...SEO_MCP_VAULT_IDS]),
-  szigma: Object.freeze([...SEO_MCP_VAULT_IDS]),
+  szigma: Object.freeze(['gsc-readonly-sa']),
   mira: Object.freeze(['metricool-user', 'metricool-password']),
   juro: Object.freeze(['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav']),
   dave: Object.freeze(['github-dave-github_personal_access_token', 'FAL_KEY']),
