@@ -8,6 +8,8 @@ import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 import { KC_V5_JURO_TEMPLATE } from './sandbox/kc-v5-juro-template.js'
 import { KC_V6_TEMPLATE } from './sandbox/kc-v6-template.js'
 import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
+import { KC_V7_TEMPLATE } from './sandbox/kc-v7-template.js'
+import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -35,6 +37,10 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // TMPDIR and other Claude Code project folders refused (card 869b949c). kc-v6-juro: the same block on kc-v5-juro.
   'kc-v6': { template: KC_V6_TEMPLATE, sha256: '7c0758b051c76cdc223fa2d7c8c95b2157fec0e6bed6475e6aade1dd3817b273' },
   'kc-v6-juro': { template: KC_V6_JURO_TEMPLATE, sha256: '4faf418a1a86f53bf0971e5ba5a2eba8bc6236050c6c75476c39d4d8a8c2397a', onlyFor: 'juro' },
+  // kc-v6 + blocks (17)-(18): the installer's on-demand service refused the lookup; xcode-select, softwareupdate, the
+  // installer app and the debuggers not started (cards efeedb88, 0031d482). kc-v7-juro: the same block on kc-v6-juro.
+  'kc-v7': { template: KC_V7_TEMPLATE, sha256: 'c3227ea51232466bea91d5a7d464df3b018a83c0aae791197cdf854b2b3fb4ab' },
+  'kc-v7-juro': { template: KC_V7_JURO_TEMPLATE, sha256: '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f', onlyFor: 'juro' },
 })
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the

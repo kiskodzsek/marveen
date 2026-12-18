@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Tests for clt-installer-gate.py (card efeedb88). Nothing here runs a shim or an installer: every case is a command
+TEXT fed to the gate as a PreToolUse payload. Run: python3 -I scripts/hooks/clt-installer-gate_test.py"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GATE = os.path.join(HERE, 'clt-installer-gate.py')
+spec = importlib.util.spec_from_file_location('clt_gate', GATE)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+
+APP = 'Install Command Line Developer Tools'
+# The table runs on every platform (CI is ubuntu: no shim there), so is_shim is a fixed stand-in for the table; the
+# real one is checked on macOS below. Shims of the table: the 2026-12-18 names; true/crontab/sleep are not.
+REAL_IS_SHIM = gate.is_shim
+REAL_WHICH = gate.which
+NOT_SHIMS = {'true', 'crontab', 'sleep', 'sh', 'ls', 'distnoted', 'lsd', 'PlistBuddy', 'env', 'bash'}
+
+
+def fake_is_shim(p):
+    return p.startswith(('/usr/bin/', '/usr/libexec/')) and p.rstrip('/').rsplit('/', 1)[-1] not in NOT_SHIMS
+
+
+gate.is_shim = fake_is_shim
+gate.which = lambda name, path_var: '/usr/bin/' + name  # every bare name "found" in /usr/bin; NOT_SHIMS decides
+BLOCK = [
+    # round 2 (Viktor 69656): loops, globs, braces, writers with option arguments, mktemp, argument lists in code
+    ('link_copy', 'for f in git make; do cp /usr/bin/$f ./x-$f; done'),
+    ('link_copy', 'cp /usr/bin/g* ./x'),
+    ('link_copy', 'ln -s {/usr/bin/git,./foo}'),
+    ('link_copy', 'D=$(mktemp -d); cp /usr/bin/git $D/foo'),
+    ('link_copy', 'head -c 99999999 /usr/bin/git > ./foo'),
+    ('link_copy', 'cat /usr/bin/git > ./foo 2>&1'),
+    ('link_copy', 'cp "$(command -v git)" ./foo'),
+    ('link_copy', 'python3 -c \'import subprocess; subprocess.run(["/bin/cp", "/usr/bin/git", "foo"])\''),
+    ('link_copy', "perl -e 'system \"ln\", \"-s\", \"/usr/bin/git\", \"foo\"'"),
+    ('link_copy', "node -e 'require(\"child_process\").execFileSync(\"ln\", [\"-s\", \"/usr/bin/git\", \"foo\"])'"),
+    ('installer', 'osascript -e \'launch application "Install Command Line Developer Tools"\''),
+    # fail-closed: text the scan cannot close (an apostrophe opens a quote that hides the next lines; a heredoc
+    # without its end tag) gets the keyword check
+    ('unclosed', "echo it's done\nxcode-select --install"),
+    ('unclosed', "cat <<'X'\nln -s /usr/bin/git ./foo"),
+    # the 2026-12-18 command, verbatim (Viktor, hibanapló)
+    ('link_copy', 'ln -sf /usr/bin/git ./foo && ./foo --version'),
+    ('link_copy', 'cd /tmp/x; ln -s /usr/bin/lldb d'),
+    ('link_copy', 'cp /usr/bin/make ./m'),
+    ('link_copy', 'ditto /usr/bin/xcrun ./xr'),
+    ('link_copy', 'rsync -a /usr/libexec/kernelmanagerd ./km'),
+    ('link_copy', 'install -m 755 /usr/bin/clang ./cc'),
+    ('link_copy', "ln -s '/usr/libexec/kcgend' kg"),
+    ('link_copy', 'ln -s "/usr/bin/git" foo'),
+    ('link_copy', 'l""n -s /usr/bin/git foo'),
+    ('link_copy', 'ln -s /us\\\nr/bin/git foo'),
+    ('link_copy', '/bin/ln -s /usr/bin/xcrun ./x'),
+    ('link_copy', 'gln -s /usr/libexec/kcgend bar'),
+    ('link_copy', "python3 -c \"import os; os.symlink('/usr/bin/git', 'foo')\""),
+    ('link_copy', "python3 -c \"import shutil; shutil.copy2('/usr/bin/make', 'mk')\""),
+    ('link_copy', "node -e \"require('fs').symlinkSync('/usr/bin/git','foo')\""),
+    ('rename', 'bash -c "exec -a git /usr/bin/make --version"'),
+    ('rename', '(exec -a foo /usr/bin/git --version)'),
+    ('rename', 'exec -cla foo /usr/bin/git'),
+    ('rename', "python3 -c \"import os; os.execv('/usr/bin/git', ['foo', '--version'])\""),
+    ('rename', "node -e \"require('child_process').spawnSync('/usr/bin/git',['--version'],{argv0:'foo'})\""),
+    ('xcode_install', 'xcode-select --install'),
+    ('xcode_install', 'sudo xcode-select --install'),
+    ('xcode_install', 'x"code-select" --install'),
+    ('xcode_install', '/usr/bin/xcode-select --install 2>&1'),
+    ('swupdate', 'softwareupdate -i "Command Line Tools for Xcode-16.0"'),
+    ('swupdate', 'softwareupdate --install --all'),
+    ('swupdate', 'softwareupdate -ia'),
+    ('installer', f'open "/System/Library/CoreServices/{APP}.app"'),
+    ('installer', f'open -a "{APP}"'),
+    ('installer', f'"/System/Library/CoreServices/{APP}.app/Contents/MacOS/{APP}"'),
+    ('installer', f"osascript -e 'tell application \"{APP}\" to activate'"),
+    ('installer', f"osascript -e 'launch application \"{APP}\"'"),
+    ('installer', 'launchctl kickstart gui/501/com.apple.dt.CommandLineTools.installondemand'),
+    # code contexts: -c/-e arguments and heredocs read by an interpreter
+    ('xcode_install', 'echo "$(xcode-select --install)"'),
+    ('xcode_install', 'cat <<\'X\' | bash\nxcode-select --install\nX'),
+    ('link_copy', 'bash <<\'X\'\ncd /tmp\nln -s /usr/bin/git foo\nX'),
+    ('link_copy', 'python3 -I - <<\'PY\'\nimport os\nos.symlink("/usr/bin/git", "f")\nPY'),
+    ('link_copy', "python3 -c 'import subprocess; subprocess.run([\"ln\", \"-s\", \"/usr/bin/git\", \"f\"])'"),
+    ('xcode_install', "python3 -c 'import subprocess; subprocess.run([\"xcode-select\", \"--install\"])'"),
+    ('rename', "sh -c 'exec -a foo git --version'"),
+    ('rename', "python3 -c \"import subprocess; subprocess.run(['foo'], executable='/usr/bin/git')\""),
+    ('installer', f'osascript <<\'E\'\ntell application "{APP}" to activate\nE'),
+    ('link_copy', 'find . -name "*.nomatch" -exec ln -s /usr/bin/git {} \\;'),
+    ('xcode_install', 'env FOO=1 /usr/bin/xcode-select --install'),
+    ('link_copy', 'bash -lc "cd /tmp && ln -s /usr/bin/git foo"'),
+    ('link_copy', 'cp /usr/bin/git $W/bin'),
+    ('link_copy', 'ln -s /usr/bin/git "$S/my git"'),
+    ('rename', 'exec -a git /usr/bin/make --version'),
+    ('link_copy', 'cp /usr/bin/$TOOL ./t'),
+    ('link_copy', 'ln -s /usr/bin/g* ./x'),
+    ('rename', "node -e \"require('child_process').spawn('/usr/bin/git', [], {argv0: 'foo'})\""),
+    # round 3 (Viktor 69744): per-tool options (F1), runners (F2), stdin code (F3), glued code (F4), $'..' (F5),
+    # argv[0] (F6), shell text in code (F7), copies in code (F8), open -a with a variable (F9); the fail-closed rule
+    ('link_copy', 'cp -f /usr/bin/git foo'),
+    ('link_copy', 'ln -s -f /usr/bin/git foo'),
+    ('link_copy', 'cp -v -f /usr/bin/git foo'),
+    ('xcode_install', 'repeat 1 xcode-select --install'),
+    ('xcode_install', 'script -q /dev/null xcode-select --install'),
+    ('xcode_install', 'arch -arch arm64 xcode-select --install'),
+    ('unproven', "echo 'xcode-select --install' | sh 2>&1"),  # the flow rule refuses first
+    ('link_copy', """python3 -c'import os; os.symlink("/usr/bin/git", "foo")'"""),
+    ('link_copy', """perl -e'symlink("/usr/bin/git", "foo")'"""),
+    ('xcode_install', "$'\\x78code-select' --install"),
+    ('rename', 'exec -l /usr/bin/git --version'),
+    ('xcode_install', """node -e 'const cp=require("child_process"); cp.execSync(`xcode-select --install`)'"""),
+    ('link_copy', """python3 -c 'import shutil; shutil.copyfileobj(open("/usr/bin/git","rb"), open("foo","wb"))'"""),
+    ('installer', 'A="Install Command Line Developer Tools"; open -a "$A"'),
+    ('xcode_install', 'python3 bin/bg-run.py work/x.log xcode-select --install'),
+    ('xcode_install', 'timeout 60 python3 tools/run.py -- xcode-select --install'),
+    ('link_copy', """perl -MFile::Copy=cp -e 'cp("/usr/bin/git", "foo")'"""),
+    ('link_copy', """perl -e 'print 1' -e 'symlink("/usr/bin/git", "foo")'"""),
+    ('unproven', """node -e 'const c="xcode-select --install"; require("child_process").execSync(c)'"""),
+    ('unproven', """python3 -c 'import sys; open("foo","wb").write(open(sys.argv[1],"rb").read())' /usr/bin/git"""),
+    ('unproven', "sed -n 'w foo' /usr/bin/git"),
+    ('unproven', """awk 'BEGIN { system("xcode-select --install") }'"""),
+    ('unproven', 'gcp-like-tool /usr/bin/git ./foo'),
+    # round 3, mutation kills (each row is the only one that reaches its line in this table)
+    ('unproven', 'for f in ' + ' '.join(str(n) for n in range(1, 71)) + '; do ln -s /usr/bin/true ./t$f; done'),
+    ('unproven', 'mytool /usr/bin/git'),
+    ('unproven', 'echo /usr/bin/git | mytool'),
+    ('unproven', "git -c alias.x='!xcode-select --install' x"),
+    ('rename', 'echo exec -a foo git | sh'),
+    ('link_copy', """python3 -c 'import os; os.symlink("/usr/bin/git")'"""),
+    ('link_copy', "python3 - <<'PY'\nimport os\nos.symlink('/usr/bin/git', 'foo')\nPY"),
+    ('link_copy', """python3 -c 'from pathlib import Path; Path("foo").symlink_to("/usr/bin/git")'"""),
+    ('link_copy', """python3 -c 'from pathlib import Path; Path("/tmp/x/${n}").symlink_to("/usr/bin/git")'"""),
+    ('link_copy', """python3 -c 'import os; os.symlink("/usr/bin/${n}", "foo")'"""),
+    ('unproven', "mytool <<'X'\nxcode-select --install\nX"),
+    ('unproven', 'source <(echo xcode-select --install)'),
+    # round 3 (independent probe on the round-3 head): shell -c anywhere in the options, perl -l/-0 digits, node
+    # -pe, stdin readers with option values, unknown xcode-select/softwareupdate arguments, runner variables,
+    # nested substitutions, a substitution's output run by eval, a decoder into a shell, file primitives as
+    # sinks, os.exec* under an import alias, JXA doShellScript
+    ('unproven', 'set -- --install; xcode-select "$@"'),
+    ('xcode_install', "bash -cx 'xcode-select --install'"),
+    ('xcode_install', "zsh -c -x 'xcode-select --install'"),
+    ('link_copy', 'bash -c -x \'ln -s "$0" "$1"\' /usr/bin/git foo'),
+    ('xcode_install', 'echo $(( $(xcode-select --install >/dev/null 2>&1; echo 1) + 1 ))'),
+    ('xcode_install', 'cat <<EOF\n$(true; (xcode-select --install))\nEOF'),
+    ('unproven', 'eval "$(echo xcode-select --install)"'),
+    ('xcode_install', 'echo xcode-select --install | (sh)'),
+    ('unproven', 'echo xcode-select --install | bash -o errexit'),
+    ('xcode_install', "bash --rcfile /dev/null <<'EOF'\nxcode-select --install\nEOF"),
+    ('xcode_install', 'ruby -E UTF-8 <<\'EOF\'\nsystem("xcode-select --install")\nEOF'),
+    ('installer', "osascript -l AppleScript <<'EOF'\ntell application \"" + APP + "\" to activate\nEOF"),
+    ('unproven', 'echo --install | xargs xcode-select'),
+    ('swupdate', 'F=-ia; softwareupdate $F'),
+    ('unproven', 'echo eGNvZGUtc2VsZWN0IC0taW5zdGFsbA== | base64 -d | sh'),
+    ('xcode_install', 'X=xcode-select; mytool $X --install'),
+    ('xcode_install', 'mytool ${XS:-xcode-select} --install'),
+    ('unproven', "perl -le 'symlink $ARGV[0], $ARGV[1]' /usr/bin/git foo"),
+    ('unproven', "perl -0e 'symlink $ARGV[0], $ARGV[1]' /usr/bin/git foo"),
+    ('unproven', 'node -pe \'require("fs").symlinkSync(process.argv[1], process.argv[2])\' /usr/bin/git foo'),
+    ('unproven', 'awk -v p=/usr/bin/git \'BEGIN { system("ln -s " p " foo") }\''),
+    ('unproven', 'python3 -c \'import io; d = io.FileIO("/usr/bin/git").readall(); f = io.FileIO("foo", "w"); f.write(d)\''),
+    ('unproven', 'python3 -c \'import os; i = os.open("/usr/bin/git", os.O_RDONLY); d = os.read(i, 1 << 25)\''),
+    ('unproven', 'python3 -c \'r = "rb"; d = open("/usr/bin/git", r).read(); open("foo", "wb").write(d)\''),
+    ('unproven', 'ruby -e \'d = File.new("/usr/bin/git").read; File.new("foo", "w", 0755).write(d)\''),
+    ('unproven', 'perl -e \'open I, "<", "/usr/bin/git"; open O, ">", "foo"; local $/; print O readline(I)\''),
+    ('link_copy', 'node --input-type=module -e \'import { cpSync } from "node:fs"; cpSync("/usr/bin/git", "foo")\''),
+    ('link_copy', 'node -e \'process.getBuiltinModule("fs").cpSync("/usr/bin/git", "foo")\''),
+    ('xcode_install', 'osascript -l JavaScript -e \'var a = Application.currentApplication(); a.includeStandardAdditions = true; a.doShellScript("xcode-select --install")\''),
+    ('rename', 'python3 -c \'import os as o; o.execv("/usr/bin/git", ["foo"])\''),
+    ('rename', 'python3 -c \'from os import execv as ev; ev("/usr/bin/git", ["foo"])\''),
+]
+ALLOW = [
+    # round 3: a regex pattern and a non-path pattern string are data; options that only look like the old ones
+    'python3 - <<\'PY\'\nimport re, subprocess\nprint(re.search(r"/usr/bin/git -C (\\S+)", \'x\'))\nsubprocess.run([\'ls\'])\nPY',
+    'python3 - <<\'PY\'\nimport re, subprocess\nprint(len(re.findall(r"[A-Za-z0-9+/_-]{40,}", \'x\')))\nsubprocess.run([\'ls\'])\nPY',
+    'softwareupdate --fetch-full-installer --full-installer-version 15.1',
+    "awk -F'\\t' '$2 ~ /xcode-select/ {print $1}' notes.txt",
+    'python3 -c \'import subprocess; print("/usr/bin/git")\'',
+    "perl -ne 'print if m{/usr/bin/git}' notes.txt",
+    'ruby -e \'puts File.exist?("/usr/bin/git")\'',
+    "python3 - <<'PY'\np = 'x.sh'; s = open(p).read().replace('/usr/bin/git', '/usr/bin/make'); open(p, 'w').write(s)\nPY",
+    "bash -euo pipefail -c 'ls -la'",
+    "perl -lne 'print length' notes.txt",
+    'ls -la /usr/bin/git',
+    'shasum -a 256 /usr/bin/git /usr/bin/lldb',
+    'ln -s ../lib/x.py x.py',
+    'cp work/a.txt work/b.txt',
+    'grep -n "ln -s /usr/bin" notes.md | head',
+    'xcode-select -p',
+    '/usr/bin/git status',
+    '/usr/bin/python3 -I tools/x.py',
+    'python3 -I scripts/hooks/clt-installer-gate_test.py',
+    'softwareupdate -l',
+    'softwareupdate --list',
+    f"osascript -e 'tell application \"{APP}\" to quit'",
+    f'pgrep -x "{APP}"',
+    f'ps -axo pid,comm | grep -c "{APP}"',
+    'npm install --save-dev vitest',
+    'cp -p kernel-msg.sh kernel-msg.sh.bak',
+    'git log --oneline -1',
+    'echo /usr/bin/git',
+    'which git && type -a python3',
+    'exec "$@"',
+    'exec 3>&1',
+    # real fleet commands the first version refused (E1 replay, 2026-12-18): message text, data heredocs,
+    # process-name probes on /bin targets, scripts written to a file
+    "/bin/bash -c 'exec -a /usr/sbin/distnoted /bin/sleep 3' & sleep 0.5; P=$!; ps -o pid=,comm= -p $P",
+    "/bin/bash -c 'exec -a /usr/libexec/lsd /bin/sleep 3' & p=$!",
+    'bash tools/msg-close.sh "felvéve; a kapu Viktor kapujából (+ xcode-select --install), egy PR" 69604',
+    "bash scripts/agent-msg.sh klodel kernel - <<'TXT'\n[ADMIN-ABLAK] 2) xcode-select --install tiltása\nln -sf /usr/bin/git ./foo && ./foo --version\nTXT",
+    "cat > /dev/null <<'X'\nMÉRVE: `pgrep -x \"Install Command Line Developer Tools\"` rc 1\nX\nbash tools/msg-close.sh ok 1",
+    "cat > $P/argv0.sh <<'SH'\n#!/bin/bash\n( exec -a /usr/bin/foo /bin/sleep 3 )\nSH",
+    "bash tools/kernel-msg.sh viktor - <<'MSG'\nos.symlink('/usr/bin/git', 'x') volt a hiba\nMSG",
+    "python3 x.py <<'IN'\nxcode-select --install\nIN",
+    "python3 -I - <<'PY'\nt='review_test.py'; s=open(t).read()\nm.fiok_copy = lambda: m.FIOK\nos.execv(sys.executable, [sys.executable])\nPY",
+    "grep -nE 'exec -a|argv|subprocess' probe_test.py | head",
+    "git commit -m 'gate: refuse ln -s /usr/bin/git (xcode-select --install too)'",
+    # the copy keeps the shim's own name, or the source is not a shim folder (measured: /bin, /sbin, /usr/sbin 0)
+    'ln -sf /usr/bin/python3 $W/py39/python3; PATH=$W/py39:$PATH python3 -V',
+    'ln -s /usr/bin/git',
+    'cp /usr/bin/git $W/bin/',
+    'cp /usr/bin/git .',
+    'ditto /bin/sh ./sh2',
+    'cp /bin/sleep ./mysleep',
+    "node -e \"require('fs').symlinkSync('/bin/sh', 'apply_patch')\"",
+    "python3 -c \"import os; os.execv('/bin/ls', ['/bin/ls', '-l'])\"",
+    'exec -a git /usr/bin/git --version',
+    "bash -c 'exec -a /usr/bin/foo /bin/sleep 3'",
+    # a line ends a command: the next line's /usr/bin path is not the cp's argument
+    'cp work/a.txt work/b.txt\n/usr/bin/git log -1',
+    # prose inside quotes and code without the call shape
+    'bash tools/msg-close.sh "ha kell, then xcode-select --install; ln -s /usr/bin/git foo" 1',
+    "python3 -I - <<'PY'\nnote = 'argv0 /usr/bin/env absolute'\nPY",
+    # a non-shim copied under another name: Mach-O fixtures (Viktor 12-18, Dave 12-07)
+    'D=/x/macho2; mkdir -p $D/bin; cp /usr/bin/true $D/bin/old; touch -t 202001010000 $D/bin/old',
+    'cp /usr/bin/crontab ./ct-copy && ./ct-copy -l',
+    'exec -a foo /usr/bin/true',
+    # round 2: what the 14-day replay showed (none of these makes a shim run under another name)
+    'cat g10/*.rc 2>/dev/null',
+    'head -n "$(wc -l < a.sh)" a.sh > b.sh',
+    'D=$(mktemp -d); cp $D/out.txt ./r.txt',
+    'for f in /etc/hosts /etc/shells; do cp -p $f $f.prev; done',
+    'ln -s "$(git rev-parse --show-toplevel)/node_modules" wt/node_modules',
+    "python3 - <<'PY'\ns=open('a.py').read()\nopen('a.py','w').write(s.replace('cp \"$T/x\" y', 'z'))\nPY",
+    'python3 -c \'if M4 in s.get("x"): print(1)\'',
+    'P=/usr/bin/python3; $P -I x.py',
+    "python3 - <<'PY'\nimport shutil\nshutil.copy2(f'{H}/{f}', f'{O}/{f}')\nPY",
+    'osascript -e \'tell application "Install Command Line Developer Tools" to quit\'',
+    # round 3: proven data positions (Viktor 69744 (2)) and the daily commands of the 14-day replay
+    "find . -name '*.txt' -exec cp {} sub/ \\;",
+    'base64 /usr/bin/git | head -c 100',
+    'xxd /usr/bin/git | head -2',
+    "python3 - <<'PY'\np='x.sh'; s=open(p).read(); s=s.replace('/usr/bin/git', '/usr/bin/make'); open(p,'w').write(s)\nPY",
+    """node -e 'const x=1; console.log(`SELECT ${a.join(",")} FROM t`)'""",
+    'timeout 300 /usr/bin/python3 -I x_test.py',
+    'env -i PATH=/usr/bin:/bin /usr/bin/python3 -I t.py',
+    'sandbox-exec -f p.sb /usr/bin/python3 -I t.py',
+    "perl -e 'alarm 900; exec @ARGV' /usr/bin/python3 -I t.py",
+    "sed -i '' 's#/usr/bin/python3 -I#/opt/homebrew/bin/python3 -I#' x.zsh",
+    """awk '$1=="_softwareupdate" || $1=="x"' ps.txt""",
+    'man xcode-select | col -b | sed -n 1,40p',
+    # a runner chain (the test's which finds every bare name, so the run's data words are left out here)
+    "python3 bin/bg-run.py /usr/bin/python3 -I bin/mutate-copy.py /bin/sh -c '/usr/bin/python3 -I t_test.py'",
+    """python3 -c 'import sys; print(open(sys.argv[1],"rb").read(4))' /usr/bin/git""",
+    'softwareupdate --background',
+    'nm -u /usr/bin/xcode-select | grep getopt',
+    'cd /usr/bin && ln -s git ~/foo',  # the target resolves against ~ (measured: the link dangles), not the shim
+]
+
+fails = 0
+for want, cmd in BLOCK:
+    got = gate.judge(cmd)
+    if got != want:
+        fails += 1
+        print(f'FAIL block want={want} got={got}: {cmd!r}')
+for cmd in ALLOW:
+    got = gate.judge(cmd)
+    if got is not None:
+        fails += 1
+        print(f'FAIL allow got={got}: {cmd!r}')
+# past the time budget the gate refuses (fail-closed), it does not let the command through
+over = gate.Ctx('/', os.environ)
+over.deadline = 0
+if gate.judge('cp a b', over) != 'budget':
+    fails += 1
+    print('FAIL budget: a command past the deadline is not refused')
+# every rule name has at least one BLOCK case (a dropped rule must fail here)
+names = {'link_copy', 'rename', 'xcode_install', 'swupdate', 'installer', 'unclosed'}
+missing = names - {w for w, _ in BLOCK}
+if missing:
+    fails += 1
+    print(f'FAIL rules without a block case: {sorted(missing)}')
+
+
+# The process as Claude Code runs it: payload on stdin, exit 2 + stderr on a block, exit 0 otherwise; the deny log
+# under a scratch root (the gate's ROOT is its file's grandparent: a copy under a temporary tree).
+def run(payload, gate_path):
+    p = subprocess.run([sys.executable, '-I', gate_path], input=payload, capture_output=True, text=True, timeout=20)
+    return p.returncode, p.stderr
+
+
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+base = os.path.join(os.path.expanduser('~'), '.cache') if (tempfile.gettempdir().startswith('/tmp') or tempfile.gettempdir().startswith('/private/tmp')) else None
+tree = tempfile.mkdtemp(prefix='clt-gate-test-', dir=base)
+try:
+    os.makedirs(os.path.join(tree, 'scripts', 'hooks'))
+    g2 = os.path.join(tree, 'scripts', 'hooks', 'clt-installer-gate.py')
+    shutil.copy(GATE, g2)
+    rc, err = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ln -sf /usr/bin/git "$S/foo" && "$S/foo" --version'}}), g2)
+    log = os.path.join(tree, 'store', 'clt-installer-gate', 'deny.jsonl')
+    ok_log = os.path.exists(log) and 'ln -sf' not in open(log).read() and '"rule": "link_copy"' in open(log).read()
+    if rc != 2 or 'CLT-TELEPITO-KAPU' not in err or not ok_log:
+        fails += 1
+        print(f'FAIL process block: rc={rc} log={ok_log} err={err[:120]!r}')
+    for payload, want in [(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ls /usr/bin/git'}}), 0),
+                          (json.dumps({'tool_name': 'Read', 'tool_input': {'file_path': '/usr/bin/git'}}), 0),
+                          ('not json', 0),
+                          (json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'xcode-select --install'}}), 2)]:
+        rc, _ = run(payload, g2)
+        if rc != want:
+            fails += 1
+            print(f'FAIL process want={want} got={rc}: {payload[:80]}')
+finally:
+    shutil.rmtree(tree, ignore_errors=True)
+
+# the real is_shim, on macOS only (the file test needs the platform's binaries)
+live = 0
+if sys.platform == 'darwin':
+    for path, want in [('/usr/bin/git', True), ('/usr/bin/xcrun', True), ('/usr/bin/true', False),
+                       ('/bin/sleep', False), ('/nonexistent/clt-gate-test', False), ('/usr/bin', False), (GATE, False)]:
+        live += 1
+        if REAL_IS_SHIM(path) is not want:
+            fails += 1
+            print(f'FAIL is_shim({path}) want {want}')
+    # PATH lookup by the mode bits: under a sandbox that denies exec, access(X_OK) says no for /usr/bin/open (kc-v6,
+    # measured 2026-12-18) and "bg-run.sh open -a <installer>" passed the runner check
+    live += 1
+    if REAL_WHICH('open', '/usr/bin') != '/usr/bin/open':
+        fails += 1
+        print('FAIL live which(open) by the mode bits')
+    # a copy of a copy: the glob copies the shims into d/ under their own names, the second cp renames one
+    live += 1
+    if gate.judge('cp /usr/bin/g* d/; cp d/git ./foo', gate.Ctx('/nonexistent-clt-gate', os.environ)) != 'link_copy':
+        fails += 1
+        print('FAIL live copy-of-copy via a glob')
+    # a glob that only the real filesystem expands to the installer binary (the app ships with macOS)
+    live += 1
+    glob_cmd = '/System/Library/CoreServices/Install\\ Command*/Contents/MacOS/Install*'
+    if gate.judge(glob_cmd, gate.Ctx('/', os.environ)) != 'installer':
+        fails += 1
+        print(f'FAIL live glob want installer: {glob_cmd!r}')
+else:
+    print('SKIP live is_shim (not macOS)')
+total = len(BLOCK) + len(ALLOW) + 2 + 5 + live
+print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
+sys.exit(1 if fails else 0)
