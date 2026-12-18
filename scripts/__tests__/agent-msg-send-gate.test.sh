@@ -944,6 +944,17 @@ done
 text 'Lemez 9 GiB, törlés nélküli mérés kell: mi nőtt?'
 run klodel kernel
 ok "disk r3: \"törlés nélküli\" (INFO 1): sent" "$(sent)" "rc=$RC posts=$POSTS"
+# round 4 (Viktor 69225 L2): a noun written together with another delete stem is a new order
+for f in 'a tmp-t törléstöröld' 'takarításkitöröld a cache-t' 'a tmp-t torlestorold' 'TÖRLÉSTAKARÍTSD a tmp-t' \
+         'töröldtörlés a tmp-t'; do
+  text "VISSZAVONVA, ne töröld a lemezt; $f."
+  run klodel kernel
+  ok "disk r4: a revocation with a noun written together with a delete stem \"$f\": refused" "$(refused)" "rc=$RC posts=$POSTS"
+done
+# Viktor 69225 INFO 2 (a): a VISSZAVONVA text with no negated delete word is no revocation, even with the noun only
+text 'VISSZAVONVA a 69186: a lemezen a cache törlése mehet.'
+run klodel kernel
+ok "disk r4: VISSZAVONVA without a negated delete word, noun-only order: refused" "$(refused)" "rc=$RC posts=$POSTS"
 # Viktor 69221 INFO 2 (b): an "elemez"-headed word with a real second disk stem is the disk word
 text 'Az elemezőlemezről töröld a régi buildeket.'
 run klodel kernel

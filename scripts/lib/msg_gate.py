@@ -135,6 +135,8 @@ revocation-noun-order.)
    "törölgesd", potential "törölheted"), an infinitive or a participle is a new order (Viktor 69205 INFO 1, 69221
    L1: an allow list of the noun, not a list of imperative shapes). 54005 shape: "VISSZAVONVA, ne törölj ... a
    törlés Patrik döntése" passes; "VISSZAVONVA ...: ne töröld X, töröld Y" and "..., Y-t törlöd" are refused.
+   The noun's tail may not hold another delete stem: "törléstöröld" (noun + verb written together) is an order
+   (Viktor 69225 L2).
    Measured 2026-12-18 on the klodel -> kernel mailbox (the only one this key reads; 3973 messages since 10-12):
    105 trigger, 2 carry a KERES line in the parsed form; since Patrik TG 19772 (11-30 16:04) 691 messages, 43
    trigger, 2 parse. Most of the others name TG 19772 in a form KERES_LINE does not read ("KERES-SZO-SZERINT:
@@ -452,7 +454,10 @@ WORD = re.compile(r'[a-z0-9]+')
 DISK_STEM = 'lemez'
 ELEMEZ = re.compile(r'(?:ki|le|el|fel|meg|at|szet|ossze|ujra|vegig|be)?elemez')
 DELETE_STEM = re.compile(r'torol|torl|takarit')
-DELETE_NOUN = re.compile(r'(?:ki|le|el|fel|meg|at|szet|ossze|ujra|vegig|be)?(?:torles|takaritas)[a-z0-9]*')
+# Round 4 (Viktor 69225 L2): the noun's tail may not hold another delete stem, so a noun written together with a
+# verb ("törléstöröld") is a new order; fullmatch is needed with this tail.
+DELETE_NOUN = re.compile(r'(?:ki|le|el|fel|meg|at|szet|ossze|ujra|vegig|be)?(?:torles|takaritas)'
+                         r'(?:(?!torol|torl|takarit)[a-z0-9])*')
 WITHOUT = re.compile(r'\s+nelkuli?(?![a-z0-9])')
 REVOKE_ANY = re.compile(r'^\s*visszavonva(?![a-z0-9])')
 
