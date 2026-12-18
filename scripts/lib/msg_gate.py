@@ -8,6 +8,9 @@ text). Any other exit: the gate itself failed, which is not a verdict on the tex
 
 Rules:
 
+(Rule 5b named known limits, details under 5b: disk-word-lemez-only, delete-word-stems-only,
+revocation-non-imperative-order.)
+
 1. Secret shapes, every sender and recipient. The patterns are NOT copied here: they are read at
    run time from SECRET_PATTERNS in src/security/secret-gate.ts, the list the commit gate and the
    transcript masking already use, so a pattern added there covers messages too. If that file is
@@ -120,9 +123,15 @@ Rules:
    fire because the text had no "Kész, ha:" and no "Patrik ... TG n". A text from KERES_FROM that holds "lemez"
    (any ending) AND a delete or cleanup word (töröl-, törl-, takarít-) is held to rule 5's KERES-SZO-SZERINT
    check: at least one such line on its own line, every line found in its TG (and IGEN for an idea source).
-   Not a trigger: a delete word right after "ne"/"nem" (NEGATION, "nem törölhető", "ne törölj") or right before
-   "nélkül" ("CSAK mérés, törlés nélkül"). A text that starts with VISSZAVONVA and holds a negated delete word is
-   a revocation and passes whole (54005 shape: "VISSZAVONVA, ne törölj ... a törlés Patrik döntése").
+   Both stems count anywhere inside a word (Viktor 69205 L1, round 2): a verbal prefix ("kitörlöd", "letörlöd",
+   "eltakarítod", "feltakarítasz", "kitörlése") and a compound ("merevlemezen") trigger; over-blocking is the safe
+   side. The one carve-out is "elemez" (to analyse, e-lemez), with an optional verbal prefix ("kielemezd").
+   Negation and "nélkül" are bound to the WHOLE word: not a trigger is a delete word right after "ne"/"nem"
+   (NEGATION, "nem törölhető", "ne töröld ki", "nem kell kitakarítani") or right before "nélkül" ("CSAK mérés,
+   törlés nélkül"). A text that starts with VISSZAVONVA, holds a negated delete word and holds NO non-negated
+   imperative delete verb (töröl-j/-d, takarít-s, with any prefix or ending: "töröld", "töröljétek", "kitörölje",
+   "takarítsd") is a revocation and passes (54005 shape: "VISSZAVONVA, ne törölj ... a törlés Patrik döntése");
+   "VISSZAVONVA ...: ne töröld X, töröld Y" is refused (Viktor 69205 INFO 1).
    Measured 2026-12-18 on the klodel -> kernel mailbox (the only one this key reads; 3973 messages since 10-12):
    105 trigger, 2 carry a KERES line in the parsed form; since Patrik TG 19772 (11-30 16:04) 691 messages, 43
    trigger, 2 parse. Most of the others name TG 19772 in a form KERES_LINE does not read ("KERES-SZO-SZERINT:
@@ -130,8 +139,8 @@ Rules:
    69191 itself (the request for this rule) would be refused.
    Known limits, by name: disk-word-lemez-only (a cleanup order that says "tárhely", "disk" or "szabad hely" and
    never "lemez" is not gated); delete-word-stems-only (a cleanup order with no töröl/törl/takarít stem, e.g.
-   "szabadíts fel", "rm", is not gated); revocation-carries-new-order (a VISSZAVONVA text with a negated delete
-   word passes even if it also orders a new delete).
+   "szabadíts fel", "rm", is not gated); revocation-non-imperative-order (a VISSZAVONVA text with a negated delete
+   word passes if its new order has no imperative delete verb, e.g. "... a cache törlése mehet").
 
 6. ABSENCE CLAIMS IN A DELIVERED FILE (retro 2026-11-13 R10, card 1f943050; Radar 41254, 41293): Radar wrote "itthon
    nincs" and a bare "NINCS ADAT" into delivered research twice (hibanapló 11-11 L232; Balázs TG 5579). A text from
@@ -432,28 +441,48 @@ IDEA_MARKS = ('nenk', 'nank', 'hetne', 'hatna', 'elvileg', 'otlet', 'mi lenne', 
 YES_WORD = re.compile(_B + r'(?:igen|ok|oke|okes|okay|mehet|jo|csinald|csinaljuk|persze|rendben|hajra|pontosan)'
                       r'(?![a-z0-9])')
 MIN_QUOTE_WORDS = 3
-# Rule 5b (Klodel 69191). Matched against fold(text). The delete word runs to its end, so "nélkül" right after it
-# is checked on the next word; "lemez" takes any ending ("lemezt", "lemezhely").
-DISK = re.compile(_B + r'lemez')
-DISK_DELETE = re.compile(_B + r'(?:torol|torl|takarit)[a-z]*')
+# Rule 5b (Klodel 69191; round 2, Viktor 69205). Matched word by word against fold(text): a word is a run of
+# [a-z0-9], so a hyphen splits ("cache-törlés"). Both stems count anywhere inside the word (verbal prefix,
+# compound); negation is read before the word's first letter and "nélkül" after its last.
+WORD = re.compile(r'[a-z0-9]+')
+DISK_STEM = 'lemez'
+ELEMEZ = re.compile(r'(?:ki|le|el|fel|meg|at|szet|ossze|ujra|vegig|be)?elemez')
+DELETE_STEM = re.compile(r'torol|torl|takarit')
+DELETE_IMPERATIVE = re.compile(r'torolj|torold|takarits')
 WITHOUT = re.compile(r'\s+nelkul(?![a-z0-9])')
 REVOKE_ANY = re.compile(r'^\s*visszavonva(?![a-z0-9])')
 
 
+def disk_word(w):
+    """"lemez" inside the word, not as the tail of "elemez" (with an optional verbal prefix)."""
+    i = w.find(DISK_STEM)
+    while i >= 0:
+        if not ELEMEZ.fullmatch(w[:i + len(DISK_STEM)]):
+            return True
+        i = w.find(DISK_STEM, i + 1)
+    return False
+
+
 def disk_delete_order(folded):
     """True if the folded text names the disk and holds a delete/cleanup word that is not negated and not
-    "... nélkül"; a VISSZAVONVA text with a negated delete word is a revocation, not an order."""
-    if not DISK.search(folded):
-        return False
-    pos = neg = False
-    for m in DISK_DELETE.finditer(folded):
+    "... nélkül"; a VISSZAVONVA text with a negated delete word and no plain imperative delete verb is a
+    revocation, not an order."""
+    disk = pos = neg = imperative = False
+    for m in WORD.finditer(folded):
+        w = m.group(0)
+        if not disk and disk_word(w):
+            disk = True
+        if not DELETE_STEM.search(w):
+            continue
         if NEGATION.search(folded[max(0, m.start() - NEG_WINDOW):m.start()]) or WITHOUT.match(folded, m.end()):
             neg = True
         else:
             pos = True
-    if not pos:
+            if DELETE_IMPERATIVE.search(w):
+                imperative = True
+    if not (disk and pos):
         return False
-    return not (neg and REVOKE_ANY.match(folded))
+    return not (neg and not imperative and REVOKE_ANY.match(folded))
 
 
 def squash(folded):
