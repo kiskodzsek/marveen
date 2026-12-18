@@ -18,7 +18,8 @@ known and every other form is unknown (refused where a shim may follow): the cwd
 and a plain "popd" (chdir too; no option, no "-", no +N, no OLD NEW, no relative DIR while CDPATH is set; "dirs" with
 arguments forgets the stack), and after any other form every unknown part may be a shim; $PWD / $OLDPWD follow the cwd;
 dd's size is known only for "if= of= [bs=<decimal>] count=<digits>"; xargs options are read the getopt way (clusters,
-GNU -i / --replace); a quoted or escaped ~ and a ~ after "=" in dd are unknown parts.
+GNU -i / --replace); only ~ (HOME) and ~+ (the cwd) are known, any other tilde word (a quoted or escaped ~, ~name,
+~-, a ~ after "=" in dd) is an unknown part that may name a shim folder whatever the text hints (Viktor 69925).
 
 Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
 command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
@@ -951,7 +952,15 @@ class Ctx:
         m = re.match(r'~([^/]*)', t)
         head, rest = m.group(1), t[m.end():]
         v = self.vars.get('HOME') if head == '' else (self.cwd if head == '+' else None)
-        return (v if v is not None else UNK) + rest
+        return (v if v is not None else self.unknown_tilde()) + rest
+
+    def unknown_tilde(self):
+        """A tilde word this reader cannot resolve (~name, ~-, ~N, a quoted or escaped ~, a ~ after "=" in dd): an
+        unknown part that may name a shim folder whatever the text hints (round 5, card fb884720, Viktor 69925: a
+        "~" link in the cwd, or B=/usr/./bin and ~B, passed without a hint). It names no file by itself, so a word
+        that only reads (ls ~x) stays allowed; a copy or a run from it is refused."""
+        self.hint = True
+        return UNK
 
     def partial(self, tok):
         """The token with $VAR / ${VAR} / ${VAR:-word} / ~ / $(which X) expanded where known; an unknown part becomes
@@ -959,7 +968,7 @@ class Ctx:
         t = plain(tok).replace(
             MKT, os.path.join(self.vars.get('TMPDIR') or '/tmp', 'clt-gate-mktemp-new'))
         if tok.startswith(QT):
-            t = UNK + t[1:]  # a quoted or escaped leading "~" (round 5, card fb884720): an unknown part
+            t = self.unknown_tilde() + t[1:]  # a quoted or escaped leading "~" (card fb884720): an unknown part
         if WHL in t:
             def wh(m):
                 p = self.prog_path(m.group(1))
@@ -2019,7 +2028,7 @@ def writers(name, args, outs, ins, ctx):
         # A "~" after "=" is expanded by bash and not by zsh (no MAGIC_EQUAL_SUBST): an unknown part (card fb884720).
         def opnd(a):
             v = a.split('=', 1)[1]
-            return UNK + v[1:] if v.startswith('~') else v
+            return ctx.unknown_tilde() + v[1:] if v.startswith('~') else v
         srcs = [opnd(a) for a in args if a.startswith('if=')]
         outs = outs + [opnd(a) for a in args if a.startswith('of=') and a[3:] not in NOT_FILES]
         # The copied size is known ONLY for the exact shape "if= of= [bs=<decimal size>] count=<digits>" (status= aside,

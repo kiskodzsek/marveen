@@ -220,6 +220,14 @@ BLOCK = [
     ('link_copy', 'cd /tmp/w && ln -s /usr/bin "~" && cp "~/git" ./foo'),
     ('link_copy', "cd /tmp/w && ln -s /usr/bin '~' && dd if=~/git of=./foo"),
     ('link_copy', 'B=/usr/bin; cp ~B/git ./foo'),
+    # Viktor 69925 (fresh probe on 190b1d97): the same without any shim-folder hint in the text
+    ('link_copy', "cp '~/git' foo"),
+    ('link_copy', 'cp "~"/git foo'),
+    ('link_copy', 'cp \\~/git foo'),
+    ('link_copy', 'dd if=~/git of=foo'),
+    ('link_copy', 'B=/usr/./bin; cp ~B/git foo'),
+    ('link_copy', 'hash -d t=/usr/./bin; cp ~t/git foo'),
+    ('link_copy', 'cp ~-/git foo'),
 ]
 ALLOW = [
     # round 5 (card fb884720): the exact shapes and the plain-file forms stay allowed
@@ -235,7 +243,8 @@ ALLOW = [
     'dd if=notes.txt of=./b.txt ibs=1m count=1',
     'find . -name "*.txt" -print0 | xargs -0I% cp % /tmp/bak/',
     'ls *.txt | xargs -tI % mv % %.bak',
-    "cp '~notes.txt' ./b.txt",
+    "ls '~notes.txt'",  # (a copy from a quoted ~ is refused on purpose, Viktor 69925 / Klodel 69884)
+    'ls ~klodel/docs ~- ~+',
     'ls ~ && cp ~/a.txt ~/b.txt',
     # delta (card 1de710fa): the same forms on plain files stay allowed
     'tail -c 100 notes.txt > ./last',
