@@ -13,6 +13,10 @@ Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the cl
 are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
+NYITOTT fail-open: card e2ee4107 (the cwd class after round 5b, Viktor 69978: 25 probe cases + 7 of his own; a full
+state list dropped silently, eval / env -C / mv onto a made path, option spellings (c_dable_vars, a quoted name,
+PHYSICAL, bash set -P, shell command-line letters), ".." through a link, the glob cap on a copied folder); split off
+fb884720 by Klodel 69981 (option B); not an accepted limit, the structural plan (A) runs on e2ee4107.
 Round 5 (card fb884720, Viktor 69882, Klodel 69884): the four classes are read structurally, only the EXACT forms are
 known and every other form is unknown (refused where a shim may follow): the cwd follows only "cd", "cd DIR", "pushd DIR"
 and a plain "popd" (chdir too; no option, no "-", no +N, no OLD NEW, no relative DIR while CDPATH is set; "dirs" with

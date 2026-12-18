@@ -27,6 +27,11 @@ def fake_is_shim(p):
 
 gate.is_shim = fake_is_shim
 gate.which = lambda name, path_var: '/usr/bin/' + name  # every bare name "found" in /usr/bin; NOT_SHIMS decides
+# the table is judged against the process cwd: run it in an empty folder of its own, so a folder that happens to
+# exist where the test is started ("f", Viktor 69978 INFO) cannot change a verdict
+import tempfile as _tfc  # noqa: E402
+_TEST_CWD = os.path.realpath(_tfc.mkdtemp(prefix='clt-gate-cwd-'))
+os.chdir(_TEST_CWD)
 BLOCK = [
     # round 2 (Viktor 69656): loops, globs, braces, writers with option arguments, mktemp, argument lists in code
     ('link_copy', 'for f in git make; do cp /usr/bin/$f ./x-$f; done'),
@@ -515,4 +520,6 @@ else:
     print('SKIP live is_shim (not macOS)')
 total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + 2 + 5 + live
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
+os.chdir(HERE)
+os.rmdir(_TEST_CWD)  # the table writes nothing there; a leftover fails loudly
 sys.exit(1 if fails else 0)
