@@ -170,8 +170,36 @@ BLOCK = [
     ('xcode_install', 'osascript -l JavaScript -e \'var a = Application.currentApplication(); a.includeStandardAdditions = true; a.doShellScript("xcode-select --install")\''),
     ('rename', 'python3 -c \'import os as o; o.execv("/usr/bin/git", ["foo"])\''),
     ('rename', 'python3 -c \'from os import execv as ev; ev("/usr/bin/git", ["foo"])\''),
+    # delta (card 1de710fa, Viktor 69837 spot3.py): tail -c +N is an offset, pushd/popd move the cwd, the xargs
+    # -I/-J replace string is an unknown part, ~name is not HOME
+    ('link_copy', 'tail -c +1 /usr/bin/git > ./foo'),
+    ('link_copy', 'tail --bytes +1 /usr/bin/git > ./foo'),
+    ('link_copy', 'tail -c +2k /usr/bin/git > ./foo'),
+    ('link_copy', 'pushd /usr/bin >/dev/null && cp git /tmp/x/foo'),
+    ('link_copy', 'pushd -q /usr/bin && cp git ./foo'),
+    ('link_copy', 'pushd /usr/bin; pushd /tmp; popd; cp git ./foo'),
+    ('link_copy', 'pushd /usr/bin; pushd /tmp; pushd +1; cp git ./foo'),
+    ('link_copy', 'pushd /usr/bin; pushd /tmp; pushd; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; popd; cp git ./foo'),
+    ('link_copy', 'D=/usr/bin; pushd $D && cp git ./foo'),
+    ('link_copy', 'echo git | xargs -I % cp /usr/bin/% ./foo'),
+    ('link_copy', 'which git | xargs -I % ln -s % ./foo'),
+    ('link_copy', 'echo git | xargs -I{} cp /usr/bin/{} ./foo'),
+    ('link_copy', 'echo git | xargs -J % cp /usr/bin/% ./foo'),
+    ('link_copy', 'hash -d tools=/usr/bin; cp ~tools/git ./foo'),
+    ('link_copy', 'cp ~root/../usr/bin/git ./foo'),
 ]
 ALLOW = [
+    # delta (card 1de710fa): the same forms on plain files stay allowed
+    'tail -c 100 notes.txt > ./last',
+    'tail -c +3 notes.txt > ./rest',
+    'pushd /tmp && cp notes.txt ./b.txt && popd',
+    'pushd /tmp >/dev/null; ls; popd >/dev/null; cp a.txt b.txt',
+    'find . -name "*.log" | xargs -I {} cp {} /tmp/bak/',
+    'ls *.txt | xargs -I % mv % %.bak',
+    'cp ~/notes.txt ~/b.txt',
+    'cp ~+/a.txt ./b.txt',
+    'ls ~klodel/docs',
     # round 3: a regex pattern and a non-path pattern string are data; options that only look like the old ones
     'python3 - <<\'PY\'\nimport re, subprocess\nprint(re.search(r"/usr/bin/git -C (\\S+)", \'x\'))\nsubprocess.run([\'ls\'])\nPY',
     'python3 - <<\'PY\'\nimport re, subprocess\nprint(len(re.findall(r"[A-Za-z0-9+/_-]{40,}", \'x\')))\nsubprocess.run([\'ls\'])\nPY',

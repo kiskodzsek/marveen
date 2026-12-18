@@ -9,7 +9,10 @@ is run under, and for an unknown name it printed "requesting installation of com
 system installer dialog started (pid 85360). Viktor's own guard (agents/viktor/tools/shim-name-gate.py) covered one
 agent; this is the fleet's, built from it.
 
-NYITOTT fail-open: card 1de710fa (tail -c +N, pushd, xargs -I, zsh ~name), Viktor 69837; not an accepted limit (Klodel 69843).
+Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the class list that round 3 let through
+are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
+(other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
+another user's home) and ~- are unknown parts, only ~ and ~+ are known.
 
 Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
 command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
@@ -34,12 +37,14 @@ What is refused (exit 2):
                  from the local man pages (ln, cp, mv, install, ditto, openrsync): which letters take a value; an option
                  the table does not know leaves the command unproven. The SOURCE decides, not its folder: is_shim()
                  reads the file (a regular Mach-O file naming libxcselect.dylib). Paths are resolved against the
-                 payload's cwd, the command's own cd and VAR= / export (${VAR:-word} too), the environment, for-loop
+                 payload's cwd, the command's own cd / pushd / popd and VAR= / export (${VAR:-word} too), the
+                 environment, ~ and ~+ (~name and ~- are unknown), for-loop
                  words (source and destination substituted together), brace lists, globs, $(which X) / $(command -v X)
                  (looked up on PATH), find START -name PAT -exec .. {} (the matches), $(mktemp ..) (a new empty path).
                  A relative symlink target is resolved against the link's own folder (a dangling link runs nothing).
-                 A partial copy (head/tail -c N, dd count= smaller than the file) is not a runnable shim. An unknown
-                 part ($(..), an unset variable, {} of xargs -I / find without -name) counts as a possible shim ONLY
+                 A partial copy (head/tail -c N, dd count= smaller than the file; tail -c +N is an offset, never
+                 counted as partial) is not a runnable shim. An unknown part ($(..), an unset variable, the replace string of
+                 xargs -I / -J, {} of find without -name, ~name) counts as a possible shim ONLY
                  if the command also names a shim folder (/usr/bin, /usr/libexec, /usr), which / command -v / whence
                  / type -p / xcrun, or runs from under /usr (Viktor 69744: else the daily find -exec cp {} and
                  cp "$(ls ..)" would be refused).
@@ -377,7 +382,10 @@ def skip_prefix(toks, on_env_s=None):
                     i += 1 if len(o) > 2 else 2
                     continue
                 if lt == 'xargs' and (o[:2] in ('-I', '-J')):
-                    xargs = 'replace'
+                    # the replace string is kept: the simple-command reader turns it into an unknown part (card
+                    # 1de710fa, Viktor 69837: "echo git | xargs -I % cp /usr/bin/% ./foo" passed, "%" read literally)
+                    rep = o[2:] if len(o) > 2 else (plain(toks[i + 1]) if i + 1 < len(toks) else '')
+                    xargs = 'replace:' + rep
                     i += 1 if len(o) > 2 else 2
                     continue
                 i += 2 if o in opts else 1
@@ -860,6 +868,7 @@ class Ctx:
     def __init__(self, cwd, env):
         self.deadline = time.monotonic() + BUDGET_S
         self.cwd = cwd
+        self.dirstack = []        # cwds remembered by pushd DIR, for popd (card 1de710fa)
         self.vars = dict(env)
         self.exported = set()     # names exported by this command (export, typeset -x, a prefix assignment)
         self.shell = 'zsh'        # the shell reading the current text (ARGV0 is zsh's)
@@ -890,6 +899,17 @@ class Ctx:
                 self.glob_cache[pattern] = []
         return self.glob_cache[pattern]
 
+    def tilde(self, t):
+        """A leading ~ word: "~" and "~/x" are HOME, "~+" the cwd; any other (~name: a zsh named folder from hash -d
+        or another user's home; ~-) is an unknown part (card 1de710fa, Viktor 69837: "hash -d tools=/usr/bin; cp
+        ~tools/git ./foo" passed, ~tools was read as HOME)."""
+        if not t.startswith('~'):
+            return t
+        m = re.match(r'~([^/]*)', t)
+        head, rest = m.group(1), t[m.end():]
+        v = self.vars.get('HOME') if head == '' else (self.cwd if head == '+' else None)
+        return (v if v is not None else UNK) + rest
+
     def partial(self, tok):
         """The token with $VAR / ${VAR} / ${VAR:-word} / ~ / $(which X) expanded where known; an unknown part becomes
         UNK."""
@@ -900,8 +920,7 @@ class Ctx:
                 p = self.prog_path(m.group(1))
                 return UNK if p in (None, '?') else p
             t = re.sub(WHL + '([^' + WHR + ']*)' + WHR, wh, t)
-        if t.startswith('~'):
-            t = (self.vars.get('HOME') or UNK) + t[1:]
+        t = self.tilde(t)
 
         def sub(m):
             name = m.group(1) or m.group(4)
@@ -1001,7 +1020,10 @@ class Ctx:
         if re.search(r'[`{}' + UNK + WHL + ']', t):
             return [None] if self.may_be_shim(tok, base_dir) else []
         if t.startswith('~'):
-            t = (self.vars.get('HOME') or '~') + t[1:]
+            t2 = self.tilde(t)
+            if UNK in t2:  # ~name / ~- / no HOME: an unknown part (card 1de710fa)
+                return [None] if self.may_be_shim(tok, base_dir) else []
+            t = t2
         try:
             t = re.sub(r'\$\{(\w+)\}|\$(\w+)', lambda m: self.vars[m.group(1) or m.group(2)], t)
         except (KeyError, TypeError):
@@ -1397,6 +1419,11 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
     hits = [h for h in hits if h]
     if hits:
         return hits[0], None
+    if xargs and xargs.startswith('replace:') and len(xargs) > len('replace:'):
+        # xargs -I R / -J R: every R in the command is a word read from stdin, an unknown part (card 1de710fa); the
+        # docstring's rule then decides (a possible shim if the command names a shim folder or which / command -v)
+        rep = xargs[len('replace:'):]
+        toks = toks[:i] + [t.replace(rep, UNK) for t in toks[i:]]
     if i >= len(toks):
         for k, v in assigns.items():  # a standalone assignment: later commands see it (not exported)
             ctx.vars[k] = ctx.partial(v)
@@ -1477,6 +1504,22 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
         return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
     if name == 'cd':
         ctx.cwd = ctx.path(args[0]) if args else ctx.vars.get('HOME')
+        return None, ALL
+    if name in ('pushd', 'popd'):
+        # pushd/popd change the cwd like cd (card 1de710fa, Viktor 69837: "pushd /usr/bin && cp git <dir>/foo" passed,
+        # only cd was followed). "pushd DIR" (with -q/-L/-P/-s at most) moves to DIR and remembers the old cwd; a
+        # plain "popd" goes back to it. Any other form (no argument = swap, +N/-N rotation, another option, a popd
+        # with nothing remembered) leaves the cwd unknown, so a relative path after it counts as a possible shim.
+        dirs = [a for a in args if not a.startswith(('-', '+'))]
+        flags = [a for a in args if a.startswith(('-', '+'))]
+        if name == 'pushd' and len(dirs) == 1 and all(f in ('-q', '-L', '-P', '-s') for f in flags):
+            ctx.dirstack.append(ctx.cwd)
+            ctx.cwd = ctx.path(dirs[0])
+        elif name == 'popd' and not args and ctx.dirstack:
+            ctx.cwd = ctx.dirstack.pop()
+        else:
+            ctx.cwd = None
+            ctx.dirstack = []
         return None, ALL
     if name in ('for', 'select') and len(args) >= 2 and args[1] == 'in' and re.match(r'^[A-Za-z_]\w*$', args[0]):
         ctx.vars.pop(args[0], None)
@@ -1891,7 +1934,10 @@ def writers(name, args, outs, ins, ctx):
         elif a in WRITER_OPT_ARG:
             skip = True
             if a in ('-c', '--bytes') and name in ('head', 'tail') and k2 + 1 < len(args):
-                count = nbytes(args[k2 + 1].lstrip('+'))
+                # A count only when it is a plain size. "tail -c +N" is a start offset (byte N to the end, a whole or
+                # near-whole copy), not a count: no count, so the copy is judged in full (card 1de710fa, Viktor 69837:
+                # "+1" read as 1 byte let "tail -c +1 /usr/bin/git > ./foo" through). nbytes() gives None for "+N".
+                count = nbytes(args[k2 + 1])
         elif re.match(r'^-c\d', a) and name in ('head', 'tail'):
             count = nbytes(a[2:])
         elif not a.startswith('-'):
