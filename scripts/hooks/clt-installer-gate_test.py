@@ -22,7 +22,10 @@ NOT_SHIMS = {'true', 'crontab', 'sleep', 'sh', 'ls', 'distnoted', 'lsd', 'PlistB
 
 
 def fake_is_shim(p):
-    return p.startswith(('/usr/bin/', '/usr/libexec/')) and p.rstrip('/').rsplit('/', 1)[-1] not in NOT_SHIMS
+    # a name with a dot (a.txt, notes.txt, msg-close.sh) is a plain file: the round-6 rule asks whether a relative
+    # word is a shim's NAME, and a stand-in that calls every name a shim would refuse every relative copy
+    n = p.rstrip('/').rsplit('/', 1)[-1]
+    return p.startswith(('/usr/bin/', '/usr/libexec/')) and n not in NOT_SHIMS and '.' not in n
 
 
 gate.is_shim = fake_is_shim
@@ -269,8 +272,35 @@ BLOCK = [
     ('link_copy', 'mkdir -p x; ln -s /usr/bin x/l; cp x/l/git y'),
     ('link_copy', 'ln -s /usr/bin l; ln -s l/git foo'),
     ('link_copy', 'python3 -c "import os; os.symlink(\'/usr/bin\', \'l\')"; cp l/git x'),
+    # round 6 (card e2ee4107, Viktor 69978, plan A): a shim-named relative source next to ANY cwd-changing or
+    # folder-making form is refused (K2); full state lists (K1); option spellings and shell letters (K3); ".." after a
+    # link resolved first (K4); the glob cap (K5)
+    ('link_copy', "eval 'cd /usr/bin'; cp git x"),
+    ('link_copy', 'env -C /usr/bin cp git x'),
+    ('link_copy', 'setopt c_dable_vars; X=/usr/bin; cd X; cp git x'),
+    ('link_copy', "setopt cdable''vars; X=/usr/bin; cd X; cp git x"),
+    ('link_copy', 'setopt physical; cd /usr/bin/..; cp bin/git x'),
+    ('link_copy', "bash -c 'set -P; cd /tmp; cp git x'"),
+    ('link_copy', "printf 'cd /usr/bin\\ncp git x\\n' | zsh"),
+    ('link_copy', 'mkdir d && cp /usr/bin/* d/ && cp d/git x'),
+    ('link_copy', 'python3 -c "import os; s = \'/usr/bin\'; os.symlink(s, \'l\')"; cp l/git x'),
+    ('link_copy', 'ln -s /usr/bin l; mv l m; cp m/git x'),
+    ('link_copy', 'ln -s /usr/bin l; cp l/../bin/git x'),
+    ('link_copy', ''.join('cd /nonexistent-clt-gate/n%d; ' % i for i in range(70)) + 'cd /usr/bin; cd /tmp; cp git x'),
+    ('link_copy', '; '.join('ln -s /usr/bin /tmp/clt-gate-l%d' % i for i in range(33)) + '; ln -s /usr/bin /tmp/clt-gate-z; cp /tmp/clt-gate-z/git x'),
+    # round 6, K2 narrowed: an unknown source name is refused after a form the reader does not follow (no hint word)
+    ('link_copy', 'A=sr; eval "cd /u$A/b""in"; cp * /tmp/x'),
+    ('link_copy', 'A=sr; eval "cd /u$A/b""in"; for f in *; do cp "$f" /tmp/x/; done'),
+    ('link_copy', 'A=sr; eval "cd /u$A/b""in"; cp -R . /tmp/x'),
+    # ... and K2's None comes NEXT TO the resolved path: the shim word is still seen (refused on main)
+    ('unproven', 'cd /usr/bin; crontab git'),
+    ('unproven', 'cd /usr/bin; true git | sh'),
 ]
 ALLOW = [
+    # round 6, K2 narrowed: after the forms the reader follows, only a shim's name is refused (14-day replay: daily)
+    'mkdir -p d && cp a/* d/',
+    'cd /tmp && cp *.toml *.jsonl rf/',
+    'mkdir -p out; for f in *.md; do cp "$f" out/; done',
     # round 5b: cwds that never were a shim folder stay exact enough for a plain copy
     'cd /tmp; (cd /var); cp a.txt b.txt',
     'cd /tmp && cd /var && cp a.txt b.txt',
@@ -279,8 +309,9 @@ ALLOW = [
     'CDPATH=/usr; cd /tmp; cd /var && cp a.txt b.txt',
     'ln -s /usr/bin l; ls l',
     'ln -s /usr/bin l; l/git --version',
-    'ln -sfn ../shared/x cur; cp cur/a b',
-    'cp -R src dst; cp dst/a b',
+    'ln -sfn ../shared/x cur; cp cur/a.txt b.txt',
+    'cp -R src.d dst.d; cp dst.d/a.txt b.txt',
+    'cd /tmp && printf "a\\nb\\n" | sort',
     # the 14-day replay (round 5b): "cd <own folder>; W=$PWD/..." with a shim-folder word elsewhere stays allowed
     'cd /tmp; W=$PWD/work; for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py -V; done; cp $W/a $W/b',
     # round 5 (card fb884720): the exact shapes and the plain-file forms stay allowed
@@ -432,6 +463,8 @@ FX_BLOCK = [
     'cd @D/ub; popd; cp $PWD/git @D/foo',
     'cdpath=(@D); cd /tmp; cd ub; cp git @D/foo',
     'pushd @D/ub; pushd /tmp; pushd; cp git @D/foo',
+    'cp ub/../bin/git @D/foo',
+    "zsh -J <<'E'\nub\ncp git @D/foo\nE",
 ]
 FX_ALLOW = [
     'cd @D/tdir; (cd /tmp); cp a.txt @D/foo',
