@@ -131,7 +131,45 @@ BLOCK = [
     ('unproven', """awk 'BEGIN { system("xcode-select --install") }'"""),
     ('unproven', 'gcp-like-tool /usr/bin/git ./foo'),
     # round 3, mutation kills (each row is the only one that reaches its line in this table)
-    ('unproven', 'for f in ' + ' '.join(str(n) for n in range(1, 71)) + '; do ln -s /usr/bin/true ./t$f; done'),
+    # round 7, K1: past GLOB_CAP loop words the loop is unknown (the old "> 64 and a hint" cut is gone)
+    ('unproven', 'for f in ' + ' '.join(str(n) for n in range(1, 4099)) + '; do ln -s /usr/bin/true ./t$f; done'),
+    # round 7 (card e2ee4107, Klodel 70051, Viktor 70046): one class each. K2: the forms are read on the literal
+    # text ($'...' decoded, the quoting off); a command word that is not literal; source / . make the forms present
+    ('link_copy', "e\\val 'cd /usr/bin'; cp gi[t] /tmp/y"),
+    ('link_copy', "env '-C' /usr/bin cp git /tmp/y"),
+    ('link_copy', "trap $'c\\x64 /usr/bin' DEBUG; cp gi[t] /tmp/y"),
+    ('link_copy', "alias go=$'c\\x64 /usr/bin'\ngo\ncp gi[t] /tmp/y"),
+    ('link_copy', '${:-cd} /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'c$()d /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'c${ZQX_UNSET_9}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', "zsh <<'E'\n${:-cd} /usr/bin\ncp git /tmp/y\nE"),
+    ('link_copy', '. ./f.sh; cp gi[t] /tmp/y'),
+    ('link_copy', 'source $F; cp git /tmp/y'),
+    # K3: an option word that is not literal, or setopt -m PATTERN: every cd form unknown
+    ('link_copy', 'setopt cdable${:-}vars; zz=/usr/bin; cd zz; cp gi[t] /tmp/y'),
+    ('link_copy', "setopt -m 'cdab*'; zz=/usr/bin; cd zz; cp gi[t] /tmp/y"),
+    ('link_copy', "setopt $'cdable\\x76ars'; zz=/usr/bin; cd zz; cp gi[t] /tmp/y"),
+    ('link_copy', "options[$'cdable\\x76ars']=on; zz=/usr/bin; cd zz; cp gi[t] /tmp/y"),
+    ('link_copy', "zsh -$'T' -c 'zz=/usr/bin; cd zz; cp gi[t] /tmp/y'"),
+    ('link_copy', "setopt $'chase\\x6cinks'; cd ub/..; cp bin/gi[t] /tmp/y"),
+    # K1: a full cwd list leaves the cwd unknown (the cd that filled it does not write it back)
+    ('link_copy', 'cd /usr; ' + ''.join('cd /nx/q%d; ' % k for k in range(62)) + 'cd bin; cp gi[t] /tmp/y'),
+    # TIME: past MAX_CMD_CHARS refused before any reading (fail-closed)
+    ('budget', 'echo ' + 'x' * 140000),
+    ('link_copy', 'fc -e - ; cp gi[t] /tmp/y'),  # fc re-runs a history line: unfollowed (fc -l only lists: allowed)
+    # the command word is read in a command position only: these still are (case body, group, function, redirect, prefix)
+    ('link_copy', 'case x in x) ${:-cd} /usr/bin;; esac; cp git /tmp/y'),
+    ('link_copy', 'f() { ${:-cd} /usr/bin; }; f; cp git /tmp/y'),
+    ('link_copy', 'f(){ ${:-cd} /usr/bin; }; f; cp git /tmp/y'),
+    ('link_copy', '> /dev/null ${:-cd} /usr/bin; cp git /tmp/y'),
+    ('link_copy', '[ 1 ] && ${:-cd} /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'a=(1); ${:-cd} /usr/bin; cp git /tmp/y'),
+    ('link_copy', '{c,}d /usr/bin; cp git /tmp/y'),
+    # a variable command word passes only if every value is an absolute literal path
+    ('link_copy', 'py=/usr/bin/python3; py=cd; $py /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'p=/x; p=$(echo cd); $p /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'for py in /usr/bin/x cd; do $py /usr/bin; done; cp git /tmp/y'),
+    ('link_copy', 'for py in $L; do $py /usr/bin; done; cp git /tmp/y'),
     ('unproven', 'mytool /usr/bin/git'),
     ('unproven', 'echo /usr/bin/git | mytool'),
     ('unproven', "git -c alias.x='!xcode-select --install' x"),
@@ -297,6 +335,25 @@ BLOCK = [
     ('unproven', 'cd /usr/bin; true git | sh'),
 ]
 ALLOW = [
+    # round 7: every loop word is judged (true is not a shim); a variable as the command word with no relative
+    # shim-named source; literal option words; a daily cd inside a substitution
+    'for f in ' + ' '.join(str(n) for n in range(1, 71)) + '; do ln -s /usr/bin/true ./t$f; done',
+    '"$PY" -I tools/x.py; cp a.txt b.txt',
+    'set -euo pipefail; cp a.txt b.txt',
+    'setopt nullglob; cp *.txt out/',
+    'X=$(cd a && pwd); cp "$X/a.txt" b.txt',
+    'fc -l 2>/dev/null; cp gi[t] /tmp/y',
+    # round 7c (14-day replay): expansions in an assignment, case patterns, '[', redirect targets, array lists and a
+    # variable over absolute paths are not non-literal command words
+    'set -e; mkdir -p out; for f in *; do case "$f" in 2026-1[01]-*) ;; *) cp -p "$f" out/ ;; esac; done',
+    'for r in a:b c:d; do n=${r%%:*}; cp -R m.d rf-$n; done',  # m.d: the stand-in is_shim calls a dotless name a shim
+    'py=/usr/bin/python3; cp a/* d/; $py -I x.py',
+    'for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py -I x.py; done; cp *.txt out/',
+    'for n in a b; do pairs+=("$n=$(/sbin/sha256 -q $n)"); done; cp *.txt out/',
+    '{ cat a; echo b; } > $R/x.sb; cp *.txt out/',
+    '[ -f x ] && cp *.md out/',
+    'run(){ n=$((n+1)); cp a.txt b$n.txt; }; run; run',
+    'rm -rf -- "${W:?}/d1"; mkdir -p d1; cp *.txt d1/',
     # round 6, K2 narrowed: after the forms the reader follows, only a shim's name is refused (14-day replay: daily)
     'mkdir -p d && cp a/* d/',
     'cd /tmp && cp *.toml *.jsonl rf/',
