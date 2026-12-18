@@ -13,10 +13,22 @@ Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the cl
 are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
-NYITOTT fail-open: card e2ee4107 (the cwd class after round 5b, Viktor 69978: 25 probe cases + 7 of his own; a full
-state list dropped silently, eval / env -C / mv onto a made path, option spellings (c_dable_vars, a quoted name,
-PHYSICAL, bash set -P, shell command-line letters), ".." through a link, the glob cap on a copied folder); split off
-fb884720 by Klodel 69981 (option B); not an accepted limit, the structural plan (A) runs on e2ee4107.
+Round 7 (card e2ee4107, Klodel B 70126): 14 fail-open cases of Viktor's fresh probe 3d01d0eb remain, split off to
+card 8ba2437d, NYITOTT (open, not a Known limit): short zsh forms in command position (repeat N, if [[ ]] CMD, a
+leading here-string), a variable written by read, line continuation in option words, .. after a link to a non-shim
+folder, past the made-folder cap an existing path replaced, a glob over the command's own copies, and a $(..) inside a
+double-quoted sh -c string counted twice.
+
+Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
+structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
+the cwd or makes a folder (cd family, eval, env -C, mkdir, ln, cp -R/-a, rsync, ditto, an unpacker, install -d,
+symlink / copytree / makedirs in code), a relative source whose name is a shim's in a shim folder, or is not known,
+is refused: the reader does not have to follow the form. K1: a full state list (cwds seen, folders made) is an unknown
+state, never a silent drop (past the made-folder cap a path that does not exist yet is unknown). K3: option names are
+matched with the quoting and every "_" taken off, any case (PHYSICAL is chase_links), and a shell started with a
+cd-changing letter (zsh -J/-N/-T/-w, sh/bash -P, set -P) makes every cd unknown; printf / echo text piped into a
+shell is also read with its \n and \t turned into line breaks. K4: a ".." goes up from the RESOLVED folder before it
+(a link, or a folder this command makes), as the kernel does. K5: a glob past GLOB_CAP (4096) matches is unknown.
 Round 5 (card fb884720, Viktor 69882, Klodel 69884): the four classes are read structurally, only the EXACT forms are
 known and every other form is unknown (refused where a shim may follow): the cwd follows only "cd", "cd DIR", "pushd DIR"
 and a plain "popd" (chdir too; no option, no "-", no +N, no OLD NEW, no relative DIR while CDPATH is set; "dirs" with
@@ -180,12 +192,182 @@ HINT_RX = re.compile(r'(?i)(?:^|[^\w])usr(?:/+(?:bin|libexec)|/*(?=[\s;&|)<>]|$)
 # zsh options that change where a cd goes (names: any case, "_" ignored, measured 2026-12-18 on the mini's zsh:
 # setopt CD_able_Vars, set -o AUTO_cd and options[autocd]=on all take); in the text they make every cd form unknown and
 # the cwd unknown from the start (round 5b, Viktor 69953). autocd: a folder name alone is a cd.
-CD_OPT_RX = re.compile(r'autocd|autopushd|chasedots|chaselinks|posixcd|pushdminus|pushdtohome')
+CD_OPT_RX = re.compile(r'autocd|autopushd|chasedots|chaselinks|physical|posixcd|pushdminus|pushdtohome')
 # a relative cd DIR may go elsewhere: CDPATH, the zsh cdpath array tied to it (Viktor 69953: "cdpath=(D); cd /tmp;
 # cd ub" passed), cdable_vars (cd NAME goes to $NAME); any mention in the text, however it is set
 CD_REL_RX = re.compile(r'(?i)cd_*path|cd_*able_*vars')
+# round 6 (card e2ee4107, Klodel 69981 plan A): any form in the text that changes the cwd or makes a folder. With one,
+# a relative source whose name is a shim's (or not known) is refused: the reader does not have to follow the form.
+CWD_FORM_RX = re.compile(r'(?<![\w-])(?:cd|chdir|pushd|popd|dirs|eval|mkdir|ln|gln|rsync|ditto|tar|unzip|pax|cpio|'
+                         r'symlink\w*|copytree|makedirs|mkdtemp)(?![\w-])'
+                         # options right after the word (BSD cp takes them only there); linear, no rescan per word
+                         r'|(?<![\w-])env\s+(?:[^\s;&|]+\s+){0,20}?(?:-\w*C|--chdir)'
+                         r'|(?<![\w-])g?cp\s+(?:-[^\s;&|]*\s+)*-(?:\w*[Rra]|-recursive|-archive)'
+                         r'|(?<![\w-])g?install\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*d(?![\w-])')
+# the forms of CWD_FORM_RX the reader does NOT follow: a cwd or a folder they make is not known (eval, env -C, a chdir
+# or a link / copy in code, an archive's content). With one, a relative source whose name is not known (a glob, a
+# variable, a substitution, "." / "..") is refused too; after the forms it follows (cd DIR, pushd, mkdir, ln, cp -R,
+# rsync) the cwd and the made folders are known, and only a shim's name is refused (replay: "mkdir -p d && cp a/* d/").
+# fc -l only lists the history (round 7, Viktor 70046 k2-fc-list: no cd happens); fc -e / -R / a bare fc may re-run one
+CWD_UNFOLLOWED_RX = re.compile(r'(?<![\w-])(?:eval|chdir|tar|unzip|pax|cpio|symlink\w*|copytree)(?![\w-])'
+                               r'|(?<![\w-])fc(?![\w-])(?!\s+-[A-Za-z]*l[A-Za-z]*(?![^\s;&|]))'
+                               r'|(?<![\w-])env\s+(?:[^\s;&|]+\s+){0,20}?(?:-\w*C|--chdir)')
+# every cd word in the text (quotes and backslashes taken off) must stand where a command starts in the scanner's
+# neutral text (outside quotes and heredoc bodies): a cd in an alias, a trap, a string run later, a body written to a
+# file and sourced is not one the reader follows, and then the cwd is not known for sure. Not a count of the cds the
+# reader followed: a loop, xargs or a function judges one cd many times.
+CD_WORD_RX = re.compile(r'(?<![\w./-])(?:cd|pushd|popd)(?![\w-])')
+# a regex for "a command start, assignments, then cd" was quadratic on a text with no blank (ReDoS probe 12-18, 2,1 s
+# cut): split into segments and words instead (linear; python 3.9 has no possessive quantifier)
+CD_SEG_SPLIT = re.compile(r'[;&|(){}\n]')
+CD_PREFIX_WORDS = frozenset(('do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', 'builtin', 'command', 'noglob',
+                             'nocorrect', 'exec', 'nohup', '!'))
+ASSIGN_WORD = re.compile(r'\w+=')
+
+
+def cd_starts(neutral):
+    """The segments of a neutral text whose command word (after keywords and assignments) is cd / pushd / popd."""
+    n = 0
+    for seg in CD_SEG_SPLIT.split(neutral):
+        words = seg.split(None, 17)[:17]
+        k = 0
+        while k < len(words) - 1 and (words[k] in CD_PREFIX_WORDS or ASSIGN_WORD.match(words[k])):
+            k += 1
+        if k < len(words) and words[k] in ('cd', 'pushd', 'popd'):
+            n += 1
+    return n
+# a shell started with a cd-changing option letter: zsh -J/-N/-T/-w, bash/sh -P (and set -P); the text is unquoted first
+SHELL_CD_LETTER_RX = re.compile(r'(?<![\w-])(?:zsh|bash|sh|ksh|dash)(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*[JNTwP]'
+                                r'|(?<![\w-])set\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*P')
 CD_OPT_LETTERS = set('JNTw')  # set -J autocd, -N autopushd, -T cdablevars, -w chaselinks (measured, zsh -f)
+# round 6, K5: a glob's matches are judged in full up to this many (over every cwd the word may stand in), never cut
+# short; past it the glob is unknown. 256 refused daily copies: since round 5b a relative glob is matched in every cwd
+# seen (14-day replay: "cd KULDES; for f in *; do cp ..."). The cost is bounded by the hook's time budget (fail-closed).
+GLOB_CAP = 4096
+# Round 7 (card e2ee4107, Klodel 70051 plan A, Viktor 70046): what may change the cwd or a cd option is decided on the
+# word AFTER the shell's own unquoting, never on the raw spelling. (1) The forms above are also looked for in the
+# literal text: every $'...' decoded, the quotes and backslashes taken off ("e\val", "env '-C'", "trap $'c\x64 ..'",
+# "setopt $'cdable\x76ars'", "zsh -$'T'"). (2) A word that sets an option is not literal ([$`*?[] in it, or setopt -m
+# PATTERN): every cd form is unknown ("setopt cdable${:-}vars", "setopt -m 'cdab*'"). (3) A command word that is not
+# literal (a parameter, a substitution, a quote join, a glob, a brace: "${:-cd} /usr/bin", "c$()d", "c${UNSET}d") is a
+# form this reader does not follow: what it runs is not known, so a relative source named like a shim (or not known)
+# is refused, as after eval.
+ANSI_Q = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
+OPT_CMD_RX = re.compile(r'(?<![\w-])(?:setopt|unsetopt)(?![\w-])[^;&|\n]*|(?<![\w-])set\s+[-+][^;&|\n]*'
+                        r'|(?<![\w-])options\[[^\]\n]*\]'
+                        r'|(?<![\w-])(?:zsh|bash|sh|ksh|dash)(?:\s+[-+][^\s;&|]*)+')
+OPT_NONLIT = re.compile(r'[$`*?\[]')
+OPT_DASH_NONLIT = re.compile(r'(?<!\S)[-+][^\s]*[$`*?\[]|(?<!\S)[-+]o\s+[^\s]*[$`*?\[]|(?<!\S)[-+]m(?!\S)')
+NONLIT_CMD_WORD = re.compile('[$`*?\\[{}\\\\\x02\x04\x05\ue020]')
+REDIR_WORD = re.compile(r'\d*[<>]')
+REDIR_BARE = re.compile(r'\d*(?:[<>]+|[<>]&|&>>?)')  # an operator alone: the next word is its target, not a command
+# the command separators; a "{" / "}" only as a group word (a brace in a word is brace expansion: not literal)
+NL_SPLIT = re.compile(r'([;&|()\n]|(?<![^\s;&|()])\{(?=\s)|(?<![^\s;])\}(?![^\s;&|)]))')
+PARAM_EXP = re.compile(r'\$\{[^{}]*\}')  # a ${...} expansion: one unknown part (\x05), not split at its braces
+EXT_PATH = re.compile(r'/[\w./@+-]+')
+NL_ASSIGN = re.compile(r'\w+(?:\[[^\]]*\])?\+?=')  # a=, a+=, a[i]=: an assignment, not a command word
+
+
+def ext_var(w, text, env):
+    """A command word that is a variable whose every value is an absolute literal path (each assignment in the text,
+    or the environment's if none): an external program, which cannot change the shell's cwd (round 7b; 14-day replay:
+    "py=/usr/bin/python3 ... $py -I x.py")."""
+    m = re.fullmatch(r'\$(\w+)', w)
+    if not m:
+        return False
+    n = re.escape(m.group(1))
+    vals = re.findall(r'(?<![\w$])%s=([^\s;&|)]*)' % n, text)
+    for lst in re.findall(r'(?<![\w-])for\s+%s\s+in\s+([^;\n]*)' % n, text):
+        vals += lst.split() or ['']
+    if not vals:
+        v = (env or {}).get(m.group(1))
+        vals = [v] if isinstance(v, str) else []
+    return bool(vals) and all(EXT_PATH.fullmatch(v) for v in vals)
+# The text this hook reads whole: past it the command is refused ('budget', fail-closed) before any costly reading.
+# 14-day replay 12-18: 154 751 Bash calls, the longest 26 846 characters; a 500 KB backtick chain took 15 s (Viktor
+# 70046), over the hook's 10 s limit, before the time budget could be checked. 128 KB keeps the ~100 KB harmless
+# controls of the independent probes readable; the backtick chain under it ends within the budget (2 s at load 18).
+MAX_CMD_CHARS = 131072
+
+
+def literal_text(cmd):
+    """The text with every $'...' decoded and the quotes and backslashes taken off (linear)."""
+    return re.sub(r'[\'"\\]', '', ANSI_Q.sub(lambda m: decode_ansi(m.group(1)), cmd))
+
+
+def opt_unlit(lit):
+    """An option-setting word that is not literal, or setopt -m PATTERN (round 7, K3)."""
+    for m in OPT_CMD_RX.finditer(lit):
+        seg = m.group(0)
+        if seg.startswith('options['):
+            if OPT_NONLIT.search(seg[8:-1]):
+                return True
+        elif seg.startswith(('setopt', 'unsetopt')):
+            if OPT_NONLIT.search(seg) or re.search(r'(?<!\S)[-+]m(?!\S)', seg):
+                return True
+        elif OPT_DASH_NONLIT.search(seg):
+            return True
+    return False
 RENAME_TEXT = re.compile(r'\bexec\s+(?:-\w+\s+)*-\w*[al]\b|\bARGV0=|\bargv0\b|\bhash\s+-p\b|\bexecutable\s*=|^\s*-\s+\w')
+
+
+def nonlit_cmd_word(cmd, depth=0, ctx=None):
+    """A command word that is not literal, in the neutral text, in a substitution or in a string a named shell runs
+    (round 7, K2)."""
+    if ctx is not None:
+        ctx.tick()
+    s = scan(cmd.replace('\\\n', ''), None)
+    t = ''.join(s.out)
+    for _ in range(4):  # nested ${..${..}..}: innermost first
+        t = PARAM_EXP.sub('\x05', t)
+    parts = NL_SPLIT.split(t)
+    env = ctx.vars if ctx is not None else None
+    prev = None
+    arr = False
+    for k in range(0, len(parts), 2):
+        nxt = parts[k + 1] if k + 1 < len(parts) else None
+        if arr:  # the element list of a=( ... ): words, not commands (a $(..) in it is read through s.code)
+            arr = nxt != ')'
+            prev = nxt
+            continue
+        if nxt == ')' and prev != '(':  # "pattern)" of a case: not a command
+            prev = nxt
+            continue
+        prev = nxt
+        ws = parts[k].split(None, 17)[:17]
+        if nxt == '(' and ws and NL_ASSIGN.fullmatch(ws[-1]):
+            arr = True
+        j = 0
+        while j < len(ws):
+            w = ws[j]
+            if w in CD_PREFIX_WORDS or ASSIGN_WORD.match(w) or NL_ASSIGN.match(w):
+                j += 1
+                continue
+            if REDIR_WORD.match(w):
+                j += 2 if REDIR_BARE.fullmatch(w) else 1
+                continue
+            if w not in ('[', '[[') and NONLIT_CMD_WORD.search(w) and not ext_var(w, cmd, env):
+                return True
+            break
+    if depth < 8:
+        for kind, text in s.code:
+            if kind in ('sub', 'force', 'shell', 'cshell', 'zshell', 'czshell') and nonlit_cmd_word(text, depth + 1, ctx):
+                return True
+    return False
+
+
+def cd_commands(cmd, depth=0, ctx=None):
+    """The cd / pushd / popd words that start a command where this reader judges shell text: the neutral text and,
+    inside it, every substitution and every string a named shell runs (round 6, K2; "W=$(cd d && pwd)" is daily)."""
+    if ctx is not None:
+        ctx.tick()
+    s = scan(cmd.replace('\\\n', ''), None)
+    n = cd_starts(''.join(s.out).replace('\x04', ''))
+    if depth < 8:
+        for kind, text in s.code:
+            if kind in ('sub', 'force', 'shell', 'cshell', 'zshell', 'czshell'):
+                n += cd_commands(text, depth + 1, ctx)
+    return n
 
 
 def is_shim(path):
@@ -958,11 +1140,16 @@ class Ctx:
         self.pwd_unsure = False   # a seen cwd is in, above or made from a shim folder: $PWD / $OLDPWD / ~+ unknown
         self.cd_unknown = False   # a zsh option that changes where cd goes appears: every cd form unknown
         self.cd_rel_unknown = False  # CDPATH / cdpath / cdable_vars appears: a relative cd DIR is unknown
+        self.cwd_forms = False    # the text holds a form that changes the cwd or makes a folder (round 6, K2)
+        self.cwd_unfollowed = False  # ... and one of them is a form the reader does not follow (round 6, K2)
+        self.cd_text, self.cd_unsure_v = None, None
+        self.hidden_text, self.hidden_v = None, None  # round 7: a non-literal command word (lazy, see hidden())
         # Folders this command makes from a shim folder or one above / below it (ln -s /usr/bin l, cp -R /usr/bin d,
         # rsync -a / ditto): (new path, source folder, or None if the source is unknown). A path under one does not
         # exist when the hook runs, so it is read as the source path it will be (round 5b: "ln -s /usr/bin l; cd l;
         # cp git x" passed on main too).
         self.made_dirs = []
+        self.made_dirs_full = False
         self.note_cwd(cwd)
 
     def holds_shims(self, p):
@@ -976,7 +1163,11 @@ class Ctx:
         return any(d.startswith(r) or r.startswith(d) for d in SHIM_DIRS) and os.path.isdir(p)
 
     def note_made_dir(self, new, src):
-        if new and len(self.made_dirs) < 64 and (new, src) not in self.made_dirs:
+        if new and len(self.made_dirs) >= 64 and (new, src) not in self.made_dirs:
+            self.set_cd_unknown()  # round 6, K1: full = unknown
+            self.made_dirs_full = True
+            return
+        if new and (new, src) not in self.made_dirs:
             self.made_dirs.append((new, src))
             if src is None:
                 self.hint = True
@@ -991,10 +1182,19 @@ class Ctx:
                 c = os.path.normpath(src + '/' + p[len(md):])
                 if self.shim(c) or self.holds_shims(c):
                     return c
+        if self.made_dirs_full:  # round 6, K1: past the cap a path that does not exist yet may be under a made folder
+            try:
+                if not os.path.lexists(p):
+                    return None
+            except (OSError, ValueError):
+                return None
         return p
 
     def note_cwd(self, p):
-        if not p or len(self.seen_cwds) >= 64:
+        if not p:
+            return
+        if len(self.seen_cwds) >= 64:  # a full list is an unknown state, never a silent drop (round 6, K1)
+            self.set_cd_unknown()
             return
         try:
             r = os.path.realpath(p)
@@ -1043,9 +1243,22 @@ class Ctx:
         cwd = os.path.realpath(self.cwd) if self.cwd else ''
         self.hint = bool(HINT_RX.search(h)) or cwd == '/usr' or cwd.startswith('/usr/') or cwd == '/' or self.shim_cwd
         self.inst_hint = bool(INST_WORD.search(h))
-        if CD_OPT_RX.search(cmd.lower().replace('_', '')):
+        # option names with the quoting and every "_" taken off, any case (Viktor 69978: c_dable_vars, CDABLEVAR_S,
+        # cdable''vars, chase\_dots); PHYSICAL is chase_links' other name (round 6, K3)
+        # round 7: the raw text and the literal one (every $'...' decoded, the quoting off), see literal_text
+        lit = literal_text(cmd)
+        both = cmd + '\n' + lit
+        norm = re.sub(r'[\'"\\_]', '', both.lower())
+        if CD_OPT_RX.search(norm) or SHELL_CD_LETTER_RX.search(re.sub(r'[\'"\\]', '', both)) or opt_unlit(lit):
             self.set_cd_unknown()
-        self.cd_rel_unknown = bool(CD_REL_RX.search(cmd))
+        self.cd_rel_unknown = bool(CD_REL_RX.search(both) or re.search(r'cdpath|cdablevars', norm))
+        self.cwd_unfollowed = self.cd_unknown or self.cd_rel_unknown or bool(CWD_UNFOLLOWED_RX.search(both))
+        # every unfollowed form is a cwd form too (round 7, Viktor 70046: source / . set only the former)
+        self.cwd_forms = self.cwd_unfollowed or bool(CWD_FORM_RX.search(both))
+        # the cd-word check is costly (a scan per substitution): done lazily, under the time budget (cd_unsure)
+        self.cd_text = cmd if not self.cwd_unfollowed and CD_WORD_RX.search(norm) else None
+        self.cd_unsure_v = None
+        self.hidden_text, self.hidden_v = (None, False) if self.cwd_unfollowed else (cmd, None)
 
     def tick(self):
         if time.monotonic() > self.deadline:
@@ -1113,16 +1326,15 @@ class Ctx:
         if v is None:
             return None
         if v.startswith('/'):
-            return self.via_made(os.path.normpath(v))
+            return self.phys(v)
         bs = self.bases(base_dir)
         if not bs:
             return None
-        p = self.via_made(os.path.normpath(os.path.join(bs[0], v)))
+        p = self.phys(os.path.join(bs[0], v))
         if p is None:
             return None
         for b in bs[1:]:  # another cwd this command may stand in: a shim there wins (round 5b, fail-closed)
-            raw = os.path.normpath(os.path.join(b, v))
-            c = self.via_made(raw)
+            c = self.phys(os.path.join(b, v))
             if c is None:
                 return None
             if c == p:
@@ -1130,6 +1342,61 @@ class Ctx:
             if self.shim(c):
                 return c
         return p
+
+    def cd_unsure(self):
+        """A cd word in the text that does not start a command the reader judges (round 6, K2). Computed once, on
+        first need, under the time budget: past it OverBudget, so the command is refused ('budget')."""
+        if self.cd_text is None:
+            return False
+        if self.cd_unsure_v is None:
+            self.cd_unsure_v = (len(CD_WORD_RX.findall(literal_text(self.cd_text)))
+                                > cd_commands(self.cd_text, ctx=self))
+        return self.cd_unsure_v
+
+    def hidden(self):
+        """A command word that is not literal (round 7, K2: "${:-cd} /usr/bin", "c$()d"): a form this reader does not
+        follow. Computed once, on first need, under the time budget."""
+        if self.hidden_v is None:
+            self.hidden_v = bool(self.hidden_text) and nonlit_cmd_word(self.hidden_text, ctx=self)
+        return self.hidden_v
+
+    def shim_named(self, v):
+        """A relative word that may name a shim (round 6, K2): its last part is a shim's name in a shim folder, or
+        it is not known (a variable, a glob, a substitution, "." / "..") while the cwd is not known for sure (a
+        form the reader does not follow, CWD_UNFOLLOWED_RX, source / "."; a cd word that does not start a command in
+        the neutral text, cd_commands; an unknown cd form; a seen cwd in a shim folder; a made
+        folder). An unknown last part alone is not enough, nor is a hint word (a daily "/usr/bin/python3 -I"):
+        after a cd the reader follows it knows the cwd, and "mkdir -p d && cp a/* d/", "for f in *; do cp "$f" ..."
+        were refused (14-day replay: 82, then 40 commands with the hint)."""
+        b = v.rstrip('/').rsplit('/', 1)[-1]
+        if not b or b in ('.', '..') or re.search(r'[$`*?\[\]{}' + UNK + WHL + ']', b):
+            return bool(self.cwd_unfollowed or self.cwd is None or self.shim_cwd or self.made_dirs
+                        or self.made_dirs_full or self.cd_unsure() or self.hidden())
+        return any(self.shim(d + b) for d in SHIM_DIRS)
+
+    def phys(self, p):
+        """The path the kernel opens: a ".." goes up from the RESOLVED folder before it (a link into /usr/bin, or a
+        folder this command makes, Viktor 69978 "cp ub/../bin/git x"), not the written one (round 6, K4). None if a
+        made folder's source is unknown."""
+        parts = p.split('/')
+        if '..' not in parts:
+            return self.via_made(os.path.normpath(p))
+        cur = '/' if p.startswith('/') else ''
+        for part in parts:
+            if part in ('', '.'):
+                continue
+            if part == '..':
+                m = self.via_made(os.path.normpath(cur or '.'))
+                if m is None:
+                    return None
+                try:
+                    r = os.path.realpath(m)
+                except (OSError, ValueError):
+                    r = m
+                cur = os.path.dirname(r) or '/'
+            else:
+                cur = os.path.join(cur, part)
+        return self.via_made(os.path.normpath(cur or '.'))
 
     def isdir(self, b):
         if b not in self.dir_cache:
@@ -1200,18 +1467,35 @@ class Ctx:
 
     def sources(self, tok, base_dir=None):
         """The files a source word names: a glob is expanded on the filesystem (no match: none), anything not
-        resolvable is [None] (fail-closed, see may_be_shim)."""
+        resolvable is [None] (fail-closed, see may_be_shim). Round 6, K2: a relative word that may name a shim next
+        to a cwd form also gets a None, NEXT TO what it resolves to (not instead: trigger_word looks for the real
+        shim path and skips None; "cd /usr/bin; tar cf - git" is refused on main)."""
+        out = self._sources(tok, base_dir)
+        if base_dir is None and (self.cwd_forms or self.hidden()) and None not in out:
+            t0 = self.partial(tok)
+            if not t0.startswith('/') and self.shim_named(t0):
+                out = out + [None]
+        return out
+
+    def _sources(self, tok, base_dir=None):
         for var, wds in self.loops.items():
             rx = re.compile(r'\$\{%s\}|\$%s(?!\w)' % (var, var))
             if rx.search(tok):
+                if len(wds) > GLOB_CAP:  # round 7, K1: past the cap unknown, never a silent cut
+                    return [None]
                 out = []
-                for w in wds[:64]:
+                for w in wds:
+                    self.tick()
                     out += self.sources(rx.sub(lambda m: w, tok), base_dir)
                 return out
         b = re.search(r'\{([^{}$`]*,[^{}$`]*)\}', tok)
         if b:  # a simple brace list: each word on its own
+            ws = b.group(1).split(',')
+            if len(ws) > GLOB_CAP:
+                return [None]
             out = []
-            for w in b.group(1).split(',')[:64]:
+            for w in ws:
+                self.tick()
                 out += self.sources(tok[:b.start()] + w + tok[b.end():], base_dir)
             return out
         t = plain(tok)
@@ -1240,6 +1524,11 @@ class Ctx:
             if not bs:
                 return [None] if self.hint else []
             pats = [os.path.join(b, t) for b in bs]
+        if self.made_dirs_full:  # round 7, K1: past the made-folder cap a folder that does not exist yet may be one
+            for pt in pats:
+                head = pt[:re.search(r'[*?\[]', pt).start()].rsplit('/', 1)[0] or '/'
+                if self.via_made(os.path.normpath(head)) is None:
+                    return [None]
         for pt in list(pats):
             for md, src in self.made_dirs:  # a glob under a made folder matches in its source folder
                 if pt.startswith(md.rstrip('/') + '/'):
@@ -1249,8 +1538,18 @@ class Ctx:
         try:
             out = []
             for pt in pats:
-                out += [os.path.normpath(x) for x in self.glob(pt)[:256]]
-            return out[:256]
+                g = self.glob(pt)
+                if len(g) > GLOB_CAP:
+                    return [None]  # round 6, K5: above the cap the matches are not known
+                for x in g:
+                    if '..' in x.split('/'):  # round 7, K4: "ub/../bin/gi[t]" with ub -> /usr/bin is /usr/bin/git
+                        x = self.phys(x)
+                        if x is None:
+                            return [None]
+                    out.append(os.path.normpath(x))
+            if len(out) > GLOB_CAP:
+                return [None]
+            return out
         except Exception:
             return [None]
 
@@ -1264,7 +1563,7 @@ class Ctx:
         if not t.startswith('/') and self.cwd:
             t = os.path.join(self.cwd, t)
         try:
-            return self.glob(t)[:64]
+            return self.glob(t)  # round 7, K1: every match (the glob cache and the time budget bound it)
         except Exception:
             return []
 
@@ -1495,12 +1794,12 @@ def judge_cmd(toks, later, ctx, depth, nested=0):
         if any(rx.search(t) for t in toks):
             wds = ctx.loops.pop(v)
             try:  # the loop's words substituted into every word of the command together (source and destination)
-                for w in wds[:64]:
+                if len(wds) > GLOB_CAP:  # round 7, K1: past the cap unknown, hint or not (never a silent cut)
+                    return 'unproven'
+                for w in wds:
                     r = judge_cmd([rx.sub(lambda m: w, t) for t in toks], later, ctx, depth, nested)
                     if r:
                         return r
-                if len(wds) > 64 and ctx.hint:
-                    return 'unproven'
             finally:
                 ctx.loops[v] = wds
             return None
@@ -1658,7 +1957,11 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
             redirs.append((m.group(2), target))
         else:
             b = re.search(r'\{([^{}$`\x01\ue000-\ue07f' + UNK + r']*,[^{}$`\x01\ue000-\ue07f' + UNK + r']*)\}', t)
-            for w in ([t[:b.start()] + w + t[b.end():] for w in b.group(1).split(',')[:64]] if b else [t]):
+            ws = b.group(1).split(',') if b else None
+            if ws is not None and len(ws) > GLOB_CAP:  # round 7, K1: past the cap the word is unknown, never cut
+                ws = None
+                t = t[:b.start()] + UNK + t[b.end():]
+            for w in ([t[:b.start()] + w + t[b.end():] for w in ws] if ws is not None else [t]):
                 args.append(w)
                 argi.append(k)
         k += 1
@@ -1717,6 +2020,8 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
             return (r, None) if r else (None, ALL)
         return None, own | sentences(args, argi)  # code with arguments: the words are checked
     if name in ('source', '.'):
+        ctx.cwd_unfollowed = True  # round 6, K2: the file may cd anywhere
+        ctx.cwd_forms = True  # round 7 (Viktor 70046): else sources() never asks shim_named
         return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
     if name in ('cd', 'chdir', 'pushd', 'popd', 'dirs'):
         # The cwd (round 5, card fb884720, Viktor 69882, Klodel 69884): only the EXACT forms are known, any other form
@@ -1770,6 +2075,8 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
                 for s in list(ctx.seen_cwds):
                     ctx.note_cwd(os.path.normpath(os.path.join(s, rel)))
             ctx.note_cwd(new)
+        if ctx.cd_unknown:  # round 7, K1: a list filled by this cd (note_cwd) made the cwd unknown; it stays so
+            new = None
         ctx.cwd = new
         # $PWD / $OLDPWD follow the cwd (Viktor 69882), unless a cwd seen is in, above or made from a shim folder:
         # then the cd that set them may not have taken effect (round 5b)
@@ -2624,11 +2931,17 @@ def pipe_into_shell(s, neutral):
             if toks and base(toks[0]).lower() in ('echo', 'printf', 'print', 'cat'):
                 out.append((reader, ' '.join(t for t in toks[1:] if not QRX.search(t) and UNK not in t)))
         out += [(reader, raw) for ln_no, raw in s.quoted if ln_no == no]
+    # printf / echo -e / print turn \n and \t into real line breaks and tabs: the reader judges that text too
+    # (round 6, Viktor 69978: printf 'ub\ncp git x\n' | zsh -J)
+    out += [(r, t.replace('\\n', '\n').replace('\\t', '\t')) for r, t in list(out)
+            if r != 'decoded' and ('\\n' in t or '\\t' in t)]
     return out
 
 
 def judge(cmd, ctx=None, depth=0, force_heredoc=None, shell=None):
     """The first rule that refuses the command, or None. Past the time budget: 'budget' (fail-closed)."""
+    if depth == 0 and len(cmd) > MAX_CMD_CHARS:
+        return 'budget'  # round 7: a text this long is refused before any costly reading (fail-closed)
     if ctx is None:
         ctx = Ctx(os.getcwd(), os.environ)
     if ctx.hint is None:
