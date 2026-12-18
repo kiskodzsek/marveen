@@ -228,8 +228,56 @@ BLOCK = [
     ('link_copy', 'B=/usr/./bin; cp ~B/git foo'),
     ('link_copy', 'hash -d t=/usr/./bin; cp ~t/git foo'),
     ('link_copy', 'cp ~-/git foo'),
+    # round 5b (Viktor 69953 fresh probe on 9f364feb): a cwd once entered stays possible to the end of the command
+    # (a cd that may not take effect), unknown stack forms and cd-changing zsh options make the cwd unknown
+    ('link_copy', 'cd /usr/bin; (cd /tmp); cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; cd /tmp | cat; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; cd /tmp & cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; cd /nonexistent-clt-gate; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; false && cd /tmp; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; if false; then cd /tmp; fi; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; f() { cd /tmp; }; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; nohup cd /tmp; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; env cd /tmp; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; command cd /tmp; cp git ./foo'),
+    ('link_copy', "bash -c 'cd /usr/bin; true | cd /tmp; cp git ./foo'"),
+    ('link_copy', 'cd /usr/bin; cd /tmp; cp g* ./foo'),
+    ('link_copy', 'cd /usr; cd /nonexistent-clt-gate; cd bin; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; cd /tmp; cp ~+/git ./foo'),
+    ('link_copy', 'cd /usr; cd /nonexistent-clt-gate; cp $PWD/bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/bin l; cd l; cd /nonexistent-clt-gate; cp $PWD/git ./foo'),
+    ('link_copy', 'cdpath=(/usr); cd /tmp; cd bin; cp git ./foo'),
+    ('link_copy', 'setopt cdable_vars; x=/usr/bin; cd /tmp; cd x; cp git ./foo'),
+    ('link_copy', 'setopt auto_cd; /usr/bin; cp git ./foo'),
+    ('link_copy', 'set -J; /usr/bin; cp git ./foo'),
+    ('link_copy', 'options[autocd]=on; /usr/bin; cp git ./foo'),
+    ('link_copy', 'setopt AUTO_pushd; cd /usr/bin; cd /tmp; popd; cp git ./foo'),
+    # round 5b, found by Kernel (main 7d88954d lets these through too): a folder this command makes from a shim
+    # folder, one above or one below it, is read as its source (it does not exist when the hook runs)
+    ('link_copy', 'ln -s /usr/bin l; cd l; cp git x'),
+    ('link_copy', 'ln -s /usr/bin l; cp l/git x'),
+    ('link_copy', 'ln -sf /usr l; cp l/bin/git x'),
+    ('link_copy', 'ln -s / r; cp r/usr/bin/git x'),
+    ('link_copy', 'cp -R /usr/bin d; cp d/git x'),
+    ('link_copy', 'rsync -a /usr/bin/ d/; cp d/git x'),
+    ('link_copy', 'ln -s /usr/bin l; cp l/g* x'),
+    ('link_copy', 'mkdir -p x; ln -s /usr/bin x/l; cp x/l/git y'),
+    ('link_copy', 'ln -s /usr/bin l; ln -s l/git foo'),
+    ('link_copy', 'python3 -c "import os; os.symlink(\'/usr/bin\', \'l\')"; cp l/git x'),
 ]
 ALLOW = [
+    # round 5b: cwds that never were a shim folder stay exact enough for a plain copy
+    'cd /tmp; (cd /var); cp a.txt b.txt',
+    'cd /tmp && cd /var && cp a.txt b.txt',
+    'pushd /tmp && popd && cp a.txt b.txt',
+    'cd /tmp; cd /nonexistent-clt-gate; cp a.txt b.txt',
+    'CDPATH=/usr; cd /tmp; cd /var && cp a.txt b.txt',
+    'ln -s /usr/bin l; ls l',
+    'ln -s /usr/bin l; l/git --version',
+    'ln -sfn ../shared/x cur; cp cur/a b',
+    'cp -R src dst; cp dst/a b',
+    # the 14-day replay (round 5b): "cd <own folder>; W=$PWD/..." with a shim-folder word elsewhere stays allowed
+    'cd /tmp; W=$PWD/work; for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py -V; done; cp $W/a $W/b',
     # round 5 (card fb884720): the exact shapes and the plain-file forms stay allowed
     'cd /tmp && cp a.txt b.txt',
     'cd && ls',
@@ -364,6 +412,33 @@ for cmd in ALLOW:
     if got is not None:
         fails += 1
         print(f'FAIL allow got={got}: {cmd!r}')
+# round 5b with a link into the shim folder and no shim-folder word in the text (Viktor 69953 spot-cwd-r5b): the
+# stand-in is_shim does not follow links, so a block here comes from the resolved (realpath) cwd the gate keeps
+import shutil as _sh  # noqa: E402
+import tempfile as _tf  # noqa: E402
+fxd = os.path.realpath(_tf.mkdtemp(prefix='clt-gate-fx-'))
+os.symlink('/usr/bin', os.path.join(fxd, 'ub'))
+os.mkdir(os.path.join(fxd, 'tdir'))
+FX_BLOCK = [
+    'cd @D/ub; (cd /tmp); cp git @D/foo',
+    'cd @D/ub; cd @D/none; cp git @D/foo',
+    'cd @D/ub; cp ../bin/git @D/foo',
+    'pushd /tmp; dirs @D/ub; popd; cp git @D/foo',
+    'cd @D/ub; popd; cp $PWD/git @D/foo',
+    'cdpath=(@D); cd /tmp; cd ub; cp git @D/foo',
+    'pushd @D/ub; pushd /tmp; pushd; cp git @D/foo',
+]
+FX_ALLOW = [
+    'cd @D/tdir; (cd /tmp); cp a.txt @D/foo',
+    'cd @D/tdir && cd /tmp && cp a.txt @D/foo',
+]
+for cmd in FX_BLOCK + FX_ALLOW:
+    c = cmd.replace('@D', fxd)
+    got = gate.judge(c, gate.Ctx(fxd, os.environ))
+    if (got == 'link_copy') != (cmd in FX_BLOCK):
+        fails += 1
+        print(f'FAIL fixture want={"link_copy" if cmd in FX_BLOCK else None} got={got}: {cmd!r}')
+_sh.rmtree(fxd, ignore_errors=True)
 # past the time budget the gate refuses (fail-closed), it does not let the command through
 over = gate.Ctx('/', os.environ)
 over.deadline = 0
@@ -438,6 +513,6 @@ if sys.platform == 'darwin':
         print(f'FAIL live glob want installer: {glob_cmd!r}')
 else:
     print('SKIP live is_shim (not macOS)')
-total = len(BLOCK) + len(ALLOW) + 2 + 5 + live
+total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + 2 + 5 + live
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
 sys.exit(1 if fails else 0)
