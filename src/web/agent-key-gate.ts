@@ -64,7 +64,9 @@ function decodeId(raw: string): string | null {
 // SEO MCP servers' keys (agents/kernel/tools gsc-reader and ads-mcp read them through scripts/vault-resolve.mjs)
 // and, for radar, the YouTube Data API key (yt-kilogo-kutatas, through vault-env-wrapper). mira: the Metricool login
 // (the CLAUDE.md gives Metricool to Mira only). juro: the three Bearer tokens of the mcpsvc connectors
-// (vault-headers-helper.mjs).
+// (vault-headers-helper.mjs). dave (card d2c4f99c part 4, decision Klodel re 69476): the GitHub token of its own
+// github-dave MCP server (agents/dave/.mcp.json, vault-env-wrapper) and the fal.ai key of tools/fal/fal-gen.mjs
+// (vault-env-wrapper); nothing else of the vault.
 // dataforseo-login/-password (dfs-mcp) are NOT listed: measured 12-04, the vault holds no entry with those ids (the
 // DataForSEO MCP has no credentials, with or without a profile); a value added later is a new pair and a new review.
 const SEO_MCP_VAULT_IDS = ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'] as const
@@ -74,6 +76,7 @@ const VAULT_IDS_BY_AGENT: Readonly<Record<string, readonly string[]>> = Object.f
   magnes: Object.freeze([...SEO_MCP_VAULT_IDS]),
   mira: Object.freeze(['metricool-user', 'metricool-password']),
   juro: Object.freeze(['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav']),
+  dave: Object.freeze(['github-dave-github_personal_access_token', 'FAL_KEY']),
 }))
 /** The vault ids an agent's key may read; none for an agent not listed (a dictionary without a prototype). */
 export function vaultIdsFor(agent: string): readonly string[] {

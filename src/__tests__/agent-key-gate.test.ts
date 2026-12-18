@@ -528,8 +528,9 @@ describe('d2c4f99c P4 vault values by (agent, id), exact pairs', () => {
     magnes: ['gsc-readonly-sa', 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'],
     mira: ['metricool-user', 'metricool-password'],
     juro: ['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav'],
+    dave: ['github-dave-github_personal_access_token', 'FAL_KEY'],
   }
-  const ALL = [...new Set([...Object.values(PAIRS).flat(), 'dataforseo-login', 'dataforseo-password', 'apify-password', 'YT_PUBLISH_REFRESH_TOKEN', 'google-marabel-password'])]
+  const ALL = [...new Set([...Object.values(PAIRS).flat(), 'dataforseo-login', 'dataforseo-password', 'apify-password', 'YT_PUBLISH_REFRESH_TOKEN', 'google-marabel-password', 'github-github_personal_access_token', 'github-dave', 'fal_key', 'FAL_KEY2'])]
   const AGENTS = ['kernel', 'radar', 'magnes', 'mira', 'juro', 'szigma', 'dave', 'viktor', 'pulzus', 'klodel', 'lex', 'majsztro', 'constructor', '__proto__', 'Radar', 'radar ', '']
 
   it('the table is exactly the listed pairs (every agent x every id)', () => {
@@ -552,6 +553,12 @@ describe('d2c4f99c P4 vault values by (agent, id), exact pairs', () => {
     no(judge('GET', '/api/vault/dataforseo-password', undefined, 'juro'))
     no(judge('GET', '/api/vault/dataforseo-login', undefined, 'radar'))
     no(judge('GET', '/api/vault/YT_PUBLISH_REFRESH_TOKEN', undefined, 'radar'))
+    // d2c4f99c part 4: dave's two values are dave's only; the main GitHub token (klodeldev) is nobody's
+    for (const a of ['kernel', 'radar', 'mira', 'juro', 'pulzus', 'viktor', 'szigma']) {
+      no(judge('GET', '/api/vault/github-dave-github_personal_access_token', undefined, a))
+      no(judge('GET', '/api/vault/FAL_KEY', undefined, a))
+    }
+    no(judge('GET', '/api/vault/github-github_personal_access_token', undefined, 'dave'))
   })
   it('one spelling per id: the raw @, another case of the escape, a double encoding, a query, a suffix are refused', () => {
     const id = 'ads-keyword-reader@marabel-ads-keywords.iam.gserviceaccount.com'
