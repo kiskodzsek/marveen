@@ -13,9 +13,12 @@ Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the cl
 are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
-NYITOTT fail-open: card fb884720 (20 shapes in these four classes: dd ibs=/count=/hex/product sizes, cd -P/-q/--,
-CDPATH, cd -, cd +N, $PWD, dirs DIR, grouped xargs -0I/-tI options, quoted or escaped ~), Viktor 69882; not an accepted
-limit (Klodel 69884).
+Round 5 (card fb884720, Viktor 69882, Klodel 69884): the four classes are read structurally, only the EXACT forms are
+known and every other form is unknown (refused where a shim may follow): the cwd follows only "cd", "cd DIR", "pushd DIR"
+and a plain "popd" (chdir too; no option, no "-", no +N, no OLD NEW, no relative DIR while CDPATH is set; "dirs" with
+arguments forgets the stack), and after any other form every unknown part may be a shim; $PWD / $OLDPWD follow the cwd;
+dd's size is known only for "if= of= [bs=<decimal>] count=<digits>"; xargs options are read the getopt way (clusters,
+GNU -i / --replace); a quoted or escaped ~ and a ~ after "=" in dd are unknown parts.
 
 Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
 command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
@@ -133,6 +136,7 @@ MAX_DEPTH = 6
 QS = '\x01'      # a quoted space or separator after the scan (non-ASCII ones): never splits a word or a command
 QBASE = 0xE000   # a quoted ASCII space or separator c is chr(QBASE + ord(c)): kept in its word, restored by plain()
 QRX = re.compile('[\x01\ue000-\ue07f]')
+QT = chr(QBASE + ord('~'))  # a quoted or escaped "~" (qmark): never a tilde expansion
 UNK = '\x02'     # a substitution's value inside a word: unknown
 MKT = '\x03'     # $(mktemp ...): a path that did not exist before this command, so it holds no shim
 EMPTY = '\x04'   # an empty quoted word ('' or ""): a real, empty argument
@@ -238,8 +242,9 @@ PLAIN.update({ord(QS): ' ', ord(EMPTY): None})
 
 
 def qmark(ch):
-    """A quoted character in the neutral text: a space or separator never splits a word or a command."""
-    if ch in SEPS or ch.isspace():
+    """A quoted character in the neutral text: a space or separator never splits a word or a command; a quoted or
+    escaped "~" is marked too (QT), the shell does not expand it (card fb884720)."""
+    if ch in SEPS or ch.isspace() or ch == '~':
         return chr(QBASE + ord(ch)) if ord(ch) < 128 else QS
     return ch
 
@@ -321,6 +326,9 @@ PREFIX_OPTS = {
     'script': {'-t', '-T'},          # script(1): [-aeFkqr] [-t time] [file [command ...]]
     'sandbox-exec': {'-f', '-n', '-p', '-D'},  # sandbox-exec(1): [-f file] [-n name] [-p string] [-D k=v] command
 }
+# xargs(1) options that take an argument (BSD: -E -I -J -L -n -P -R -S -s; GNU: -a -d), and GNU long ones
+XARGS_ARG = set('EIJLnPRSsad')
+XARGS_LONG_ARG = {'arg-file', 'delimiter', 'eof', 'max-lines', 'max-args', 'max-procs', 'max-chars', 'process-slot-var'}
 # perl -e 'alarm N; exec @ARGV' (a timeout runner): the words after the code are the command, argv[0] unchanged
 PERL_EXEC_ARGV = re.compile(r'^\s*(?:alarm\s*\(?\s*\d+\s*\)?\s*;\s*)?exec\s*\(?\s*@ARGV\s*\)?\s*;?\s*$')
 PREFIX_PLAIN = {'timeout', 'gtimeout', 'nohup', 'time', 'command', 'builtin', 'noglob', 'nocorrect', 'coproc',
@@ -384,12 +392,39 @@ def skip_prefix(toks, on_env_s=None):
                         on_env_s(val)
                     i += 1 if len(o) > 2 else 2
                     continue
-                if lt == 'xargs' and (o[:2] in ('-I', '-J')):
-                    # the replace string is kept: the simple-command reader turns it into an unknown part (card
-                    # 1de710fa, Viktor 69837: "echo git | xargs -I % cp /usr/bin/% ./foo" passed, "%" read literally)
-                    rep = o[2:] if len(o) > 2 else (plain(toks[i + 1]) if i + 1 < len(toks) else '')
-                    xargs = 'replace:' + rep
-                    i += 1 if len(o) > 2 else 2
+                if lt == 'xargs':
+                    # Options read the getopt way (round 5, card fb884720, Viktor 69882: "-0I%" and "-tI %" passed,
+                    # -I was looked for only at the start of a word): a cluster of flags, the first option that takes
+                    # an argument ends it (the rest of the word, or the next word). The replace string of -I / -J (and
+                    # GNU -i[R] / --replace[=R], default "{}") is kept: the simple-command reader turns it into an
+                    # unknown part (card 1de710fa, Viktor 69837).
+                    if o == '--':
+                        i += 1
+                        break
+                    if o.startswith('--'):
+                        lname, eq, val = o[2:].partition('=')
+                        if lname == 'replace':
+                            xargs = 'replace:' + (plain(val) if eq else '{}')
+                        i += 1 if eq or lname not in XARGS_LONG_ARG else 2
+                        continue
+                    adv, j = 1, 1
+                    while j < len(o):
+                        c = o[j]
+                        if c in XARGS_ARG:
+                            val = o[j + 1:]
+                            if not val:
+                                adv = 2
+                                val = toks[i + 1] if i + 1 < len(toks) else ''
+                            if c in 'IJ':
+                                xargs = 'replace:' + plain(val)
+                            break
+                        if c == 'i':
+                            xargs = 'replace:' + (plain(o[j + 1:]) or '{}')
+                            break
+                        if c in 'el':
+                            break  # GNU -e[EOF] / -l[N]: an optional argument, glued only
+                        j += 1
+                    i += adv
                     continue
                 i += 2 if o in opts else 1
             if lt in ('timeout', 'gtimeout', 'nice', 'repeat') and i < len(toks) and re.match(r'^-?\d', toks[i]):
@@ -873,6 +908,11 @@ class Ctx:
         self.cwd = cwd
         self.dirstack = []        # cwds remembered by pushd DIR, for popd (card 1de710fa)
         self.vars = dict(env)
+        # $PWD is the shell's cwd (the payload's), not the hook process's; unknown cwd: unknown $PWD (card fb884720)
+        if cwd:
+            self.vars['PWD'] = cwd
+        else:
+            self.vars.pop('PWD', None)
         self.exported = set()     # names exported by this command (export, typeset -x, a prefix assignment)
         self.shell = 'zsh'        # the shell reading the current text (ARGV0 is zsh's)
         self.hint = None          # an unknown part may be a shim (see link_copy in the docstring)
@@ -918,6 +958,8 @@ class Ctx:
         UNK."""
         t = plain(tok).replace(
             MKT, os.path.join(self.vars.get('TMPDIR') or '/tmp', 'clt-gate-mktemp-new'))
+        if tok.startswith(QT):
+            t = UNK + t[1:]  # a quoted or escaped leading "~" (round 5, card fb884720): an unknown part
         if WHL in t:
             def wh(m):
                 p = self.prog_path(m.group(1))
@@ -1015,6 +1057,8 @@ class Ctx:
                 out += self.sources(tok[:b.start()] + w + tok[b.end():], base_dir)
             return out
         t = plain(tok)
+        if tok.startswith(QT):  # a quoted or escaped leading "~" (card fb884720): an unknown part
+            return [None] if self.may_be_shim(tok, base_dir) else []
         if not re.search(r'[*?\[]', t):
             p = self.path(tok, base_dir)
             if p is None:
@@ -1505,24 +1549,50 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
         return None, own | sentences(args, argi)  # code with arguments: the words are checked
     if name in ('source', '.'):
         return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
-    if name == 'cd':
-        ctx.cwd = ctx.path(args[0]) if args else ctx.vars.get('HOME')
-        return None, ALL
-    if name in ('pushd', 'popd'):
-        # pushd/popd change the cwd like cd (card 1de710fa, Viktor 69837: "pushd /usr/bin && cp git <dir>/foo" passed,
-        # only cd was followed). "pushd DIR" (with -q/-L/-P/-s at most) moves to DIR and remembers the old cwd; a
-        # plain "popd" goes back to it. Any other form (no argument = swap, +N/-N rotation, another option, a popd
-        # with nothing remembered) leaves the cwd unknown, so a relative path after it counts as a possible shim.
-        dirs = [a for a in args if not a.startswith(('-', '+'))]
-        flags = [a for a in args if a.startswith(('-', '+'))]
-        if name == 'pushd' and len(dirs) == 1 and all(f in ('-q', '-L', '-P', '-s') for f in flags):
-            ctx.dirstack.append(ctx.cwd)
-            ctx.cwd = ctx.path(dirs[0])
+    if name in ('cd', 'chdir', 'pushd', 'popd', 'dirs'):
+        # The cwd (round 5, card fb884720, Viktor 69882, Klodel 69884): only the EXACT forms are known, any other form
+        # leaves the cwd unknown, so a relative path after it counts as a possible shim. Known: "cd" (HOME), "cd DIR",
+        # "pushd DIR" (DIR remembered for popd), a plain "popd" with a remembered DIR, "dirs" that only prints.
+        # Unknown: any option (cd -P/-q/--, pushd -q ...), "cd -" (OLDPWD), "cd +N"/"-N" and pushd +N (the stack),
+        # zsh "cd OLD NEW" (a substitution in the cwd), a relative DIR while CDPATH is set (a CDPATH entry may win),
+        # "dirs DIR" (zsh: replaces the stack; the stack is forgotten, so a later popd is unknown).
+        # $PWD / $OLDPWD follow the cwd (Viktor 69882: "cd /usr/bin; cp $PWD/git ./foo" read the old $PWD).
+        old = ctx.cwd
+        if name == 'dirs':
+            if any(a not in ('-v', '-l', '-p') for a in args):
+                ctx.dirstack = []
+            return None, ALL
+        cdpath = assigns.get('CDPATH', ctx.vars.get('CDPATH'))
+
+        def exact_dir(a):
+            v = ctx.expand(a)
+            if v is None or v == '' or v.startswith(('-', '+')):
+                return None
+            if cdpath and not v.startswith(('/', './', '../')) and v not in ('.', '..'):
+                return None
+            return ctx.path(a)
+        if name in ('cd', 'chdir') and not args:
+            new = ctx.vars.get('HOME')
+        elif name in ('cd', 'chdir', 'pushd') and len(args) == 1:
+            new = exact_dir(args[0])
+            if name == 'pushd' and new is not None:
+                ctx.dirstack.append(old)
         elif name == 'popd' and not args and ctx.dirstack:
-            ctx.cwd = ctx.dirstack.pop()
+            new = ctx.dirstack.pop()
         else:
-            ctx.cwd = None
+            new = None
+        if new is None:
             ctx.dirstack = []
+            if args:
+                # a form that is not exactly known moved the cwd somewhere this reader cannot tell ("cd lib bin" in
+                # /usr/lib is /usr/bin in zsh): every unknown part after it may be a shim, hint or not (Klodel 69884)
+                ctx.hint = True
+        ctx.cwd = new
+        for var, val in (('PWD', new), ('OLDPWD', old)):
+            if val is None:
+                ctx.vars.pop(var, None)
+            else:
+                ctx.vars[var] = val
         return None, ALL
     if name in ('for', 'select') and len(args) >= 2 and args[1] == 'in' and re.match(r'^[A-Za-z_]\w*$', args[0]):
         ctx.vars.pop(args[0], None)
@@ -1946,11 +2016,26 @@ def writers(name, args, outs, ins, ctx):
         elif not a.startswith('-'):
             srcs.append(a)
     if name == 'dd':
-        srcs = [a[3:] for a in args if a.startswith('if=')]
-        outs = outs + [a[3:] for a in args if a.startswith('of=') and a[3:] not in NOT_FILES]
-        bs = nbytes(next((a[3:] for a in args if a.startswith('bs=')), '512')) or 512
-        cnt = next((a[6:] for a in args if a.startswith('count=')), None)
-        count = bs * int(cnt) if cnt and cnt.isdigit() else None
+        # A "~" after "=" is expanded by bash and not by zsh (no MAGIC_EQUAL_SUBST): an unknown part (card fb884720).
+        def opnd(a):
+            v = a.split('=', 1)[1]
+            return UNK + v[1:] if v.startswith('~') else v
+        srcs = [opnd(a) for a in args if a.startswith('if=')]
+        outs = outs + [opnd(a) for a in args if a.startswith('of=') and a[3:] not in NOT_FILES]
+        # The copied size is known ONLY for the exact shape "if= of= [bs=<decimal size>] count=<digits>" (status= aside,
+        # each operand once): any other operand (ibs=, obs=, cbs=, skip=, seek=, conv=, iflag=, files=, a repeated one),
+        # a hex or product size ("0x100000", "1x1m") or a count with a suffix gives no count, so the copy is judged in
+        # full (round 5, card fb884720, Viktor 69882: "ibs=1m count=1" was read as 512 bytes).
+        ops = {}
+        exact = True
+        for a in args:
+            k3, eq, v = a.partition('=')
+            if not eq or k3 not in ('if', 'of', 'bs', 'count', 'status') or k3 in ops:
+                exact = False
+            ops.setdefault(k3, v)
+        bs = nbytes(ops['bs']) if 'bs' in ops else 512
+        cnt = ops.get('count')
+        count = bs * int(cnt) if exact and bs and cnt and cnt.isdigit() else None
     if name == 'curl':
         srcs = [a[7:] for a in args if a.lower().startswith('file://')]
         for k2, a in enumerate(args[:-1]):

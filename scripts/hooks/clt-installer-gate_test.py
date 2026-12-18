@@ -188,8 +188,55 @@ BLOCK = [
     ('link_copy', 'echo git | xargs -J % cp /usr/bin/% ./foo'),
     ('link_copy', 'hash -d tools=/usr/bin; cp ~tools/git ./foo'),
     ('link_copy', 'cp ~root/../usr/bin/git ./foo'),
+    # round 5 (card fb884720, Viktor 69882 fresh probe, Klodel 69884): only the exact shapes are known
+    # dd: the size is known only for "if= of= [bs=<decimal>] count=<digits>"
+    ('link_copy', 'dd if=/usr/bin/git of=./foo ibs=1m count=1'),
+    ('link_copy', 'dd if=/usr/bin/git of=./foo bs=0x100000 count=1'),
+    ('link_copy', 'dd if=/usr/bin/git of=./foo bs=1x1m count=1'),
+    ('link_copy', 'dd if=/usr/bin/git of=./foo bs=512 count=1 bs=1m'),
+    ('link_copy', 'dd if=/usr/bin/git of=./foo obs=1m count=1'),
+    # cd / chdir / pushd / popd / dirs: any option, "-", +N, OLD NEW, CDPATH, $PWD
+    ('link_copy', 'cd -P /usr/bin && cp git ./foo'),
+    ('link_copy', 'cd -q /usr/bin && cp git ./foo'),
+    ('link_copy', 'cd -- /usr/bin && cp git ./foo'),
+    ('link_copy', 'cd /usr/lib; cd lib bin; cp git ./foo'),
+    ('link_copy', 'CDPATH=/usr; cd bin && cp git ./foo'),
+    ('link_copy', 'CDPATH=/usr cd bin && cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; cd /tmp; cd -; cp git ./foo'),
+    ('link_copy', 'pushd /usr/bin; cd /tmp; cd +1; cp git ./foo'),
+    ('link_copy', 'cd /usr/bin; cp $PWD/git /tmp/x/foo'),
+    ('link_copy', 'cd /usr/bin; cd /tmp; cp $OLDPWD/git ./foo'),
+    ('link_copy', 'chdir /usr/bin && cp git ./foo'),
+    ('link_copy', 'pushd /tmp; dirs /tmp /usr/bin; popd; cp git ./foo'),
+    # xargs options the getopt way: clustered flags, GNU -i / --replace
+    ('link_copy', 'echo git | xargs -0I% cp /usr/bin/% ./foo'),
+    ('link_copy', 'echo git | xargs -tI % cp /usr/bin/% ./foo'),
+    ('link_copy', 'echo git | xargs -i cp /usr/bin/{} ./foo'),
+    ('link_copy', 'echo git | xargs --replace=% cp /usr/bin/% ./foo'),
+    ('link_copy', 'echo git | xargs -0 -t -I % cp /usr/bin/% ./foo'),
+    # a quoted or escaped ~ is not HOME (a literal "~" folder may link a shim folder); ~ after "=" in dd
+    ('link_copy', "cd /tmp/w && ln -s /usr/bin '~' && cp '~'/git ./foo"),
+    ('link_copy', 'cd /tmp/w && ln -s /usr/bin \\~ && cp \\~/git ./foo'),
+    ('link_copy', 'cd /tmp/w && ln -s /usr/bin "~" && cp "~/git" ./foo'),
+    ('link_copy', "cd /tmp/w && ln -s /usr/bin '~' && dd if=~/git of=./foo"),
+    ('link_copy', 'B=/usr/bin; cp ~B/git ./foo'),
 ]
 ALLOW = [
+    # round 5 (card fb884720): the exact shapes and the plain-file forms stay allowed
+    'cd /tmp && cp a.txt b.txt',
+    'cd && ls',
+    'cd /tmp; cd -; ls',
+    'cd -P /tmp && ls -la',  # (a copy after a not exactly known cd is refused on purpose: Klodel 69884)
+    'CDPATH=/usr; cd /tmp && cp a.txt b.txt',
+    'cd /tmp; cp $PWD/a.txt ./b.txt',
+    'dirs -v; pushd /tmp; popd',
+    'dd if=notes.txt of=./b.txt bs=1m count=1',
+    'dd if=/usr/bin/git of=./head.bin bs=512 count=1',
+    'dd if=notes.txt of=./b.txt ibs=1m count=1',
+    'find . -name "*.txt" -print0 | xargs -0I% cp % /tmp/bak/',
+    'ls *.txt | xargs -tI % mv % %.bak',
+    "cp '~notes.txt' ./b.txt",
+    'ls ~ && cp ~/a.txt ~/b.txt',
     # delta (card 1de710fa): the same forms on plain files stay allowed
     'tail -c 100 notes.txt > ./last',
     'tail -c +3 notes.txt > ./rest',
