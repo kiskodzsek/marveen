@@ -13,9 +13,29 @@ Round 4 (card 1de710fa, Viktor 69837, Klodel 69843/69853): the 5 cases of the cl
 are closed by class: tail -c +N is a start offset (a whole copy), not a count; pushd DIR / popd move the cwd like cd
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
-NYITOTT fail-open: card fb884720 (20 shapes in these four classes: dd ibs=/count=/hex/product sizes, cd -P/-q/--,
-CDPATH, cd -, cd +N, $PWD, dirs DIR, grouped xargs -0I/-tI options, quoted or escaped ~), Viktor 69882; not an accepted
-limit (Klodel 69884).
+NYITOTT fail-open: card e2ee4107 (the cwd class after round 5b, Viktor 69978: 25 probe cases + 7 of his own; a full
+state list dropped silently, eval / env -C / mv onto a made path, option spellings (c_dable_vars, a quoted name,
+PHYSICAL, bash set -P, shell command-line letters), ".." through a link, the glob cap on a copied folder); split off
+fb884720 by Klodel 69981 (option B); not an accepted limit, the structural plan (A) runs on e2ee4107.
+Round 5 (card fb884720, Viktor 69882, Klodel 69884): the four classes are read structurally, only the EXACT forms are
+known and every other form is unknown (refused where a shim may follow): the cwd follows only "cd", "cd DIR", "pushd DIR"
+and a plain "popd" (chdir too; no option, no "-", no +N, no OLD NEW, no relative DIR while CDPATH is set; "dirs" with
+arguments forgets the stack), and after any other form every unknown part may be a shim; $PWD / $OLDPWD follow the cwd;
+dd's size is known only for "if= of= [bs=<decimal>] count=<digits>"; xargs options are read the getopt way (clusters,
+GNU -i / --replace); only ~ (HOME) and ~+ (the cwd) are known, any other tilde word (a quoted or escaped ~, ~name,
+~-, a ~ after "=" in dd) is an unknown part that may name a shim folder whatever the text hints (Viktor 69925).
+Round 5b (Viktor 69953 fresh probe, 20 open cases, all of the cwd class): a cd the reader follows may not take
+effect (a subshell, a pipeline element, "&", a failed cd, false && cd, a function body, env / nohup / command cd), so
+every cwd entered stays possible to the end of the command: a relative source is a shim if it is one against ANY cwd
+seen (each kept as written and resolved: "../bin/git" from a link into /usr/bin is physical; a relative cd DIR is noted
+against each of them), and once a seen cwd lies in a shim folder every unknown part may be a shim; once a seen cwd is
+in, above (/, /usr) or made from a shim folder, $PWD / $OLDPWD / ~+ are unknown (else they follow the cwd); popd on a stack the reader does not hold, pushd without DIR and dirs DIR make the cwd
+unknown (args or not); CDPATH, the zsh cdpath array and cdable_vars anywhere in the text make a relative cd DIR
+unknown; autocd, autopushd, chase_dots / chase_links, posix_cd, pushd_minus / pushd_to_home (any spelling, set -J /
+-N / -T / -w) make every cd form and the cwd unknown. Found by Kernel in the same round (main lets it through too): a
+folder the command makes from a shim folder, one above or one below it (ln -s /usr/bin l, cp -R, rsync -a, ditto,
+os.symlink / copytree in code) does not exist when the hook runs, so a path under it is read as its source path
+("ln -s /usr/bin l; cd l; cp git x").
 
 Round 3 (Viktor 69744): the gate no longer starts from "allow unless a known shape is dangerous". A TRIGGER in a
 command (a word that names a shim, the installer's name or bundle id, xcode-select or softwareupdate) passes only where
@@ -133,6 +153,7 @@ MAX_DEPTH = 6
 QS = '\x01'      # a quoted space or separator after the scan (non-ASCII ones): never splits a word or a command
 QBASE = 0xE000   # a quoted ASCII space or separator c is chr(QBASE + ord(c)): kept in its word, restored by plain()
 QRX = re.compile('[\x01\ue000-\ue07f]')
+QT = chr(QBASE + ord('~'))  # a quoted or escaped "~" (qmark): never a tilde expansion
 UNK = '\x02'     # a substitution's value inside a word: unknown
 MKT = '\x03'     # $(mktemp ...): a path that did not exist before this command, so it holds no shim
 EMPTY = '\x04'   # an empty quoted word ('' or ""): a real, empty argument
@@ -156,6 +177,14 @@ SHIM_ABS = re.compile(r'/usr/+(?:bin|libexec)/+[\w.+-]{1,100}')
 HINT_RX = re.compile(r'(?i)(?:^|[^\w])usr(?:/+(?:bin|libexec)|/*(?=[\s;&|)<>]|$))|libexec|\b(?:which|whence|xcrun|'
                      r'xcode-select)\b|command\s+-[vV]|type\s+-[pPa]|commandlinetools|installondemand|command\s+line\s+'
                      r'developer')
+# zsh options that change where a cd goes (names: any case, "_" ignored, measured 2026-12-18 on the mini's zsh:
+# setopt CD_able_Vars, set -o AUTO_cd and options[autocd]=on all take); in the text they make every cd form unknown and
+# the cwd unknown from the start (round 5b, Viktor 69953). autocd: a folder name alone is a cd.
+CD_OPT_RX = re.compile(r'autocd|autopushd|chasedots|chaselinks|posixcd|pushdminus|pushdtohome')
+# a relative cd DIR may go elsewhere: CDPATH, the zsh cdpath array tied to it (Viktor 69953: "cdpath=(D); cd /tmp;
+# cd ub" passed), cdable_vars (cd NAME goes to $NAME); any mention in the text, however it is set
+CD_REL_RX = re.compile(r'(?i)cd_*path|cd_*able_*vars')
+CD_OPT_LETTERS = set('JNTw')  # set -J autocd, -N autopushd, -T cdablevars, -w chaselinks (measured, zsh -f)
 RENAME_TEXT = re.compile(r'\bexec\s+(?:-\w+\s+)*-\w*[al]\b|\bARGV0=|\bargv0\b|\bhash\s+-p\b|\bexecutable\s*=|^\s*-\s+\w')
 
 
@@ -238,8 +267,9 @@ PLAIN.update({ord(QS): ' ', ord(EMPTY): None})
 
 
 def qmark(ch):
-    """A quoted character in the neutral text: a space or separator never splits a word or a command."""
-    if ch in SEPS or ch.isspace():
+    """A quoted character in the neutral text: a space or separator never splits a word or a command; a quoted or
+    escaped "~" is marked too (QT), the shell does not expand it (card fb884720)."""
+    if ch in SEPS or ch.isspace() or ch == '~':
         return chr(QBASE + ord(ch)) if ord(ch) < 128 else QS
     return ch
 
@@ -321,6 +351,9 @@ PREFIX_OPTS = {
     'script': {'-t', '-T'},          # script(1): [-aeFkqr] [-t time] [file [command ...]]
     'sandbox-exec': {'-f', '-n', '-p', '-D'},  # sandbox-exec(1): [-f file] [-n name] [-p string] [-D k=v] command
 }
+# xargs(1) options that take an argument (BSD: -E -I -J -L -n -P -R -S -s; GNU: -a -d), and GNU long ones
+XARGS_ARG = set('EIJLnPRSsad')
+XARGS_LONG_ARG = {'arg-file', 'delimiter', 'eof', 'max-lines', 'max-args', 'max-procs', 'max-chars', 'process-slot-var'}
 # perl -e 'alarm N; exec @ARGV' (a timeout runner): the words after the code are the command, argv[0] unchanged
 PERL_EXEC_ARGV = re.compile(r'^\s*(?:alarm\s*\(?\s*\d+\s*\)?\s*;\s*)?exec\s*\(?\s*@ARGV\s*\)?\s*;?\s*$')
 PREFIX_PLAIN = {'timeout', 'gtimeout', 'nohup', 'time', 'command', 'builtin', 'noglob', 'nocorrect', 'coproc',
@@ -384,12 +417,39 @@ def skip_prefix(toks, on_env_s=None):
                         on_env_s(val)
                     i += 1 if len(o) > 2 else 2
                     continue
-                if lt == 'xargs' and (o[:2] in ('-I', '-J')):
-                    # the replace string is kept: the simple-command reader turns it into an unknown part (card
-                    # 1de710fa, Viktor 69837: "echo git | xargs -I % cp /usr/bin/% ./foo" passed, "%" read literally)
-                    rep = o[2:] if len(o) > 2 else (plain(toks[i + 1]) if i + 1 < len(toks) else '')
-                    xargs = 'replace:' + rep
-                    i += 1 if len(o) > 2 else 2
+                if lt == 'xargs':
+                    # Options read the getopt way (round 5, card fb884720, Viktor 69882: "-0I%" and "-tI %" passed,
+                    # -I was looked for only at the start of a word): a cluster of flags, the first option that takes
+                    # an argument ends it (the rest of the word, or the next word). The replace string of -I / -J (and
+                    # GNU -i[R] / --replace[=R], default "{}") is kept: the simple-command reader turns it into an
+                    # unknown part (card 1de710fa, Viktor 69837).
+                    if o == '--':
+                        i += 1
+                        break
+                    if o.startswith('--'):
+                        lname, eq, val = o[2:].partition('=')
+                        if lname == 'replace':
+                            xargs = 'replace:' + (plain(val) if eq else '{}')
+                        i += 1 if eq or lname not in XARGS_LONG_ARG else 2
+                        continue
+                    adv, j = 1, 1
+                    while j < len(o):
+                        c = o[j]
+                        if c in XARGS_ARG:
+                            val = o[j + 1:]
+                            if not val:
+                                adv = 2
+                                val = toks[i + 1] if i + 1 < len(toks) else ''
+                            if c in 'IJ':
+                                xargs = 'replace:' + plain(val)
+                            break
+                        if c == 'i':
+                            xargs = 'replace:' + (plain(o[j + 1:]) or '{}')
+                            break
+                        if c in 'el':
+                            break  # GNU -e[EOF] / -l[N]: an optional argument, glued only
+                        j += 1
+                    i += adv
                     continue
                 i += 2 if o in opts else 1
             if lt in ('timeout', 'gtimeout', 'nice', 'repeat') and i < len(toks) and re.match(r'^-?\d', toks[i]):
@@ -873,6 +933,11 @@ class Ctx:
         self.cwd = cwd
         self.dirstack = []        # cwds remembered by pushd DIR, for popd (card 1de710fa)
         self.vars = dict(env)
+        # $PWD is the shell's cwd (the payload's), not the hook process's; unknown cwd: unknown $PWD (card fb884720)
+        if cwd:
+            self.vars['PWD'] = cwd
+        else:
+            self.vars.pop('PWD', None)
         self.exported = set()     # names exported by this command (export, typeset -x, a prefix assignment)
         self.shell = 'zsh'        # the shell reading the current text (ARGV0 is zsh's)
         self.hint = None          # an unknown part may be a shim (see link_copy in the docstring)
@@ -880,14 +945,107 @@ class Ctx:
         self.made_shims = set()   # files this command creates from a shim (a copy of a copy)
         self.loops = {}           # for VAR in WORDS: the words (each one is a value of the variable)
         self.shim_cache, self.which_cache, self.glob_cache, self.renames_cache = {}, {}, {}, {}
-        self.trig_cache, self.lit_cache = {}, {}
+        self.trig_cache, self.lit_cache, self.dir_cache, self.bases_cache = {}, {}, {}, {}
         self.made_seen = set()
+        # Every cwd this command may stand in (round 5b, card fb884720, Viktor 69953): the reader cannot prove that a
+        # later cd took effect (a subshell, a pipeline element, "&", a failed cd, a cd behind false && / if / a
+        # function body, an external cd via env / nohup / command), so a cwd once entered stays possible to the end
+        # of the command. Each one is kept as written and resolved (realpath: "../bin" from a link into /usr/bin is
+        # physical), and a relative source is a shim if it is one against ANY of them. Append-only, so its length
+        # keys the caches.
+        self.seen_cwds = []
+        self.shim_cwd = False     # a seen cwd lies in a shim folder: every unknown part after it may be a shim
+        self.pwd_unsure = False   # a seen cwd is in, above or made from a shim folder: $PWD / $OLDPWD / ~+ unknown
+        self.cd_unknown = False   # a zsh option that changes where cd goes appears: every cd form unknown
+        self.cd_rel_unknown = False  # CDPATH / cdpath / cdable_vars appears: a relative cd DIR is unknown
+        # Folders this command makes from a shim folder or one above / below it (ln -s /usr/bin l, cp -R /usr/bin d,
+        # rsync -a / ditto): (new path, source folder, or None if the source is unknown). A path under one does not
+        # exist when the hook runs, so it is read as the source path it will be (round 5b: "ln -s /usr/bin l; cd l;
+        # cp git x" passed on main too).
+        self.made_dirs = []
+        self.note_cwd(cwd)
+
+    def holds_shims(self, p):
+        """A folder that is a shim folder, inside one, or above one (/, /usr): a link to it or a copy of it reaches
+        shims."""
+        try:
+            r = os.path.realpath(p)
+        except (OSError, ValueError):
+            return True
+        r = r.lower().rstrip('/') + '/'
+        return any(d.startswith(r) or r.startswith(d) for d in SHIM_DIRS) and os.path.isdir(p)
+
+    def note_made_dir(self, new, src):
+        if new and len(self.made_dirs) < 64 and (new, src) not in self.made_dirs:
+            self.made_dirs.append((new, src))
+            if src is None:
+                self.hint = True
+
+    def via_made(self, p):
+        """The path a path under a made folder will be: the source folder's path (a shim there counts), None if
+        the source is unknown, else p itself."""
+        for md, src in self.made_dirs:
+            if p == md or p.startswith(md.rstrip('/') + '/'):
+                if src is None:
+                    return None
+                c = os.path.normpath(src + '/' + p[len(md):])
+                if self.shim(c) or self.holds_shims(c):
+                    return c
+        return p
+
+    def note_cwd(self, p):
+        if not p or len(self.seen_cwds) >= 64:
+            return
+        try:
+            r = os.path.realpath(p)
+        except (OSError, ValueError):
+            r = None
+        for q in (p, r):
+            if q and q not in self.seen_cwds:
+                self.seen_cwds.append(q)
+        m = self.via_made(os.path.normpath(p)) if p.startswith('/') else p
+        qs = [(q.lower().rstrip('/') + '/') for q in (p, r, m) if q]
+        if m is None or any(q.startswith(SHIM_DIRS) for q in qs):
+            self.shim_cwd = True
+            if self.hint is not None:
+                self.hint = True
+        if self.shim_cwd or any(d.startswith(q) for q in qs for d in SHIM_DIRS):
+            self.pwd_unsure = True
+
+    def ckey(self):
+        return (self.cwd, len(self.seen_cwds), self.hint, len(self.made_dirs))
+
+    def bases(self, base_dir):
+        """The folders a relative word resolves against: base_dir alone, or the cwd and every cwd seen before."""
+        b = base_dir or self.cwd
+        if b is None:
+            return []
+        if base_dir:
+            return [b]
+        # a cwd that does not exist when the hook runs was a failed cd, or a folder this command makes; the latter
+        # holds only what the command puts there, so it counts only once the command made a shim or a folder
+        made = bool(self.made_shims or self.made_dirs)
+        key = (b, len(self.seen_cwds), made)
+        if key not in self.bases_cache:
+            self.bases_cache[key] = [b] + [s for s in self.seen_cwds if s != b and (made or self.isdir(s))]
+        return self.bases_cache[key]
+
+    def set_cd_unknown(self):
+        self.cd_unknown = True
+        self.cwd = None
+        self.hint = True
+        self.dirstack = []
+        self.vars.pop('PWD', None)
+        self.vars.pop('OLDPWD', None)
 
     def set_hint(self, cmd):
         h = hint_text(cmd)
         cwd = os.path.realpath(self.cwd) if self.cwd else ''
-        self.hint = bool(HINT_RX.search(h)) or cwd == '/usr' or cwd.startswith('/usr/') or cwd == '/'
+        self.hint = bool(HINT_RX.search(h)) or cwd == '/usr' or cwd.startswith('/usr/') or cwd == '/' or self.shim_cwd
         self.inst_hint = bool(INST_WORD.search(h))
+        if CD_OPT_RX.search(cmd.lower().replace('_', '')):
+            self.set_cd_unknown()
+        self.cd_rel_unknown = bool(CD_REL_RX.search(cmd))
 
     def tick(self):
         if time.monotonic() > self.deadline:
@@ -910,14 +1068,24 @@ class Ctx:
             return t
         m = re.match(r'~([^/]*)', t)
         head, rest = m.group(1), t[m.end():]
-        v = self.vars.get('HOME') if head == '' else (self.cwd if head == '+' else None)
-        return (v if v is not None else UNK) + rest
+        v = self.vars.get('HOME') if head == '' else (self.cwd if head == '+' and not self.pwd_unsure else None)
+        return (v if v is not None else self.unknown_tilde()) + rest
+
+    def unknown_tilde(self):
+        """A tilde word this reader cannot resolve (~name, ~-, ~N, a quoted or escaped ~, a ~ after "=" in dd): an
+        unknown part that may name a shim folder whatever the text hints (round 5, card fb884720, Viktor 69925: a
+        "~" link in the cwd, or B=/usr/./bin and ~B, passed without a hint). It names no file by itself, so a word
+        that only reads (ls ~x) stays allowed; a copy or a run from it is refused."""
+        self.hint = True
+        return UNK
 
     def partial(self, tok):
         """The token with $VAR / ${VAR} / ${VAR:-word} / ~ / $(which X) expanded where known; an unknown part becomes
         UNK."""
         t = plain(tok).replace(
             MKT, os.path.join(self.vars.get('TMPDIR') or '/tmp', 'clt-gate-mktemp-new'))
+        if tok.startswith(QT):
+            t = self.unknown_tilde() + t[1:]  # a quoted or escaped leading "~" (card fb884720): an unknown part
         if WHL in t:
             def wh(m):
                 p = self.prog_path(m.group(1))
@@ -944,12 +1112,33 @@ class Ctx:
         v = self.expand(tok)
         if v is None:
             return None
-        if not v.startswith('/'):
-            b = base_dir or self.cwd
-            if b is None:
+        if v.startswith('/'):
+            return self.via_made(os.path.normpath(v))
+        bs = self.bases(base_dir)
+        if not bs:
+            return None
+        p = self.via_made(os.path.normpath(os.path.join(bs[0], v)))
+        if p is None:
+            return None
+        for b in bs[1:]:  # another cwd this command may stand in: a shim there wins (round 5b, fail-closed)
+            raw = os.path.normpath(os.path.join(b, v))
+            c = self.via_made(raw)
+            if c is None:
                 return None
-            v = os.path.join(b, v)
-        return os.path.normpath(v)
+            if c == p:
+                continue
+            if self.shim(c):
+                return c
+        return p
+
+    def isdir(self, b):
+        if b not in self.dir_cache:
+            self.tick()
+            try:
+                self.dir_cache[b] = os.path.isdir(b)
+            except (OSError, ValueError):
+                self.dir_cache[b] = True
+        return self.dir_cache[b]
 
     def shim(self, p):
         if p is None or p in self.made_shims:
@@ -968,13 +1157,24 @@ class Ctx:
         prefix = t[:m.start()] if m else t
         if not prefix or '..' in t[len(prefix):]:
             return bool(self.hint)
-        if not prefix.startswith('/'):
-            b = base_dir or self.cwd
-            if b is None:
+        if prefix.startswith('/'):
+            pres = [prefix]
+        else:
+            bs = self.bases(base_dir)
+            if not bs:
                 return bool(self.hint)
-            prefix = os.path.join(b, prefix)
-        prefix = os.path.normpath(prefix) + ('/' if prefix.endswith('/') else '')
-        return any(prefix.startswith(d) or d.startswith(prefix) for d in SHIM_DIRS)
+            pres = [os.path.join(b, prefix) for b in bs]
+        for pre in pres:
+            pre = os.path.normpath(pre) + ('/' if pre.endswith('/') else '')
+            k = pre.rstrip('/') or '/'
+            m = self.via_made(k)
+            if m is None:
+                return True  # under a folder made from an unknown source
+            if m != k:
+                pre = m.rstrip('/') + '/'
+            if any(pre.startswith(d) or d.startswith(pre) for d in SHIM_DIRS):
+                return True
+        return False
 
     def runnable(self, p):
         """An executable regular file (a shim too); an error reads as runnable (fail-closed)."""
@@ -1015,6 +1215,8 @@ class Ctx:
                 out += self.sources(tok[:b.start()] + w + tok[b.end():], base_dir)
             return out
         t = plain(tok)
+        if tok.startswith(QT):  # a quoted or escaped leading "~" (card fb884720): an unknown part
+            return [None] if self.may_be_shim(tok, base_dir) else []
         if not re.search(r'[*?\[]', t):
             p = self.path(tok, base_dir)
             if p is None:
@@ -1031,13 +1233,24 @@ class Ctx:
             t = re.sub(r'\$\{(\w+)\}|\$(\w+)', lambda m: self.vars[m.group(1) or m.group(2)], t)
         except (KeyError, TypeError):
             return [None] if self.hint else []
-        if not t.startswith('/'):
-            b = base_dir or self.cwd
-            if b is None:
+        if t.startswith('/'):
+            pats = [t]
+        else:
+            bs = self.bases(base_dir)
+            if not bs:
                 return [None] if self.hint else []
-            t = os.path.join(b, t)
+            pats = [os.path.join(b, t) for b in bs]
+        for pt in list(pats):
+            for md, src in self.made_dirs:  # a glob under a made folder matches in its source folder
+                if pt.startswith(md.rstrip('/') + '/'):
+                    if src is None:
+                        return [None]
+                    pats.append(os.path.normpath(src) + '/' + pt[len(md.rstrip('/')) + 1:])
         try:
-            return [os.path.normpath(x) for x in self.glob(t)[:256]]
+            out = []
+            for pt in pats:
+                out += [os.path.normpath(x) for x in self.glob(pt)[:256]]
+            return out[:256]
         except Exception:
             return [None]
 
@@ -1059,7 +1272,7 @@ class Ctx:
 def lit_shim(ctx, lit):
     """A path literal in code. f-strings, ${} templates, %s and $VAR are unknown parts; a path whose START is built at
     run time is NOT MODELLED (see the docstring), a known start goes through the static-prefix rule."""
-    key = (lit, ctx.cwd)
+    key = (lit, ctx.ckey())
     if key in ctx.lit_cache:
         return ctx.lit_cache[key]
     if len(lit) > 1024 or '\n' in lit:
@@ -1086,7 +1299,7 @@ def trigger_word(ctx, tok):
     """Does this word name a shim (by any spelling the reader resolves) or the installer?"""
     if tok == EMPTY:
         return False
-    key = (tok, ctx.cwd, len(ctx.made_shims))
+    key = (tok, ctx.ckey(), len(ctx.made_shims))
     if key in ctx.trig_cache:
         return ctx.trig_cache[key]
     r = _trigger_word(ctx, tok)
@@ -1133,7 +1346,7 @@ KEEP = object()  # the destination is a folder: each file keeps the name it has 
 def renames(ctx, src_tok, dest_name, link_base=None):
     """A shim (src) that will run under dest_name (or KEEP), another file name than its own. dest_name None: the name
     is not known (xargs appends it). Cached on everything it reads (a long command repeats the same copy)."""
-    key = (ctx.partial(src_tok), 'KEEP' if dest_name is KEEP else dest_name, link_base, ctx.cwd, len(ctx.made_shims),
+    key = (ctx.partial(src_tok), 'KEEP' if dest_name is KEEP else dest_name, link_base, ctx.ckey(), len(ctx.made_shims),
            tuple(sorted((k, tuple(v)) for k, v in ctx.loops.items())))
     if key not in ctx.renames_cache:
         ctx.renames_cache[key] = _renames(ctx, src_tok, dest_name, link_base)
@@ -1505,24 +1718,66 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
         return None, own | sentences(args, argi)  # code with arguments: the words are checked
     if name in ('source', '.'):
         return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
-    if name == 'cd':
-        ctx.cwd = ctx.path(args[0]) if args else ctx.vars.get('HOME')
-        return None, ALL
-    if name in ('pushd', 'popd'):
-        # pushd/popd change the cwd like cd (card 1de710fa, Viktor 69837: "pushd /usr/bin && cp git <dir>/foo" passed,
-        # only cd was followed). "pushd DIR" (with -q/-L/-P/-s at most) moves to DIR and remembers the old cwd; a
-        # plain "popd" goes back to it. Any other form (no argument = swap, +N/-N rotation, another option, a popd
-        # with nothing remembered) leaves the cwd unknown, so a relative path after it counts as a possible shim.
-        dirs = [a for a in args if not a.startswith(('-', '+'))]
-        flags = [a for a in args if a.startswith(('-', '+'))]
-        if name == 'pushd' and len(dirs) == 1 and all(f in ('-q', '-L', '-P', '-s') for f in flags):
-            ctx.dirstack.append(ctx.cwd)
-            ctx.cwd = ctx.path(dirs[0])
+    if name in ('cd', 'chdir', 'pushd', 'popd', 'dirs'):
+        # The cwd (round 5, card fb884720, Viktor 69882, Klodel 69884): only the EXACT forms are known, any other form
+        # leaves the cwd unknown, so a relative path after it counts as a possible shim. Known: "cd" (HOME), "cd DIR",
+        # "pushd DIR" (DIR remembered for popd), a plain "popd" with a remembered DIR, "dirs" that only prints.
+        # Unknown: any option (cd -P/-q/--, pushd -q ...), "cd -" (OLDPWD), "cd +N"/"-N" and pushd +N (the stack),
+        # zsh "cd OLD NEW" (a substitution in the cwd), a relative DIR while CDPATH is set (a CDPATH entry may win),
+        # "dirs DIR" (zsh: replaces the stack; the stack is forgotten, so a later popd is unknown).
+        # Round 5b (Viktor 69953): a cd this reader follows may not take effect (a subshell, a pipeline element, "&", a
+        # failed cd, false && cd, a function body, env / nohup / command cd), so every cwd entered stays possible to
+        # the end of the command (Ctx.seen_cwds; a relative DIR is noted against each of them too); after the first
+        # cd form $PWD / $OLDPWD are no longer proven (unknown parts); any form not exactly known (popd on a stack
+        # this reader does not hold, pushd without DIR, dirs DIR, and every form while a cd-changing zsh option or
+        # cdpath appears) makes the cwd unknown and every unknown part after it a possible shim, args or not.
+        if name == 'dirs':
+            if any(a not in ('-v', '-l', '-p') for a in args):
+                ctx.dirstack = []  # the stack is replaced: a later popd is unknown
+            return None, ALL
+        old = ctx.cwd
+        cdpath = assigns.get('CDPATH', ctx.vars.get('CDPATH')) or ctx.cd_rel_unknown
+        rel = None
+
+        def exact_dir(a):
+            v = ctx.expand(a)
+            if v is None or v == '' or v.startswith(('-', '+')):
+                return None, None
+            if cdpath and not v.startswith(('/', './', '../')) and v not in ('.', '..'):
+                return None, None
+            if v.startswith('/'):
+                return os.path.normpath(v), None
+            if old is None:
+                return None, None
+            return os.path.normpath(os.path.join(old, v)), v
+        if ctx.cd_unknown:
+            new = None
+        elif name in ('cd', 'chdir') and not args:
+            new = ctx.vars.get('HOME')
+        elif name in ('cd', 'chdir', 'pushd') and len(args) == 1:
+            new, rel = exact_dir(args[0])
+            if name == 'pushd' and new is not None:
+                ctx.dirstack.append(old)
         elif name == 'popd' and not args and ctx.dirstack:
-            ctx.cwd = ctx.dirstack.pop()
+            new = ctx.dirstack.pop()
         else:
-            ctx.cwd = None
+            new = None
+        if new is None:
             ctx.dirstack = []
+            ctx.hint = True
+        else:
+            if rel is not None:
+                for s in list(ctx.seen_cwds):
+                    ctx.note_cwd(os.path.normpath(os.path.join(s, rel)))
+            ctx.note_cwd(new)
+        ctx.cwd = new
+        # $PWD / $OLDPWD follow the cwd (Viktor 69882), unless a cwd seen is in, above or made from a shim folder:
+        # then the cd that set them may not have taken effect (round 5b)
+        for var, val in (('PWD', new), ('OLDPWD', old)):
+            if val is None or ctx.pwd_unsure:
+                ctx.vars.pop(var, None)
+            else:
+                ctx.vars[var] = val
         return None, ALL
     if name in ('for', 'select') and len(args) >= 2 and args[1] == 'in' and re.match(r'^[A-Za-z_]\w*$', args[0]):
         ctx.vars.pop(args[0], None)
@@ -1530,6 +1785,9 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
         return None, ALL
     if name in ('export', 'typeset', 'declare', 'local', 'readonly', 'setopt', 'unset', 'set', 'shift', 'alias'):
         x = name == 'export' or any(a.startswith('-') and 'x' in a for a in args)
+        if name in ('set', 'setopt') and any(re.match(r'^[-+][A-Za-z]+$', a) and CD_OPT_LETTERS & set(a[1:])
+                                             for a in args):
+            ctx.set_cd_unknown()  # set -J (autocd), -N, -T, -w: where a later cd goes is not known (round 5b)
         for a in args:
             m = re.match(r'^([A-Za-z_]\w*)(?:=(.*))?$', a)
             if m:
@@ -1914,9 +2172,15 @@ def link_copy(name, args, ctx, xargs=None, ins=()):
         mk = (ctx.partial(s_), link_base, dp, dest_is_dir)
         if dp is not None and mk not in ctx.made_seen:
             ctx.made_seen.add(mk)
+            folders = symbolic or name in ('ditto', 'rsync') or bool(flags & {'R', 'r', 'a'})
             for p in ctx.sources(s_, link_base):
                 if p is not None and ctx.shim(p):
                     ctx.made_shims.add(os.path.join(dp, base(p)) if dest_is_dir else dp)
+                elif folders and (p is None or ctx.holds_shims(p)):
+                    # a folder that reaches shims (round 5b): the new path, and the new path inside an existing
+                    # folder, both read as the source (a folder made earlier in the command is not known here)
+                    for new in (dp, os.path.join(dp, base(p) if p else '')):
+                        ctx.note_made_dir(os.path.normpath(new), p)
     return None, (ALL if known else set())
 
 
@@ -1946,11 +2210,26 @@ def writers(name, args, outs, ins, ctx):
         elif not a.startswith('-'):
             srcs.append(a)
     if name == 'dd':
-        srcs = [a[3:] for a in args if a.startswith('if=')]
-        outs = outs + [a[3:] for a in args if a.startswith('of=') and a[3:] not in NOT_FILES]
-        bs = nbytes(next((a[3:] for a in args if a.startswith('bs=')), '512')) or 512
-        cnt = next((a[6:] for a in args if a.startswith('count=')), None)
-        count = bs * int(cnt) if cnt and cnt.isdigit() else None
+        # A "~" after "=" is expanded by bash and not by zsh (no MAGIC_EQUAL_SUBST): an unknown part (card fb884720).
+        def opnd(a):
+            v = a.split('=', 1)[1]
+            return ctx.unknown_tilde() + v[1:] if v.startswith('~') else v
+        srcs = [opnd(a) for a in args if a.startswith('if=')]
+        outs = outs + [opnd(a) for a in args if a.startswith('of=') and a[3:] not in NOT_FILES]
+        # The copied size is known ONLY for the exact shape "if= of= [bs=<decimal size>] count=<digits>" (status= aside,
+        # each operand once): any other operand (ibs=, obs=, cbs=, skip=, seek=, conv=, iflag=, files=, a repeated one),
+        # a hex or product size ("0x100000", "1x1m") or a count with a suffix gives no count, so the copy is judged in
+        # full (round 5, card fb884720, Viktor 69882: "ibs=1m count=1" was read as 512 bytes).
+        ops = {}
+        exact = True
+        for a in args:
+            k3, eq, v = a.partition('=')
+            if not eq or k3 not in ('if', 'of', 'bs', 'count', 'status') or k3 in ops:
+                exact = False
+            ops.setdefault(k3, v)
+        bs = nbytes(ops['bs']) if 'bs' in ops else 512
+        cnt = ops.get('count')
+        count = bs * int(cnt) if exact and bs and cnt and cnt.isdigit() else None
     if name == 'curl':
         srcs = [a[7:] for a in args if a.lower().startswith('file://')]
         for k2, a in enumerate(args[:-1]):
@@ -1984,6 +2263,20 @@ def writers(name, args, outs, ins, ctx):
 LIT = r'[bBrRuUfF]{0,2}(["\'`])([^"\'`\n]{1,4096})\1'
 STRX = r'[bBrRuUfF]{0,2}(["\'])((?:\\.|(?!\1)[^\\\n]){0,4096})\1'
 KW = r'(?:\w+\s*=\s*)?'
+def code_made_dirs(ctx, lits):
+    """A link or copy call in code whose one literal is a folder that reaches shims (round 5b): the other literal is a
+    made folder (either argument order: keyword arguments, os.symlink vs Path.symlink_to)."""
+    if len(lits) < 2:
+        return
+    for x, other in ((lits[0], lits[1]), (lits[1], lits[0])):
+        p = ctx.path(x)
+        if p is not None and ctx.holds_shims(p):
+            op = ctx.path(other)
+            if op is not None:
+                for new in (op, os.path.join(op, base(p))):
+                    ctx.note_made_dir(os.path.normpath(new), p)
+
+
 CODE_LINK = re.compile(r'(?:\b(?:symlink(?:Sync|_to)?|link(?:Sync)?|hardlink_to|copy(?:file|2|tree|FileSync|File|_file|'
                        r'_stream)?|cpSync|cp|ln_sf?|ln|install|copy_entry|move|rename|renameSync)\s*\(\s*'
                        # without a paren only perl's symlink/link and ruby's FileUtils (shell text in a string is not this)
@@ -2168,6 +2461,7 @@ def _code_judge(text, ctx, depth):
     for m in PATH_LINK.finditer(text):
         pl_spans.append((m.start(), m.end()))
         dst, src = m.group(2), m.group(4)
+        code_made_dirs(ctx, [src, dst])
         if lit_shim(ctx, src) or lit_shim(ctx, dst):
             sp, dp = ctx.path(src), ctx.path(dst)
             if sp is None or dp is None:
@@ -2180,6 +2474,7 @@ def _code_judge(text, ctx, depth):
             continue
         m2 = SECOND.match(text, m.end())
         lits = [m.group(2)] + ([m2.group(2)] if m2 else [])
+        code_made_dirs(ctx, lits)
         shims = [x for x in lits if lit_shim(ctx, x)]
         if not shims:
             continue
