@@ -50,22 +50,33 @@ again with every ".." unknown from the start, within the same time budget; plain
 of the text. (a) A word after a [[ ]] / [ ] test is a command word: the zsh short "if / while / until [[ x ]] CMD"
 (SHORT_LOOPS, on by default), also "{ CMD }" after it (the elif short form is OPEN, below); a test with nothing after
 it is data.
-OPEN (NYITOTT, card 3634b8e6, high; Klodel 70380 on Viktor 70378), NOT a known limit. Round 10 went in on decision B
-as a strict improvement (Viktor's fresh probe 3306049a: main 74 fail-open, this head 17, 0 on this head only). All 17
-are ALLOW on main too. (d1) The no-link list goes by the program's NAME, not the program: after "./git status",
-"PATH=.:$PATH git status", zsh "hash git=./mk.sh; git status" or "env -P . git" a ".." stays known. His direction:
-no-link only for the real program (an absolute path or a PATH lookup with no change of PATH, hash, alias, env -P or
-"./" in the command); after any of these every ".." is unknown. (d2) A listed git subcommand runs a configured
-program: "git -c core.sshCommand=./mk.sh fetch", core.hooksPath, filter.*.clean, "GIT_EXTERNAL_DIFF=./mk.sh git diff
---no-index"; direction: with git -c / --config-env / a GIT_* prefix the git subcommand is not no-link. (d3) Forms that
-run later or alongside are left out of the second reading: the text of a trap ("trap 'cp l/../bin/git nx' EXIT;
-./mk.sh"), "|&", zsh =( ), a quoted command substitution in a let / (( )) index; direction: the second-reading marker
-takes every such form (trap, |&, =( ), <( ), >( ), let / (( )), coproc, &, wait). (a) The zsh elif short form ("if [[
--z x ]] { true } elif [[ -n x ]] { ln -s /usr/bin/git ./foo }", also without braces) is not read as a command;
-direction: the word after a [[ ]] / [ ] test is a command position after elif and in the { } form too. (b) A name
-rewritten after its literal writes ("e=/bin/echo; printf -v e %s env; $e ln -s /usr/bin/git ./foo", "read e <<< env",
-unset and then ${e:=env}) is trusted; direction: any write of the name, in any order, makes it unknown unless EVERY
-write is a literal.
+Round 11 (card 3634b8e6, Klodel 70655 decision B on Viktor 70648): the 17 cases round 10 left open (d1, d2, d3, a,
+b) and Viktor's two hint-free forms are closed by a method change, not one form at a time. With a SIGNAL in the text (a
+shim folder or a PATH lookup hint, the installer words, or ".." with a copying word) the text may use only a closed,
+simple grammar, and anything else is refused ("unproven") before the reader looks at it: literal command words (an
+absolute path, or a name without "/"); no prefix assignment, no compound, no function, no substitution as a command
+word, no background "&", no process or arithmetic substitution; no word that changes lookup or defines code (hash,
+alias, trap, eval, source, read, export, printf -v, ...); no git -c / --config-env / --exec-path; with a signal,
+launchctl, tmux, screen, at, batch, crontab and ssh are refused in any form (PLAIN_SIGNAL_BAD). A command of the
+copying class (find -exec, xargs, sh -c, an interpreter, osascript, dd, tee, install, cat / printf / echo into a file)
+does not switch the grammar on; it turns the hint on (an unknown part may be a shim), and an interpreter's copy, link,
+rename or run call takes literal arguments only. Two closed allowances keep the daily forms: a standalone NAME=value of
+a name neither zsh nor bash uses (man zshparam, bash, zshmodules) and not in the environment, without an index; env -i
+with PATH, HOME, LANG, LC_ALL, TMPDIR, USER, TERM only (a PATH of literal absolute folders) and an absolute command
+word. The cost, measured on 14 days of the fleet's Bash calls: 2309 of 118998 unique calls refused, main 107 (Viktor
+70648); the narrowing is backlog, planned / low.
+OPEN (NYITOTT, card d9e5f31f, high; split off 3634b8e6 by Klodel 70665 / 70670 on Viktor 70648), NOT a known limit. Round 11 went in on decision B
+as a strict improvement (Viktor's fresh probe de57707a: main 36 fail-open, this head 6, 0 on this head only); all of
+them are ALLOW on main too. The common class: in interpreter code the rule looks only at a parenthesised, listed call
+name; a call the list does not know, or one that comes without parentheses, a name, or on stdin, is not caught.
+(e1) A byte copy in interpreter code through read + write, outside the call list: python open().read() + write,
+pathlib read_bytes / write_bytes, node fs.readFileSync / writeFileSync, ruby binread / binwrite, perl slurp + print,
+python shutil.which("git") + write + chmod, write + chmod + os.execv in one call. (e2) perl symlink without
+parentheses, perl exec {$p} (block form), "echo ... | tclsh" (code on stdin), osascript "do shell script" with a
+string joined at run time (2 forms), JXA doShellScript. Direction (Viktor 70648): in interpreter code (python, node,
+ruby, perl, tclsh, osascript / JXA, any -c / -e / stdin / heredoc form) EVERY byte-writing call and EVERY running call
+falls under the literal rule, recognised without depending on parentheses, the list or where the code comes from; the
+other way round, interpreter code under the switch is ALLOW only when proven free of such calls.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
@@ -109,7 +120,9 @@ $(..) inside $((..)) and nested in an expanding heredoc runs; the output of a su
 the command word is code; a decoder (base64 -d, xxd -r, gunzip, tr ..) piped into a shell or interpreter is unproven;
 raw file primitives (io.FileIO, os.open/read/write, File.new, perl open FH / print FH / readline, node fs, cpSync,
 getBuiltinModule, open() with a variable mode) are sinks; os.exec* under an import alias; JXA doShellScript is a shell
-call; PATH lookup by the mode bits (a sandbox that denies exec makes access() lie).
+call; PATH lookup by the mode bits (a sandbox that denies exec makes access() lie). These are caught only in the
+parenthesised, listed call forms; a read + write byte copy (node fs too) and JXA doShellScript in the forms of the
+round-11 OPEN (e1) / (e2) above are not.
 
 What is refused (exit 2):
   link_copy      a shim's bytes or a link to it under ANOTHER file name: ln, cp, ditto, rsync, install, link, mv, and
@@ -172,7 +185,8 @@ skipped (sudo -u X, env -u X / -S str / -Sstr, nice -n N, xargs -I X, arch -arch
 N; exec @ARGV', find -exec; a prefix by its path too). An unknown command word or a script file: each later word that
 could start a command (found on PATH, or a path to an executable file) is judged as one, three runner levels deep (16,
 6, 3 words); xcode-select, softwareupdate and the installer words in code that has a sink must lie in a proven span too.
-Allowed on purpose: quitting the dialog, pgrep/ps/grep of its name, xcode-select -p, launchctl print/kill/disable,
+Allowed on purpose: quitting the dialog, pgrep/ps/grep of its name, xcode-select -p, launchctl print/kill/disable
+(only in a text with no round-11 signal: with a signal, launchctl is refused in any form, PLAIN_SIGNAL_BAD),
 open -R (reveal), reading or hashing a binary, a shim under its own name, a copy of a non-shim (/usr/bin/true,
 /bin/sleep), exec -a of a non-shim.
 Shims measured 2026-12-18 on the mini (macOS 27.0.1, files naming libxcselect.dylib): /usr/bin 107 of 923,
@@ -987,6 +1001,7 @@ class Scan:
         self.quoted = []       # (line number, raw quoted text) for the pipe-into-a-shell rule
         self.bodies = []       # (segment, body) heredoc / here-string bodies read as data by their command
         self.procsubst = []    # (segment, inner, '<' or '>')
+        self.arith = False     # a $(( )) (round 11: never in the closed grammar)
 
 
 def scan(cmd, force_heredoc=None):
@@ -1076,6 +1091,7 @@ def scan(cmd, force_heredoc=None):
             if k >= n:
                 s.unclosed.append(cmd[i:])
             s.code += [('sub', t) for t in nested_substs(cmd[i + 3:k - 1], s)]
+            s.arith = True
             i = n if k >= n else k + 1
             out.append(UNK)
             word_start = False
@@ -1296,6 +1312,9 @@ class Ctx:
         self.shell = 'zsh'        # the shell reading the current text (ARGV0 is zsh's)
         self.hint = None          # an unknown part may be a shim (see link_copy in the docstring)
         self.inst_hint = False
+        self.env_names = frozenset(env)  # round 11: names the environment holds (exported)
+        self.signal = False       # round 11: a hint, the installer words, or ".." with a copying word
+        self.switch = False       # round 11: the closed grammar applies (plain_check)
         self.made_shims = set()   # files this command creates from a shim (a copy of a copy)
         self.loops = {}           # for VAR in WORDS: the words (each one is a value of the variable)
         self.shim_cache, self.which_cache, self.glob_cache, self.renames_cache = {}, {}, {}, {}
@@ -1462,6 +1481,12 @@ class Ctx:
         cwd = os.path.realpath(self.cwd) if self.cwd else ''
         self.hint = bool(HINT_RX.search(h)) or cwd == '/usr' or cwd.startswith('/usr/') or cwd == '/' or self.shim_cwd
         self.inst_hint = bool(INST_WORD.search(h))
+        # round 11 (card 3634b8e6): the switch of the closed grammar; a class command turns the hint on too
+        self.signal = bool(self.hint or self.inst_hint or (DOTDOT_RX.search(h) and COPY_WORD_RX.search(h)))
+        klass = CLOSED_GRAMMAR and bool(CLASS_RX.search(h))
+        self.switch = CLOSED_GRAMMAR and self.signal
+        if klass:
+            self.hint = True
         # option names with the quoting and every "_" taken off, any case (Viktor 69978: c_dable_vars, CDABLEVAR_S,
         # cdable''vars, chase\_dots); PHYSICAL is chase_links' other name (round 6, K3)
         # round 7: the raw text and the literal one (every $'...' decoded, the quoting off), see literal_text
@@ -3033,6 +3058,10 @@ def _code_judge(text, ctx, depth):
         return 'installer'
     if not code_has_sink(text):
         return None  # nothing in this code can run, link, copy, open anything or read bytes: its strings are data
+    if CLOSED_GRAMMAR and (ctx.hint or ctx.switch):
+        r = code_args_check(text, in_str)
+        if r:
+            return r
     for lits, a, b in arg_lists(text):  # ["cmd", "arg", ...] / system "cmd", "arg": a command line
         if CMD_NAME.match(base(lits[0]).lower()) or any(lit_shim(ctx, x) or INST_WORD.search(x) for x in lits):
             r = judge(' '.join(shlex.quote(x) for x in lits), ctx, depth + 1)
@@ -3214,6 +3243,229 @@ def pipe_into_shell(s, neutral):
     return out
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# round 11 (card 3634b8e6, Kernel 70610, Viktor 70615): the closed grammar
+# ---------------------------------------------------------------------------------------------------------------
+# Ten rounds closed fail-open forms one by one, and each round left new ones. From round 11 a text with the switch on
+# may use only a closed, simple grammar; any other form is refused ('unproven') before the reader looks at it. The
+# switch (Ctx.set_hint) is a signal: a hint of a shim folder or a PATH lookup, the installer words, or a ".." with a
+# copying or linking word. A command of the class that can copy a file from a source the text need not name (find
+# -exec, xargs, a shell's -c, an interpreter, osascript, dd, tee, install, cat / printf / echo into a file) turns the
+# hint on: an unknown part may then be a shim (find -exec cp {} x), and an interpreter's copy, link, rename or run
+# call must have literal arguments only (shutil.copy("/u" + "sr/bin/git", x)). The class does not turn the grammar on
+# by itself: measured on 14 days of the fleet's commands it refused 31679 of 155618 calls (main: 140), the signal-only
+# switch 4750 before the two closed allowances below (a standalone assignment, env -i), 2999 with them.
+CLOSED_GRAMMAR = True  # always on in use; the tests turn it off to show the reader beneath still refuses a form
+DOTDOT_RX = re.compile(r'(?<![\w.])\.\.(?![\w.])')
+COPY_WORD_RX = re.compile(r'(?<![\w.-])(?:' + '|'.join(sorted(LINKERS)) + r')(?![\w.-])')
+CLASS_RX = re.compile(
+    r'(?<![\w.-])(?:xargs|osascript|dd|tee|g?install|python[\d.]*|pypy[\d.]*|perl[\d.]*|ruby|node|nodejs|deno|bun|'
+    r'php|lua|tclsh|swift)(?![\w.-])'
+    r'|(?<![\w.-])find(?![\w.-])[^\n;&|]*?\s-(?:exec|execdir|ok|okdir)(?![\w-])'
+    r'|(?<![\w.-])(?:ba|z|da|k|c|tc|fi|mk|r)?sh(?![\w.-])[^\n;&|]*?\s-[a-zA-Z]*c(?![\w-])'
+    r'|(?<![\w.-])(?:cat|printf|echo|print)(?![\w.-])[^\n;&|]*?(?<![\d&>])>{1,2}\|?(?!&)(?!\s*/dev/null(?![\w/.-]))')
+# words that change how later words are found or run, define code, or are a compound form: never in the grammar
+PLAIN_BAD = {'hash', 'unhash', 'rehash', 'alias', 'unalias', 'trap', 'eval', 'source', '.', 'coproc', 'let', 'read',
+             'unset', 'typeset', 'declare', 'local', 'export', 'readonly', 'integer', 'float', 'getopts', 'mapfile',
+             'readarray', 'vared', 'zparseopts', 'zformat', 'zregexparse', 'getln', 'select', 'function', 'exec',
+             'builtin', 'command', 'nohup', 'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'foreach',
+             'do', 'done', 'case', 'esac', 'repeat', 'in', '{', '}', '[[', ']]', '[', ']', '!', '-', 'setopt',
+             'unsetopt', 'emulate', 'enable', 'disable', 'autoload', 'zmodload', 'sched', 'fc', 'r', 'functions',
+             'sudo', 'doas', 'arch', 'script', 'unbuffer', 'chronic', 'always'}
+# words that run the next word: that word is checked as a command word too
+PLAIN_PRE = {'time': set(), 'nice': {'-n'}, 'caffeinate': {'-t', '-w'}, 'noglob': set(), 'nocorrect': set(),
+             'timeout': {'-s', '-k', '--signal', '--kill-after'}, 'gtimeout': {'-s', '-k', '--signal', '--kill-after'},
+             'stdbuf': set(), 'xargs': PREFIX_OPTS['xargs'], 'env': set(),
+             'sandbox-exec': PREFIX_OPTS['sandbox-exec']}
+# words refused with a signal only (they open an app, a window, or run a command elsewhere or later); osascript
+# is not here: its text is code the reader proves (the installer's quit form must stay open), with the hint on
+PLAIN_SIGNAL_BAD = {'launchctl', 'tmux', 'screen', 'at', 'batch', 'crontab', 'ssh'}
+# the names zsh and bash read or set themselves (round 11): man zshparam (PARAMETERS SET BY THE SHELL, PARAMETERS
+# USED BY THE SHELL), man bash (Shell Variables), man zshmodules (THE ZSH/PARAMETER MODULE: commands, functions,
+# aliases ... change the lookup), read on the mini 2026-12-19 (work/clt-gate-1218/r11/special_names.py); a
+# standalone assignment of one of them, or of a name the environment holds, is never in the grammar
+SHELL_PARAMS = frozenset({
+    'ARGC', 'ARGV0', 'BASH', 'BASH_ARGC', 'BASH_ARGV', 'BASH_COMMAND', 'BASH_ENV', 'BASH_EXECUTION_STRING',
+    'BASH_LINENO', 'BASH_REMATCH', 'BASH_SOURCE', 'BASH_SUBSHELL', 'BASH_VERSINFO', 'BASH_VERSION', 'BAUD',
+    'CDPATH', 'COLUMNS', 'COMPREPLY', 'COMP_CWORD', 'COMP_LINE', 'COMP_POINT', 'COMP_WORDBREAKS', 'COMP_WORDS',
+    'CORRECT_IGNORE', 'CORRECT_IGNORE_FILE', 'CPUTYPE', 'DIRSTACK', 'DIRSTACKSIZE', 'EGID', 'EMACS', 'ENV', 'ERRNO',
+    'EUID', 'FIGNORE', 'FPATH', 'FUNCNAME', 'FUNCNEST', 'GID', 'GLOBIGNORE', 'HISTCHARS', 'HISTCMD', 'HISTCONTROL',
+    'HISTFILE', 'HISTFILESIZE', 'HISTIGNORE', 'HISTORY_IGNORE', 'HISTSIZE', 'HISTTIMEFORMAT', 'HOME', 'HOST',
+    'HOSTFILE', 'HOSTNAME', 'HOSTTYPE', 'IFS', 'IGNOREEOF', 'INPUTRC', 'KEYBOARD_HACK', 'KEYTIMEOUT', 'LANG',
+    'LC_ALL', 'LC_COLLATE', 'LC_CTYPE', 'LC_MESSAGES', 'LC_NUMERIC', 'LC_TIME', 'LINENO', 'LINES', 'LISTMAX',
+    'LOGCHECK', 'LOGNAME', 'MACHTYPE', 'MAIL', 'MAILCHECK', 'MAILPATH', 'MANPATH', 'MATCH', 'MBEGIN', 'MEND',
+    'MODULE_PATH', 'NULLCMD', 'OPTARG', 'OPTIND', 'PATH', 'PIPESTATUS', 'POSIXLY_CORRECT', 'POSTEDIT', 'PPID',
+    'PROMPT', 'PROMPT2', 'PROMPT3', 'PROMPT4', 'PROMPT_COMMAND', 'PROMPT_EOL_MARK', 'PS1', 'PS2', 'PS3', 'PS4',
+    'PSVAR', 'PWD', 'RANDOM', 'READNULLCMD', 'REPLY', 'REPORTMEMORY', 'REPORTTIME', 'RPROMPT', 'RPROMPT2', 'RPS1',
+    'RPS2', 'SAVEHIST', 'SECONDS', 'SHELL', 'SHELLOPTS', 'SHLVL', 'SPROMPT', 'STTY', 'TERM', 'TERMINFO',
+    'TERMINFO_DIRS', 'TIMEFMT', 'TIMEFORMAT', 'TMOUT', 'TMPPREFIX', 'TMPSUFFIX', 'TRY_BLOCK_ERROR',
+    'TRY_BLOCK_INTERRUPT', 'TTY', 'TTYIDLE', 'UID', 'USERNAME', 'WATCH', 'WATCHFMT', 'WORDCHARS', 'ZBEEP',
+    'ZDOTDIR', 'ZFTP_ACCOUNT', 'ZFTP_CODE', 'ZFTP_HOST', 'ZFTP_IP', 'ZFTP_PORT', 'ZFTP_PREFS', 'ZFTP_PWD',
+    'ZFTP_REPLY', 'ZFTP_SESSION', 'ZFTP_SYSTEM', 'ZFTP_TMOUT', 'ZFTP_TYPE', 'ZFTP_USER', 'ZFTP_VERBOSE',
+    'ZLE_LINE_ABORTED', 'ZLE_REMOVE_SUFFIX_CHARS', 'ZLE_RPROMPT_INDENT', 'ZLE_SPACE_SUFFIX_CHARS', 'ZSH_ARGZERO',
+    'ZSH_EVAL_CONTEXT', 'ZSH_EXECUTION_STRING', 'ZSH_NAME', 'ZSH_PATCHLEVEL', 'ZSH_SCRIPT', 'ZSH_SUBSHELL',
+    'ZSH_VERSION', '_', 'aliases', 'argv', 'ascii', 'auto_resume', 'builtins', 'cdpath', 'cdup', 'close',
+    'commands', 'dir', 'dirstack', 'dis_aliases', 'dis_builtins', 'dis_functions', 'dis_functions_source',
+    'dis_galiases', 'dis_patchars', 'dis_reswords', 'dis_saliases', 'fd', 'fignore', 'fork', 'fpath',
+    'funcfiletrace', 'funcsourcetrace', 'funcstack', 'functions', 'functions_source', 'functrace', 'galiases',
+    'histchars', 'history', 'historywords', 'jobdirs', 'jobstates', 'jobtexts', 'keymaps', 'local', 'log', 'login',
+    'ls', 'mailpath', 'manpath', 'match', 'mbegin', 'mend', 'mode', 'module_path', 'modules', 'nameddirs', 'o',
+    'options', 'parameters', 'params', 'patchars', 'path', 'pcre_compile', 'pcre_match', 'pcre_study', 'pipestatus',
+    'private', 'prompt', 'psvar', 'quit', 'reply', 'reswords', 'rmsession', 'saliases', 'sched', 'session',
+    'signals', 'status', 'syserror', 'sysopen', 'sysparams', 'sysread', 'sysseek', 'systell', 'syswrite', 'termcap',
+    'terminfo', 'test', 'type', 'user', 'userdirs', 'usergroups', 'watch', 'widgets', 'zftp_chpwd', 'zftp_progress',
+    'zle_bracketed_paste', 'zle_highlight', 'zparseopts', 'zprof', 'zpty', 'zregexparse', 'zselect',
+    'zsh_eval_context', 'zsh_scheduled_events', 'zshzle', 'zsocket', 'zstat', 'zstyle', 'ztcp'
+})
+ENV_I_NAMES = {'PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'TERM'}
+PLAIN_WORD = re.compile(r'^(?:/[\w.+@%:,/-]*|[\w.+@%:,-]+)$')   # absolute, or a name without "/"
+ASSIGN_RX = re.compile(r'^[A-Za-z_][\w]*(?:\[[^\]]*\])?\+?=')
+SET_OK = re.compile(r'^(?:[-+][euxv]*o?|pipefail|errexit|nounset|xtrace|verbose)$')
+PARAM_SET_RX = re.compile(r'\$\{[^}]*?(?::{0,2}=|:-)')    # ${v:=w} ${v=w} ${v::=w} (assign), ${v:-w}
+LONE_AMP_RX = re.compile(r'(?<![&<>])&(?![&>])')
+
+
+def plain_check(s, neutral, ctx):
+    """'unproven' if the text leaves the closed grammar (see above), else None. Only with ctx.switch on."""
+    if s.procsubst or s.arith or '|&' in neutral or '(' in neutral or ')' in neutral:
+        return 'unproven'  # <( ) >( ) =( ), $(( )), (( )), a subshell, a function, a glob qualifier, |&
+    if LONE_AMP_RX.search(neutral) or PARAM_SET_RX.search(neutral):
+        return 'unproven'  # a background "&"; ${v:=w} and the like
+    for line in neutral.split('\n'):
+        for part in re.split(r'&&|\|\||[;|]', line):
+            r = plain_cmd([plain(t) for t in tokens(part)], ctx)
+            if r:
+                return r
+    return None
+
+
+def plain_cmd(toks, ctx):
+    """One simple command of the grammar: a literal command word (absolute, or a name without "/"), no assignment
+    before it, no word of PLAIN_BAD; a runner word's command word checked the same way."""
+    i = 0
+    while i < len(toks):
+        w = toks[i]
+        rd = REDIR_RX.match(w)
+        if rd:  # a redirection before the command word (2>&1 cmd, >f cmd): not a command word
+            i += 1 if rd.group(3) else 2
+            continue
+        if ASSIGN_RX.match(w) and all(ASSIGN_RX.match(t) for t in toks[i:]):
+            return plain_assign(toks[i:], ctx)  # NAME=v alone (no command word after it): the shell's own variable
+        if ASSIGN_RX.match(w) or not PLAIN_WORD.match(w):
+            return 'unproven'  # VAR=x, a $ / glob / ~ / quoted-empty / substituted / relative-path command word
+        nm = base(w).lower()
+        if '/' not in w and nm in PLAIN_BAD:
+            return 'unproven'
+        args = toks[i + 1:]
+        if nm in ('printf', 'print') and any(re.match(r'^-[A-Za-z]*v', a) for a in args):
+            return 'unproven'  # printf -v / print -v: assigns a variable
+        if nm == 'set' and not all(SET_OK.match(a) for a in args):
+            return 'unproven'
+        if nm == 'git':
+            k = 0
+            while k < len(args):
+                a = args[k]
+                if a == '-c' or a.startswith(('--config-env', '--exec-path')):
+                    return 'unproven'  # git -c core.hooksPath=. / core.sshCommand / filter.x.clean
+                if a in ('-C', '--git-dir', '--work-tree', '--namespace', '--super-prefix'):
+                    k += 2
+                elif a.startswith('-'):
+                    k += 1
+                else:
+                    break
+        if nm == 'find':
+            for k, a in enumerate(args):
+                if a in ('-exec', '-execdir', '-ok', '-okdir'):
+                    r = plain_cmd(args[k + 1:k + 2], ctx)
+                    if r:
+                        return r
+        if ctx.signal and (nm in PLAIN_SIGNAL_BAD or (nm == 'open' and any(
+                a.startswith(('-a', '-b')) or '.app' in a.lower() or UNK in a or '$' in a for a in args))):
+            return 'unproven'
+        if nm not in PLAIN_PRE:
+            return None
+        if nm == 'env' and args and (args[0].startswith('-') or ASSIGN_RX.match(args[0])):
+            return plain_env_i(args, ctx)  # env -P DIR / env VAR=x: the lookup or the environment changes
+        j = i + 1
+        while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
+            j += 2 if toks[j] in PLAIN_PRE[nm] else 1
+        if nm in ('timeout', 'gtimeout'):
+            j += 1  # the duration
+        i = j
+    return None
+
+
+def plain_assign(toks, ctx):
+    """NAME=value words with no command word after them: in the grammar if each NAME has no subscript, is not one the
+    shell reads or sets (SHELL_PARAMS: PATH, path, CDPATH, IFS, commands[..] ...) and is not in the environment
+    (exported: a child would see the new value). The value's own substitutions are read by the reader."""
+    for t in toks:
+        m = re.match(r'^([A-Za-z_]\w*)(\+?=)', t)
+        if not m or m.group(1) in SHELL_PARAMS or m.group(1) in ctx.env_names:
+            return 'unproven'
+    return None
+
+
+def plain_env_i(args, ctx):
+    """env -i NAME=v ... /abs/command: in the grammar if the only option is -i, each NAME is one of ENV_I_NAMES, PATH
+    is a list of literal absolute folders, and the command word is absolute (no lookup). Any other env form: no."""
+    if not args or args[0] != '-i':
+        return 'unproven'
+    k = 1
+    while k < len(args) and ASSIGN_RX.match(args[k]):
+        name, _, val = args[k].partition('=')
+        if name not in ENV_I_NAMES:
+            return 'unproven'
+        if name == 'PATH' and not all(re.match(r'^/[\w./+-]*$', d) for d in val.split(':')):
+            return 'unproven'
+        k += 1
+    if k >= len(args) or not args[k].startswith('/') or not PLAIN_WORD.match(args[k]):
+        return 'unproven'
+    return plain_cmd(args[k:], ctx)
+
+
+CODE_CALL_RX = re.compile(
+    r'(?<![\w$])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)(symlink(?:Sync|_to)?|hardlink_to|link(?:Sync)?|copy(?:2|file|tree|'
+    r'fileobj|File|FileSync|_file|_entry|_stream)?|cpSync|cp|ln(?:_sf?|_s)?|install|move|rename(?:Sync)?|replace|'
+    r'system|popen|Popen|run|call|check_call|check_output|getoutput|getstatusoutput|exec[lv]?p?e?|execSync|execFile|'
+    r'execFileSync|spawn[lv]?p?e?|spawnSync|posix_spawnp?|fork|syscall|sysopen)\s*\(')
+CODE_ARG_OK = re.compile(r'(?:\b[A-Za-z_]\w*\s*[=:](?!=)|\bTrue\b|\bFalse\b|\bNone\b|\btrue\b|\bfalse\b|\bnull\b|'
+                         r'-?\b\d+\b|[\s,\[\]{}])')
+
+
+def call_args(text, k):
+    """The text between the "(" at k - 1 and its closing ")", string literals kept; None if it does not close."""
+    depth, j, n = 1, k, len(text)
+    while j < n:
+        m = STR_ANY.match(text, j)
+        if m:
+            j = m.end()
+            continue
+        c = text[j]
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+            if depth == 0:
+                return text[k:j]
+        j += 1
+    return None
+
+
+def code_args_check(text, in_str):
+    """With the hint on: every copy / link / rename / run call in the code has only literal arguments (strings,
+    numbers, True / False / None, keyword names, list brackets); a name or an expression may hold a shim's path."""
+    for m in CODE_CALL_RX.finditer(text):
+        if in_str(m.start()):
+            continue
+        if m.group(2) == 'replace' and not re.search(r'\bos\s*\.\s*$', m.group(1)):
+            continue  # str.replace(a, b) is text; os.replace(a, b) renames
+        args = call_args(text, m.end())
+        if args is None or CODE_ARG_OK.sub('', STR_ANY.sub('', args)).strip():
+            return 'unproven'
+    return None
+
+
 def judge(cmd, ctx=None, depth=0, force_heredoc=None, shell=None):
     """The first rule that refuses the command, or None. Past the time budget: 'budget' (fail-closed)."""
     if depth == 0 and len(cmd) > MAX_CMD_CHARS:
@@ -3253,6 +3505,10 @@ def _judge(cmd, ctx, depth, force_heredoc):
         return None
     s = scan(cmd.replace('\\\n', ''), force_heredoc)
     neutral = ''.join(s.out)
+    if ctx.switch:
+        r = plain_check(s, neutral, ctx)
+        if r:
+            return r
     for toks, later in split_pipelines(neutral):
         r = judge_cmd(toks, later, ctx, depth)
         if r:

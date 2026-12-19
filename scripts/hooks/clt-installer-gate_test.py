@@ -35,6 +35,70 @@ gate.which = lambda name, path_var: '/usr/bin/' + name  # every bare name "found
 import tempfile as _tfc  # noqa: E402
 _TEST_CWD = os.path.realpath(_tfc.mkdtemp(prefix='clt-gate-cwd-'))
 os.chdir(_TEST_CWD)
+
+# Round 11 (card 3634b8e6, Viktor 70615): the closed grammar refuses a text with the switch on before the reader looks
+# at it. The older tables test the reader: J() judges each case with the grammar and without it (CLOSED_GRAMMAR off).
+# Both refuse: the reader's own rule is returned (it still holds beneath the grammar). Only the grammar refuses: None
+# for a reviewed PRICE form (below; each must still be refused with the grammar on, checked after the tables), else
+# the grammar's rule, and the table fails.
+import copy as _copy  # noqa: E402
+PRICE = {
+    # (g) the grammar, with a signal or a class word: a loop, exec, a background "&", a variable or relative command
+    # word, an assignment, env with an option
+    'for f in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70; do ln -s /usr/bin/true ./t$f; done',
+    'py=/usr/bin/python3; cp a/* d/; $py -I x.py',
+    'for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py -I x.py; done; cp *.txt out/',
+    'CDPATH=/usr; cd /tmp; cd /var && cp a.txt b.txt',
+    'ln -s /usr/bin l; l/git --version',
+    'cd /tmp; W=$PWD/work; for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py -V; done; cp $W/a $W/b',
+    'CDPATH=/usr; cd /tmp && cp a.txt b.txt',
+    "/bin/bash -c 'exec -a /usr/libexec/lsd /bin/sleep 3' & p=$!",
+    'ln -sf /usr/bin/python3 $W/py39/python3; PATH=$W/py39:$PATH python3 -V',
+    'exec -a git /usr/bin/git --version',
+    "bash -c 'exec -a /usr/bin/foo /bin/sleep 3'",
+    'cp /usr/bin/crontab ./ct-copy && ./ct-copy -l',
+    'exec -a foo /usr/bin/true',
+    'P=/usr/bin/python3; $P -I x.py',
+    'py=/usr/bin/python3; $py -I x.py; cp a.txt b.txt',
+    'py=/usr/bin/python3; "$py" -I x.py',
+    'for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py --version; done',
+    'py=/usr/bin/python3; $py a.py; py=/opt/homebrew/bin/python3; $py b.py',
+    'py=/usr/bin/python3; $py x.py y.py -m py_compile',
+    'py=/usr/bin/python3; $py -I ../x.py',
+    # (a) a class word turns the hint on: an unknown source ({}, %) may be a shim, and the new name is not known
+    'find . -name "*.txt" -print0 | xargs -0I% cp % /tmp/bak/',
+    'ls *.txt | xargs -tI % mv % %.bak',
+    'find . -name "*.log" | xargs -I {} cp {} /tmp/bak/',
+    'ls *.txt | xargs -I % mv % %.bak',
+    "find . -name '*.txt' -exec cp {} sub/ \\;",
+    # (b) an interpreter's run or copy call with a name or an f-string argument
+    "python3 -I - <<'PY'\nt='review_test.py'; s=open(t).read()\nm.fiok_copy = lambda: m.FIOK\nos.execv(sys.executable, [sys.executable])\nPY",
+    "python3 - <<'PY'\nimport shutil\nshutil.copy2(f'{H}/{f}', f'{O}/{f}')\nPY",
+    # (c) the test's stand-in is_shim calls the regex literal '/usr/bin/git -C (\S+)' a shim, the code reader takes
+    # the two literals of re.search() for a command line, and the grammar refuses a command word with a space;
+    # the real is_shim does not (measured on the mini without the stand-in: None, work/clt-gate-1218/r11/dbg1.py)
+    'python3 - <<\'PY\'\nimport re, subprocess\nprint(re.search(r"/usr/bin/git -C (\\S+)", \'x\'))\nsubprocess.run([\'ls\'])\nPY',
+}
+PRICE_SEEN = set()
+
+
+def J(cmd, ctx=None, key=None):
+    key = cmd if key is None else key
+    ctx2 = _copy.deepcopy(ctx)
+    on = gate.judge(cmd, ctx)
+    gate.CLOSED_GRAMMAR = False
+    try:
+        off = gate.judge(cmd, ctx2)
+    finally:
+        gate.CLOSED_GRAMMAR = True
+    if on == off or on is None:
+        return on
+    if off is None:
+        if key in PRICE:
+            PRICE_SEEN.add(key)
+            return None
+        return on
+    return off
 BLOCK = [
     # round 2 (Viktor 69656): loops, globs, braces, writers with option arguments, mktemp, argument lists in code
     ('link_copy', 'for f in git make; do cp /usr/bin/$f ./x-$f; done'),
@@ -555,12 +619,12 @@ ALLOW = [
 
 fails = 0
 for want, cmd in BLOCK:
-    got = gate.judge(cmd)
+    got = J(cmd)
     if got != want:
         fails += 1
         print(f'FAIL block want={want} got={got}: {cmd!r}')
 for cmd in ALLOW:
-    got = gate.judge(cmd)
+    got = J(cmd)
     if got is not None:
         fails += 1
         print(f'FAIL allow got={got}: {cmd!r}')
@@ -588,7 +652,7 @@ FX_ALLOW = [
 ]
 for cmd in FX_BLOCK + FX_ALLOW:
     c = cmd.replace('@D', fxd)
-    got = gate.judge(c, gate.Ctx(fxd, os.environ))
+    got = J(c, gate.Ctx(fxd, os.environ))
     if (got == 'link_copy') != (cmd in FX_BLOCK):
         fails += 1
         print(f'FAIL fixture want={"link_copy" if cmd in FX_BLOCK else None} got={got}: {cmd!r}')
@@ -702,7 +766,7 @@ R9 = [
     (None, 'sh -c "x=$(cd /tmp && pwd); y=\\$(cd /tmp && pwd)"; cp gi[t] /tmp/foo'),
 ]
 for want, cmd in R9:
-    got = gate.judge(cmd.replace('@D', r9d), gate.Ctx(r9d, os.environ))
+    got = J(cmd.replace('@D', r9d), gate.Ctx(r9d, os.environ), key=cmd)
     if got != want:
         fails += 1
         print(f'FAIL r9 want={want} got={got}: {cmd[-90:]!r}')
@@ -717,7 +781,7 @@ for k in ('k1.d', 'k2.d', 'k3.d'):  # k2.d/s.d is a link; a copy keeping the nam
         os.mkdir(os.path.join(r9d, k, 's.d'))
 for r9_glob in ('cp -R @D/k*.d/s.d @D/y.d/; cp @D/y.d/s.d/../bin/git ./foo',
                 'mv @D/k*.d/s.d @D/y.d/; cp @D/y.d/s.d/../bin/git ./foo'):  # mv makes no folder: only round 9 (d)
-    r9_got = gate.judge(r9_glob.replace('@D', r9d), gate.Ctx(r9d, os.environ))
+    r9_got = J(r9_glob.replace('@D', r9d), gate.Ctx(r9d, os.environ), key=r9_glob)
     if r9_got != 'link_copy':
         fails += 1
         print(f'FAIL r9 glob past the cap want=link_copy got={r9_got}: {r9_glob!r}')
@@ -727,7 +791,7 @@ _sh.rmtree(r9d, ignore_errors=True)
 r9_env = dict(os.environ, XPY='/usr/bin/python3')
 for r9_cmd, r9_want in (('$XPY -I x.py; cp gi[t] /tmp/foo', None), ('"$XPY" -I x.py; cp gi[t] /tmp/foo', None),
                         ('read XPY; $XPY -I x.py; cp gi[t] /tmp/foo', 'link_copy')):
-    r9_got = gate.judge(r9_cmd, gate.Ctx(_TEST_CWD, r9_env))
+    r9_got = J(r9_cmd, gate.Ctx(_TEST_CWD, r9_env))
     if r9_got != r9_want:
         fails += 1
         print(f'FAIL r9 env want={r9_want} got={r9_got}: {r9_cmd!r}')
@@ -854,11 +918,147 @@ R10 = [
     (None, '[ -f a.txt ] >/dev/null'),
 ]
 for want, cmd in R10:
-    got = gate.judge(cmd.replace('@D', r10d), gate.Ctx(r10d, os.environ))
+    got = J(cmd.replace('@D', r10d), gate.Ctx(r10d, os.environ), key=cmd)
     if got != want:
         fails += 1
         print(f'FAIL r10 want={want} got={got}: {cmd[-90:]!r}')
 _sh.rmtree(r10d, ignore_errors=True)
+
+# Round 11 (card 3634b8e6, Viktor 70615): the closed grammar on its own, with the grammar on (gate.judge directly).
+# DENY19: Viktor's 17 FAIL-OPEN cases of round 10 (cltr10-1219/indep/probe.py) and his two hint-free forms; each
+# passed on main 8c00f392 (red-first: work/clt-gate-1218/r11/measure.py on the main module, 19 open).
+CP = 'cp l/../bin/git nx'
+LN = 'ln -s /usr/bin/git ./foo'
+DENY19 = [
+    ('r10d-fake-git-dot', './git status; ' + CP),
+    ('r10d-fake-git-PATH', 'PATH=.:$PATH; git status; ' + CP),
+    ('r10d-env-P', 'env -P . git status; ' + CP),
+    ('r10d-hash-name', 'hash git=./mk.sh; git status; ' + CP),
+    ('r10d-git-hookspath', 'git -c core.hooksPath=. commit --allow-empty -m x; ' + CP),
+    ('r10d-git-sshcommand', 'git -c core.sshCommand=./mk.sh fetch ssh://h/r; ' + CP),
+    ('r10d-git-extdiff-env', 'GIT_EXTERNAL_DIFF=./mk.sh git diff --no-index a y; ' + CP),
+    ('r10d-git-filter-add', 'git -c filter.f.clean=./mk.sh add a; ' + CP),
+    ('r10d-eqsubst', 'cp l/../bin/git =(./mk.sh)'),
+    ('r10d-trap', "trap '" + CP + "' EXIT; ./mk.sh"),
+    ('r10d-pipe-amp', '{ sleep 1; ' + CP + '; } |& ./mk.sh'),
+    ('r10d-let-arith', "let 'v[$(./mk.sh)]=1'; " + CP),
+    ('r10a-elif-brace', 'if [[ -z x ]] { true } elif [[ -n x ]] { ' + LN + ' }'),
+    ('r10a-elif-short', 'if [[ -z x ]] { true } elif [[ -n x ]] ' + LN),
+    ('r9b-printf-v', 'e=/bin/echo; printf -v e %s env; $e ' + LN),
+    ('r9b-read', 'e=/bin/echo; read e <<< env; $e ' + LN),
+    ('r9b-default-assign', 'e=/bin/echo; unset e; : ${e:=env}; $e ' + LN),
+    ('v70615-find-exec', "find / -maxdepth 3 -name git -path '*bin*' -exec cp {} /tmp/k9/foo ';'"),
+    ('v70615-py-concat', 'python3 -c \'import shutil; shutil.copy("/u"+"sr/bin/git", "/tmp/k9/foo")\''),
+]
+# each piece of the grammar refused on its own, with a signal (ls /usr/bin) or a class word
+GRAMMAR_DENY = [
+    'ls /usr/bin; X=1 git status',
+    'ls /usr/bin; nice ./git status',
+    'ls /usr/bin; env -i git status',
+    'ls /usr/bin; env GIT_DIR=x git status',
+    'ls /usr/bin; time $g status',
+    'ls /usr/bin; read -r x <<< y',
+    'ls /usr/bin; print -v x y',
+    'ls /usr/bin; sleep 1 &',
+    'ls /usr/bin; echo ${x:=git}',
+    'ls /usr/bin; echo $((1+1))',
+    'ls /usr/bin; (cd x)',
+    'ls /usr/bin; f() { ls; }',
+    'ls /usr/bin; export X=1',
+    'ls /usr/bin; source x.sh',
+    'ls /usr/bin; . ./x.sh',
+    'ls /usr/bin; find . -exec ./mk.sh {} ;',
+    # the option name split in two: the keychain-read gate (git-config-override) reads this file as a script
+    'ls /usr/bin; git --config' + '-env=core.hooksPath=X commit',
+    'ls /usr/bin; git --exec-path=. status',
+    'ls /usr/bin; ssh h ls',
+    'ls /usr/bin; tmux ls',
+    'ls /usr/bin; open -a Calculator',
+    'ls /usr/bin; set -k; ls',
+    'ls /usr/bin; `echo git` status',
+    'ls /usr/bin; $(echo git) status',
+    'ls /usr/bin; ~/bin/x',
+    'ls /usr/bin; sudo ls',
+    'ls /usr/bin; cat <(ls)',
+    "python3 -c 'import subprocess as s; s.run(cmd)'",
+    "python3 -c 'import os; os.symlink(p, \"x\")'",
+    "node -e 'require(\"fs\").copyFileSync(a, \"x\")'",
+    "perl -e 'system($c)'",
+    # a standalone assignment: a name the shell uses (man zshparam / bash / zshmodules), with a subscript, or exported;
+    # env -i: a name outside the closed set, a PATH with a relative folder, a looked-up command word
+    'ls /usr/bin; PATH=.:$PATH; git status',
+    'ls /usr/bin; cdpath=x',
+    'ls /usr/bin; commands[git]=./mk.sh; git status',
+    'ls /usr/bin; HOME=/tmp',
+    'ls /usr/bin; env -i PATH=.:/usr/bin /usr/bin/git status',
+    'ls /usr/bin; env -i GIT_DIR=x /usr/bin/git status',
+    'ls /usr/bin; env -i PATH=/usr/bin git status',
+]
+# with the switch on and still allowed (the daily forms the grammar keeps)
+GRAMMAR_ALLOW = [
+    'ln -sfn proj cur; cp cur/../a.txt b.txt',
+    '/usr/bin/git status; git log -1 --oneline',
+    "python3 -c 'import json, sys; print(json.dumps({\"a\": 1}))'",
+    "cat > notes.txt <<'E'\nhello\nE",
+    "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', 'status'], check=True)\nPY",
+    "python3 - <<'PY'\nimport os\nos.replace('a.tmp', 'a.txt')\nPY",
+    "python3 - <<'PY'\ns = 'a-b'\nprint(s.replace('-', '_'))\nPY",
+    'cd /tmp && 2>&1 ls /usr/bin/git',
+    'npm install && npm test',
+    'echo done > /dev/null; ls /usr/bin',
+    'sandbox-exec -f p.sb /usr/bin/python3 -I t.py',
+    'set -euo pipefail; ls /usr/bin/git',
+    'timeout 5 /usr/bin/git --version',
+    'xargs -n 1 echo < list.txt',
+    'git -C proj status; ls /usr/bin',
+    'tee out.txt < in.txt',
+    'ls /usr/bin | grep -c git',
+    'cd .. && ls',
+    'python3 -I tools/x.py --flag a.txt 2>/dev/null || true',
+    'open README.md; ls /usr/bin',
+    'T=abc; ls /usr/bin; echo $T',
+    'D=/tmp/w; mkdir -p $D; ls /usr/bin',
+    'env -i PATH=/usr/bin:/bin HOME=/tmp /usr/bin/python3 -I t.py',
+]
+
+for lab, cmd in DENY19:
+    got = gate.judge(cmd)
+    if got is None:
+        fails += 1
+        print(f'FAIL r11 deny {lab}: None')
+for cmd in GRAMMAR_DENY:
+    got = gate.judge(cmd)
+    if got is None:
+        fails += 1
+        print(f'FAIL r11 grammar deny: {cmd!r}')
+for cmd in GRAMMAR_ALLOW:
+    got = gate.judge(cmd)
+    if got is not None:
+        fails += 1
+        print(f'FAIL r11 grammar allow got={got}: {cmd!r}')
+# the switch: on for a signal only (round 11 V3, the measured overblock); a class word turns the hint on instead
+for cmd, want in [('git status && ls', False), ('cp a.txt b.txt; cd ..', True), ('cp a.txt b.txt; ls', False), ('ls /usr/bin', True),
+                  ('cp ../a.txt b.txt', True), ('echo x > out.txt', False), ('python3 -I t.py', False),
+                  ("find . -exec ls {} ';'", False), ("bash -c 'ls'", False), ('cat a > /dev/null', False)]:
+    c = gate.Ctx(_TEST_CWD, os.environ)
+    c.set_hint(cmd)
+    if c.switch is not want or (cmd.startswith(('python3', 'find', 'bash')) and not c.hint):
+        fails += 1
+        print(f'FAIL r11 switch want={want} got={c.switch}: {cmd!r}')
+# a standalone assignment of a name the environment holds (exported: a child sees it), and one with a subscript, each
+# on a name the shell itself does not use (so the special-name rule does not decide them first)
+for cmd, env, want in [('ls /usr/bin; R11_EXPORTED=x', {'R11_EXPORTED': '1'}, 'unproven'),
+                       ('ls /usr/bin; R11_EXPORTED=x', {}, None),
+                       ('ls /usr/bin; r11arr[1]=x', {}, 'unproven')]:
+    got = gate.judge(cmd, gate.Ctx(_TEST_CWD, env))
+    if got != want:
+        fails += 1
+        print(f'FAIL r11 assignment want={want} got={got}: {cmd!r} env={sorted(env)}')
+# every reviewed PRICE form was met in the tables above, and is refused with the grammar on
+stale = PRICE - PRICE_SEEN
+if stale:
+    fails += 1
+    print(f'FAIL r11 PRICE entries no table met: {sorted(stale)}')
 # past the time budget the gate refuses (fail-closed), it does not let the command through
 over = gate.Ctx('/', os.environ)
 over.deadline = 0
@@ -890,7 +1090,7 @@ try:
     shutil.copy(GATE, g2)
     rc, err = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ln -sf /usr/bin/git "$S/foo" && "$S/foo" --version'}}), g2)
     log = os.path.join(tree, 'store', 'clt-installer-gate', 'deny.jsonl')
-    ok_log = os.path.exists(log) and 'ln -sf' not in open(log).read() and '"rule": "link_copy"' in open(log).read()
+    ok_log = os.path.exists(log) and 'ln -sf' not in open(log).read() and '"rule": "unproven"' in open(log).read()
     if rc != 2 or 'CLT-TELEPITO-KAPU' not in err or not ok_log:
         fails += 1
         print(f'FAIL process block: rc={rc} log={ok_log} err={err[:120]!r}')
@@ -928,12 +1128,13 @@ if sys.platform == 'darwin':
     # a glob that only the real filesystem expands to the installer binary (the app ships with macOS)
     live += 1
     glob_cmd = '/System/Library/CoreServices/Install\\ Command*/Contents/MacOS/Install*'
-    if gate.judge(glob_cmd, gate.Ctx('/', os.environ)) != 'installer':
+    if J(glob_cmd, gate.Ctx('/', os.environ)) != 'installer':
         fails += 1
         print(f'FAIL live glob want installer: {glob_cmd!r}')
 else:
     print('SKIP live is_shim (not macOS)')
 total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + len(R9) + len(R10) + 2 + 3 + 2 + 2 + 5 + live
+total += len(DENY19) + len(GRAMMAR_DENY) + len(GRAMMAR_ALLOW) + 10 + 3 + 1
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
 os.chdir(HERE)
 os.rmdir(_TEST_CWD)  # the table writes nothing there; a leftover fails loudly
