@@ -170,6 +170,45 @@ BLOCK = [
     ('link_copy', 'p=/x; p=$(echo cd); $p /usr/bin; cp git /tmp/y'),
     ('link_copy', 'for py in /usr/bin/x cd; do $py /usr/bin; done; cp git /tmp/y'),
     ('link_copy', 'for py in $L; do $py /usr/bin; done; cp git /tmp/y'),
+    # round 8 (card 8ba2437d, Viktor 3d01d0eb): (a) command position after repeat N, a [[ ]] test, a leading here-string
+    ('link_copy', 'repeat 1 c${U}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'if [[ 1 ]] c${U}d /usr/bin; cp gi[t] /tmp/y'),
+    ('link_copy', '<<< x c${U}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', "<<< 'cd /usr/bin' zsh; cp gi[t] /tmp/y"),
+    # (b) a variable written by a builtin: its environment value is not trusted
+    ('link_copy', 'read HOME <<< c${:-d}; $HOME /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'typeset -g PY; PY=$(printf cd); $PY /usr/bin; cp git /tmp/y'),
+    # (c) a backslash-newline inside an option name
+    ('link_copy', 'setopt cdable\\\nvars; d=/usr/bin; cd d; cp gi[t] /tmp/y'),
+    # (d) ".." through any link the command makes; past the made-folder cap no path is known
+    ('link_copy', 'ln -s /usr/share n7; cp n7/../bin/git /tmp/y'),
+    ('link_copy', 'ln -s /usr/share n9; cd n9; cp ../bin/gi[t] /tmp/y'),
+    ('link_copy', 'ln -s /usr/share nc; cp nc/../bi[n]/gi[t] /tmp/y'),
+    ('link_copy', '; '.join('ln -s /usr/bin m%03d' % k for k in range(33)) + '; ln -sfn /usr/bin pre; cp pre/git /tmp/y'),
+    # (e) the shims copied into a folder are matched by a glob on it
+    ('link_copy', ''.join('ln -s /nx/d%d nm/; ' % k for k in range(70)) + 'ln -s /usr/share n7; cp n7/../bin/git /tmp/y'),
+    ('link_copy', 'mkdir -p cb && cp /usr/bin/* cb/ && cp cb/gi[t] /tmp/y'),
+    ('link_copy', 'mkdir cb3; cp /usr/bin/* cb3/; cd cb3; cp gi[t] /tmp/y'),
+    # (f) a substitution reported by two readers counts once: the short-if cd stays unsure
+    ('link_copy', 'if [[ 1 ]] cd /usr/bin; sh -c "echo $(cd /tmp)"; cp gi[t] /tmp/y'),
+    # (g) counter-probes after the round-8 fix: a redirection operator holding "|", "&" or "!" is one operator, not a
+    # separator; coproc is a prefix word; several words before a ")" are a command, not a case pattern
+    ('link_copy', '>|o/f c${U}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'true; >! o/f c${U}d /usr/bin; cp gi[t] /tmp/y'),
+    ('link_copy', '2>&1 c${U}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'true && 3>&1 c${U}d /usr/bin; cp gi[t] /tmp/y'),
+    ('link_copy', '{ <&0 c${U}d /usr/bin; }; cp git /tmp/y'),
+    ('link_copy', '&>|o/f c${U}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', 'coproc c${U}d /usr/bin; cp git /tmp/y'),
+    ('link_copy', '( &> o/f c${U}d /usr/bin); cp git /tmp/y'),
+    # a quoted or escaped "<" / ">" is a file name, not a redirection (main read it as one and dropped the word)
+    ('link_copy', 'cp /usr/bin/git ">o"'),
+    ('link_copy', 'ln -s /usr/bin/git "2>o"'),
+    ('link_copy', 'ln -s /usr/bin ">"; cp ">"/git /tmp/y'),
+    ('link_copy', "ln -s /usr/bin '>b'; cp '>b'/gi[t] /tmp/y"),
+    ('link_copy', 'ln -s /usr/bin \\>b; cp \\>b/git /tmp/y'),
+    ('link_copy', 'mkdir "<"; ln -s /usr "<"/usr; cp "<"/usr/bin/git /tmp/y'),
+    ('link_copy', 'sh -c "2>&1 cp /usr/bin/git /tmp/y"'),
     ('unproven', 'mytool /usr/bin/git'),
     ('unproven', 'echo /usr/bin/git | mytool'),
     ('unproven', "git -c alias.x='!xcode-select --install' x"),
@@ -353,7 +392,27 @@ ALLOW = [
     '{ cat a; echo b; } > $R/x.sb; cp *.txt out/',
     '[ -f x ] && cp *.md out/',
     'run(){ n=$((n+1)); cp a.txt b$n.txt; }; run; run',
+    # round 8: daily shapes next to the new readings
+    'read -r line <<< "$x"; cp a.txt b.txt',
+    'repeat 3 echo hi; cp a.txt b.txt',
+    'if [[ -f a.txt ]] && cp a.txt b.txt',
+    '<<< "$x" grep foo > out.txt; cp *.txt out/',
+    'ln -s /usr/share/doc d; cp a.txt b.txt',
+    'ln -s /usr/bin/true t1; ln -s /usr/bin/true t2; cp *.txt out/',
+    'X=$(cd a && pwd); sh -c "echo $(pwd)"; cp a.txt b.txt',
+    'mkdir -p run; sed "s|$(cd run && pwd -P)|x|" f > g; echo "$(cd run && pwd -P)"; cp a.txt b.txt',
+    ''.join('ln -s /nx/d%d nm/; ' % k for k in range(70)) + 'cp a.txt b.txt',
     'rm -rf -- "${W:?}/d1"; mkdir -p d1; cp *.txt d1/',
+    # round 8 (g): a redirection before a literal command, a shell string that starts with one (main raised on it),
+    # a case pattern and a coproc of a literal command
+    '2>&1 echo hi; cp *.txt out/',
+    '>|out.log ls; cp a.txt b.txt',
+    'sh -c "2>&1 echo hi"; cp a.txt b.txt',
+    'bash -c "2>/dev/null ls"',
+    'sh -c',
+    'echo "<b>x</b>" > a.html; cp a.html b.html',
+    'case "$x" in a|b) echo ab;; *) cp a.txt b.txt;; esac',
+    'coproc cat; cp a.txt b.txt',
     # round 6, K2 narrowed: after the forms the reader follows, only a shim's name is refused (14-day replay: daily)
     'mkdir -p d && cp a/* d/',
     'cd /tmp && cp *.toml *.jsonl rf/',
