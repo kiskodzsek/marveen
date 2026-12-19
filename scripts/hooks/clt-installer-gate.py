@@ -65,18 +65,30 @@ a name neither zsh nor bash uses (man zshparam, bash, zshmodules) and not in the
 with PATH, HOME, LANG, LC_ALL, TMPDIR, USER, TERM only (a PATH of literal absolute folders) and an absolute command
 word. The cost, measured on 14 days of the fleet's Bash calls: 2309 of 118998 unique calls refused, main 107 (Viktor
 70648); the narrowing is backlog, planned / low.
-OPEN (NYITOTT, card d9e5f31f, high; split off 3634b8e6 by Klodel 70665 / 70670 on Viktor 70648), NOT a known limit. Round 11 went in on decision B
-as a strict improvement (Viktor's fresh probe de57707a: main 36 fail-open, this head 6, 0 on this head only); all of
-them are ALLOW on main too. The common class: in interpreter code the rule looks only at a parenthesised, listed call
-name; a call the list does not know, or one that comes without parentheses, a name, or on stdin, is not caught.
-(e1) A byte copy in interpreter code through read + write, outside the call list: python open().read() + write,
-pathlib read_bytes / write_bytes, node fs.readFileSync / writeFileSync, ruby binread / binwrite, perl slurp + print,
-python shutil.which("git") + write + chmod, write + chmod + os.execv in one call. (e2) perl symlink without
-parentheses, perl exec {$p} (block form), "echo ... | tclsh" (code on stdin), osascript "do shell script" with a
-string joined at run time (2 forms), JXA doShellScript. Direction (Viktor 70648): in interpreter code (python, node,
-ruby, perl, tclsh, osascript / JXA, any -c / -e / stdin / heredoc form) EVERY byte-writing call and EVERY running call
-falls under the literal rule, recognised without depending on parentheses, the list or where the code comes from; the
-other way round, interpreter code under the switch is ALLOW only when proven free of such calls.
+OPEN (NYITOTT, card 55a4090f, high; Klodel 71012 decision B on Viktor 71006), NOT a known limit. Round 13 goes in as
+an improvement in fail-open only (Viktor's fresh probe 6d2eaac6: round 12 36 fail-open, this head 13, 0 on this head
+only); overblock is worse (16 -> 34, the 18 new rows on card bd5032ed). All 13 are ALLOW on round 12 too. A read is
+seen only in the listed call forms, so these pass: an optional call "?.(" or a comment between the name and "(", a
+coderef or lambda call (perl $f->(p), &{...}(p), sub{...}->(p); ruby ->(p){}.(p)), a method chain after a constructor
+(IO::File->new(...)->getline); a copy with no call (perl -pe '' or print while <>, ruby -pe '', the shim as the
+argument); a stdin to stdout copy (cat of the shim into python3 -c code that writes stdin to stdout, then > a file).
+Direction (Viktor 71006; Kernel 71010, Klodel 71013): the signal is the shim path on the command line, not the form of
+the call: an interpreter and a shim path in one command is refused, the data commands of the allowlist excepted.
+CLOSED in round 12 (card d9e5f31f, PR 524, main faf86476, Viktor 70855 MEHET + HASH-OK): the round-11 OPEN classes
+(e1) a byte copy in interpreter code through read + write outside the call list and (e2) a run or link call without
+parentheses, on stdin or joined at run time, are read by class, not by a call list: (B) the read side, any call with a
+non-literal argument is a possible read of a shim (write-only calls excepted) when the code writes or its stdout goes
+into a file or a pipe; (A) the run / link names without "(", CORE:: / Kernel. prefixes, perl pipe open, qx / %x /
+backtick with interpolation, the eval family; (C) AppleScript do script / do shell script / run script / load script,
+ASObjC and JXA; (D) Tcl family code under the hint. Measured on the round-12 head: Kernel's axes.py 46 cases, 28
+fail-open on round 11 (2f48a3e4), 0 on round 12; Viktor's vprobe2 26 cases, 0 (70785). Round 13 (card 5c2560fa,
+Klodel 70908) closes two forms round 12 missed (Viktor 70885 / 70889): a read through a call on a call's result
+(R12V_CALL) and a text read that keeps the file's bytes (code_has_sink, r13_text_read_keeps_bytes). The class
+(Viktor 70914 / 70915): a text read is a byte read unless its decode is proven strict - a literal utf-8 / ascii
+encoding (every shim's first byte 0xca fails both), or none (and no newline=) under a locale proven UTF-8: no locale
+name assigned in front of the command running the code or reading its heredoc / here-string, the shell's LC_ALL / LC_CTYPE / LANG (the hook's environment plus what the text
+assigns or exports) naming UTF-8, no PYTHONIOENCODING or PYTHONUTF8=0, and no setlocale / locale module or LC_* /
+LANG write to os.environ in the code; and no errors=, codecs, TextIOWrapper or reconfigure anywhere in the code.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
@@ -122,7 +134,7 @@ raw file primitives (io.FileIO, os.open/read/write, File.new, perl open FH / pri
 getBuiltinModule, open() with a variable mode) are sinks; os.exec* under an import alias; JXA doShellScript is a shell
 call; PATH lookup by the mode bits (a sandbox that denies exec makes access() lie). These are caught only in the
 parenthesised, listed call forms; a read + write byte copy (node fs too) and JXA doShellScript in the forms of the
-round-11 OPEN (e1) / (e2) above are not.
+round-11 (e1) / (e2) above were not, until round 12 read them by class.
 
 What is refused (exit 2):
   link_copy      a shim's bytes or a link to it under ANOTHER file name: ln, cp, ditto, rsync, install, link, mv, and
@@ -1001,6 +1013,7 @@ class Scan:
         self.quoted = []       # (line number, raw quoted text) for the pipe-into-a-shell rule
         self.bodies = []       # (segment, body) heredoc / here-string bodies read as data by their command
         self.procsubst = []    # (segment, inner, '<' or '>')
+        self.r13_loc = set()   # round 13: heredoc / here-string code whose reader has a locale name assigned in front
         self.arith = False     # a $(( )) (round 11: never in the closed grammar)
 
 
@@ -1122,6 +1135,8 @@ def scan(cmd, force_heredoc=None):
             word = read_word(cmd, k, n)[0]
             if reader:
                 s.code.append((reader, word))
+                if r13_seg_locale(seg):
+                    s.r13_loc.add(word)
             else:
                 s.bodies.append((seg, word))
             out.append(' ')
@@ -1139,8 +1154,10 @@ def scan(cmd, force_heredoc=None):
                         rest = cmd[i + m.end():n if e < 0 else e]
                         for st in re.split(r'(?<![|>])\|(?!\|)', rest)[1:]:
                             reader = reader or stdin_reader(st)
+                    e = cmd.find('\n', i)
+                    loc = r13_seg_locale(seg + ' ' + cmd[i:n if e < 0 else e])  # the reader may stand in the pipe
                     pending.append((bool(m.group(1)), tag, m.group(4) is not None and cmd[i + 2:i + m.end()].find('\\') < 0,
-                                    reader, seg))
+                                    reader, seg, loc))
                     out.append(' ')
                     i += m.end()
                     continue
@@ -1148,7 +1165,7 @@ def scan(cmd, force_heredoc=None):
             out.append('\n')
             i += 1
             line_no += 1
-            for dash, tag, expands, reader, seg in pending:
+            for dash, tag, expands, reader, seg, loc in pending:
                 body, found = [], False
                 while i < n:
                     k = cmd.find('\n', i)
@@ -1164,6 +1181,8 @@ def scan(cmd, force_heredoc=None):
                     s.unclosed.append(text)
                 if reader:
                     s.code.append((reader, text))
+                    if loc:
+                        s.r13_loc.add(text)
                 else:
                     s.bodies.append((seg, text))
                     if expands:  # an unquoted tag: $(...) and `...` in the body run (nested parens too)
@@ -2184,6 +2203,19 @@ def interp_opts(name, args):
 
 
 def judge_simple(toks, ctx, depth, later=(), nested=0):
+    """Round 13 (Viktor 70915): a locale name assigned in front of this command (NAME=v cmd, env NAME=v) makes its
+    text reads unproven while this command (and the code it runs) is judged, not the rest of the text."""
+    if not any(re.match(R13_LOCALE_NAME + '$', k) for k in skip_prefix(toks)[1]):
+        return _judge_simple(toks, ctx, depth, later, nested)
+    saved = getattr(ctx, 'r13_locale', False)
+    ctx.r13_locale = True
+    try:
+        return _judge_simple(toks, ctx, depth, later, nested)
+    finally:
+        ctx.r13_locale = saved
+
+
+def _judge_simple(toks, ctx, depth, later=(), nested=0):
     """(rule, None) refuses; (None, proven) lets the command through as far as this reader sees: proven is ALL or the
     set of word indexes whose position is understood; judge_cmd checks the others for a trigger."""
     hits = []
@@ -3040,7 +3072,7 @@ SINK_RX = re.compile(r'(?:\b|_)(?:system|exec(?:[vl]p?e?|Sync|File(?:Sync)?)?|sp
                      r'|\bopen\s*\([^()\n]*,\s*(?:mode\s*=\s*)?[A-Za-z_]\w*\s*[,)]'  # open(p, mode_var): mode unknown
                      r'|\bprint\s+\{?\$?[A-Z_]\w*\}?\s+(?![,;=)])')  # perl print FH ..: writes to a handle
 READB_RX = re.compile(r'(?:,\s*(?:mode\s*=\s*)?|\bopen\s*\(\s*)["\'](?:[rwax]\+?b|b[rwax])\+?["\']\s*[,)]|read_bytes|readFileSync|readFile|createReadStream|binread|IO\.read|'
-                      r'File\.read|latin|surrogateescape|iso-?8859|errors\s*=')
+                      r'File\.read|latin|surrogateescape|iso-?8859|errors\s*=|\bcodecs\b|TextIOWrapper|\breconfigure\b')
 QSTR = re.compile(r'"""(?:.|\n){0,65536}?"""|' + r"'''(?:.|\n){0,65536}?'''" + r'|"(?:\\.|[^"\\\n])*"|' +
                   r"'(?:\\.|[^'\\\n])*'")
 
@@ -3053,9 +3085,93 @@ def code_runs(text):
     return bool(SINK_RX.search(outside))
 
 
-def code_has_sink(text):
-    """code_runs, or a read of a file as bytes (a copy needs one)."""
-    return bool(READB_RX.search(text)) or code_runs(text)
+# a strict decode: UTF-8, or ASCII (every Xcode shim is a universal Mach-O, its first byte 0xca fails both)
+R13_UTF8_LIT = re.compile(r'^\s*["\'](?i:utf-?8|utf_8|ascii|us-ascii)["\']\s*$')
+R13_KW = re.compile(r'^\s*([A-Za-z_]\w*)\s*=(?!=)\s*(.*)$', re.S)
+R13_LOCALE_NAME = r'(?:LC_[A-Z]+|LANG|LANGUAGE|PYTHONIOENCODING|PYTHONUTF8|PYTHONCOERCECLOCALE)'
+
+
+def r13_seg_locale(seg):
+    """A command segment that assigns a locale name (a prefix NAME=v, env NAME=v, export NAME=v): fail-closed."""
+    return bool(re.search(r'(?:^|[\s;&|(])' + R13_LOCALE_NAME + r'\+?=', seg))
+
+
+def r13_env_utf8(env):
+    """The locale these variables give names UTF-8 (LC_ALL, then LC_CTYPE, then LANG). Unset or anything else: no."""
+    for k in ('LC_ALL', 'LC_CTYPE', 'LANG'):
+        v = (env or {}).get(k)
+        if v:
+            return bool(re.search(r'utf-?8', v, re.I))
+    return False
+
+
+def r13_locale_unsafe(ctx):
+    """Round 13 (Viktor 70914 / 70915): a text open() with no encoding decodes by the locale; unsafe unless proven
+    UTF-8: no locale name assigned in front of a command of this text (ctx.r13_locale, judge_simple), and the shell's
+    variables (the hook's environment, plus what this text assigns or exports) naming UTF-8, no PYTHONIOENCODING and
+    no PYTHONUTF8=0."""
+    if getattr(ctx, 'r13_locale', False):
+        return True
+    env = getattr(ctx, 'vars', None) if ctx is not None else os.environ
+    return not r13_env_utf8(env) or 'PYTHONIOENCODING' in env or env.get('PYTHONUTF8') == '0'
+
+
+def r13_code_sets_locale(text):
+    """The code itself changes the locale: setlocale / the locale module, or an LC_* / LANG write to its environment."""
+    return 'locale' in text or bool(re.search(r'\b(?:environ|putenv)\b', text) and
+                                    re.search(r'\b' + R13_LOCALE_NAME + r'\b', text))
+
+
+def r13_text_read_keeps_bytes(text, ctx=None):
+    """Round 13 (Viktor 70889, 70914, 70915): an open() / read_text() for reading that may give the file's bytes back
+    whole. Its decode is proven strict only by a literal utf-8 / ascii encoding, or by none (and no newline=) under a
+    locale proven UTF-8 that the code does not change."""
+    spans = [(x.start(), x.end()) for x in STR_ANY.finditer(text)]
+    loc = None
+    for m in re.finditer(r'(?<![\w$])(open|read_text)\s*\(', text):
+        if any(a < m.start() < b for a, b in spans):
+            continue  # code held as text in a string literal (a patch script), not run here
+        a = call_args(text, m.end())
+        if a is None:
+            return True
+        pos, kw = [], {}
+        for x in top_args(a):
+            k = R13_KW.match(x)
+            if k:
+                kw[k.group(1)] = k.group(2).strip()
+            elif x.strip():
+                pos.append(x.strip())
+        if m.group(1) == 'open':
+            mode = pos[1] if len(pos) > 1 else kw.get('mode', "'r'")
+            if not R12_LIT.match(mode):
+                return True
+            mode = mode.strip()[1:-1]
+            if mode[:1] in ('w', 'a', 'x') and '+' not in mode:
+                continue
+            enc = pos[3] if len(pos) > 3 else kw.get('encoding')
+            if len(pos) > 4:
+                return True
+        else:
+            enc = pos[0] if pos else kw.get('encoding')
+            if len(pos) > 1:
+                return True
+        # strict UTF-8 / ASCII fails on a Mach-O whatever the line ends; newline= matters with any other decode
+        if enc is not None:
+            if not R13_UTF8_LIT.match(enc):
+                return True
+            continue
+        if 'newline' in kw:
+            return True
+        if loc is None:
+            loc = r13_locale_unsafe(ctx) or r13_code_sets_locale(text)
+        if loc:
+            return True
+    return False
+
+
+def code_has_sink(text, ctx=None):
+    """code_runs, or a read of a file as bytes (a copy needs one), or a text read that may keep them (round 13)."""
+    return bool(READB_RX.search(text)) or code_runs(text) or r13_text_read_keeps_bytes(text, ctx)
 
 
 def _code_judge(text, ctx, depth):
@@ -3074,7 +3190,7 @@ def _code_judge(text, ctx, depth):
             blank = blank[:m.start()] + ' ' * (m.end() - m.start()) + blank[m.end():]
     if INST_CODE.search(blank):
         return 'installer'
-    if not code_has_sink(text):
+    if not code_has_sink(text, ctx):
         return None  # nothing in this code can run, link, copy, open anything or read bytes: its strings are data
     if CLOSED_GRAMMAR and (ctx.hint or ctx.switch):
         r = code_args_check(text, in_str) or code_r12_check(text, in_str, ctx)
@@ -3536,7 +3652,10 @@ def top_args(args):
     return [a.strip() for a in out]
 
 
-R12V_CALL = re.compile(r'(?<![\w$.])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)([A-Za-z_$][\w$]*)\s*\(')
+# round 13: a name after a "." is a call too (a member of a call's result: __import__('io').open(p, 'rb'),
+# require('fs').readFileSync(p)), and so is a "(" right after ")" or "]" (a call of a call's result or an
+# item: getattr(io, 'open')(p, 'rb'), [open][0](p, 'rb')); round 12 met neither (faf86476: rc 0 end to end)
+R12V_CALL = re.compile(r'(?<![\w$])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)([A-Za-z_$][\w$]*)\s*\(|[)\]]\s*\(')
 R12V_KEYWORDS = {'if', 'elif', 'while', 'for', 'foreach', 'switch', 'catch', 'return', 'function', 'def', 'class',
                  'print', 'and', 'or', 'not', 'in', 'is', 'lambda', 'with', 'assert', 'del', 'yield', 'await', 'new',
                  'typeof', 'unless', 'until', 'my', 'our', 'local', 'sub', 'do', 'else', 'try', 'except', 'raise'}
@@ -3549,7 +3668,7 @@ def r12_byte_read_unknown(text, in_str):
     for m in R12V_CALL.finditer(text):
         if in_str(m.start()):
             continue
-        name = m.group(2)
+        name = m.group(2) or ''
         pre = text[max(0, m.start() - 6):m.start()]
         if name in R12V_KEYWORDS or re.search(r'\b(?:def|function|sub|class)\s*$', pre):
             continue
@@ -3686,7 +3805,7 @@ def code_r12_check(text, in_str, ctx):
         rest = text[m.end():m.end() + 8192]
         for lm in STR_ANY.finditer(rest[:(re.search(r'[;\n]', rest) or re.search(r'$', rest)).start()]):
             body = lm.group(0)[1:-1].replace('\\"', '"').replace("\\'", "'").replace('\\n', '\n')
-            if code_has_sink(body):
+            if code_has_sink(body, ctx):
                 return 'unproven'  # a text run as code, with a sink in it
     r = r12_applescript(text, in_str) if paren_free else None  # AppleScript / JXA run only under osascript
     if r:
@@ -3745,7 +3864,11 @@ def _judge(cmd, ctx, depth, force_heredoc):
         r = judge_cmd(toks, later, ctx, depth)
         if r:
             return r
+    base13 = getattr(ctx, 'r13_locale', False)
     for kind, text in s.code + pipe_into_shell(s, neutral):
+        # round 13: a heredoc / here-string whose reader runs with a locale name assigned; set anew for each text
+        # (a value left over after the loop only refuses more: the top Ctx is new for every command)
+        ctx.r13_locale = base13 or text in s.r13_loc
         if kind == 'decoded':
             return 'unproven'
         if kind == 'runout':
@@ -3796,7 +3919,9 @@ R12_WAY_AROUND = ('Itt a 12. kör (d9e5f31f) olvasó-szabálya tiltott: az érte
                   'argumentumot kap (változó, kifejezés), amit a kapu nem tud igazolni. Kerülőút (mérve, a flotta 14 '
                   'napján 1062-ből 953 így átmegy): írd a kódot egy fájlba (Write), és futtasd az útjával: python3 -I '
                   '/abs/ut/szkript.py. A literál út az open()-ben magában NEM elég (35/1062). Olvasás a terminálra, '
-                  'cső és írás nélkül, szabad; JSON-ra a jq is jó.')
+                  'cső és írás nélkül, szabad; JSON-ra a jq is jó. Ha a kód rendszer-programot (/usr/bin, '
+                  '/Library/Developer, xcode-select) olvas, másol vagy futtat, a fájlos forma sem megengedett: az '
+                  'ADMIN-ABLAK szabály alá esik, előbb Klodel.')
 
 
 def main():

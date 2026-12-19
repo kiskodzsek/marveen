@@ -1237,6 +1237,133 @@ for lab, got, want in R12M_UNIT:
     if got != want:
         fails += 1
         print(f'FAIL r12m {lab}: got {got!r} want {want!r}')
+# Round 13 (Viktor 70855 KÖVETŐ 1): the r12_stdout pipe branch end to end. The code reads a non-literal path and
+# writes nothing itself (print / console.log only); the bytes leave through stdout into a pipe, behind python3, node
+# and xargs. Each row is refused only because stdout goes on (with r12_stdout forced False all of them pass, see
+# r13/mut_stdout.py); the controls with stdout on the terminal pass.
+_PR = "import sys; s=\"/u\"+\"sr/bin/git\"; print(open(s,\"rb\").read())"
+_NR = "const fs=require(\"fs\"); const s=\"/u\"+\"sr/bin/git\"; console.log(fs.readFileSync(s,\"utf8\"))"
+R13_STDOUT_DENY = [
+    f"python3 -c '{_PR}' | tee /tmp/d/o",
+    f"python3 -c '{_PR}' | cat > /tmp/d/o",
+    f"node -e '{_NR}' | tee /tmp/d/o",
+    f"node -e '{_NR}' | cat > /tmp/d/o",
+    f"echo x | xargs python3 -c '{_PR}' | tee /tmp/d/o",
+    f"echo x | xargs node -e '{_NR}' | cat > /tmp/d/o",
+]
+R13_STDOUT_ALLOW = [f"python3 -c '{_PR}'", f"node -e '{_NR}'"]
+for cmd in R13_STDOUT_DENY:
+    if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+        fails += 1
+        print(f'FAIL r13 stdout pipe passes: {cmd!r}')
+for cmd in R13_STDOUT_ALLOW:
+    got = gate.judge(cmd, gate.Ctx(r12d, os.environ))
+    if got is not None:
+        fails += 1
+        print(f'FAIL r13 stdout terminal refused got={got}: {cmd!r}')
+# Round 13: a read through a call on a call's result (a member after ".", a "(" after ")" or "]"); each ALLOW on
+# faf86476 end to end (r13/e2e_chain.py)
+_RS13 = "p=\"/u\"+\"sr/bin/git\"\n"
+R13_CHAIN_DENY = [
+    "python3 -c '" + _RS13 + "d=__import__(\"builtins\").open(p,\"rb\").read()\nopen(\"b\",\"wb\").write(d)'",
+    "python3 -c 'import pathlib\n" + _RS13 + "d=pathlib.Path(\"/\").joinpath(p).read_bytes()\nopen(\"b\",\"wb\").write(d)'",
+    "node -e 'const p=\"/u\"+\"sr/bin/git\"; require(\"fs\").writeFileSync(\"b\", require(\"fs\").readFileSync(p))'",
+    "python3 -c 'import sys\n" + _RS13 + "sys.stdout.buffer.write(__import__(\"io\").open(p,\"rb\").read())' > /tmp/d/b",
+    "python3 -c '" + _RS13 + "d=getattr(__import__(\"io\"),\"open\")(p,\"rb\").read()\nopen(\"b\",\"wb\").write(d)'",
+    "python3 -c '" + _RS13 + "d=[open][0](p,\"rb\").read()\nopen(\"b\",\"wb\").write(d)'",
+]
+for cmd in R13_CHAIN_DENY:
+    if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+        fails += 1
+        print(f'FAIL r13 chained read passes: {cmd!r}')
+for lab, code in (('member after a call', "d=x().open(p,'rb').read()\nopen('b','wb').write(d)"),
+                  ('call of a call', "d=f()(p)\nopen('b','wb').write(d)"),
+                  ('call of an item', "d=[open][0](p)\nopen('b','wb').write(d)")):
+    if gate.r12_byte_read_unknown(code, lambda p: False) is not True:
+        fails += 1
+        print(f'FAIL r13 chain unit {lab}: not a read')
+# round 13 (b), Viktor 70889 / 70914: a text read is a byte read unless its decode is proven strict UTF-8 (no
+# encoding= or a literal utf-8 one, no errors=, reconfigure, setlocale / locale, codecs, locale environment)
+_S13 = 's="/u"+"sr/bin/git"; '
+_G13 = '/u' + 'sr/bin/git'
+_PR13 = 'print(open(s%s).read(),end="")'
+_U8 = {k: v for k, v in os.environ.items() if k not in ('LC_ALL', 'LC_CTYPE', 'LANG')}
+_U8['LANG'] = 'en_NZ.UTF-8'
+R13_CODEC_DENY = [
+    "LC_ALL=en_US.ISO8859-1 python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "export LC_ALL=en_US.ISO8859-1; python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "env LC_CTYPE=en_US.ISO8859-1 python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c 'import locale; locale.setlocale(locale.LC_ALL,\"en_US.ISO8859-1\"); " + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c 'import locale; " + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c 'import sys; sys.stdout.reconfigure(encoding=\"l1\"); " + _S13 + _PR13 % ',encoding="l1"' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="cp437"' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="l1",newline=""' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="cp437",newline=""' + "' | tee /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="l1",newline="\\n"' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',"r",-1,"l1",None,""' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',"r",-1,"l1"' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',"r+",encoding="l1",newline=""' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',mode="w+",encoding="l1"' + "' > /tmp/d/o",
+    "python3 -c 'import os; os.environ[\"LC_ALL\"]=\"en_US.ISO8859-1\"; " + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "PYTHONUTF8=0 python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c 'import sys; sys.stdout.reconfigure(newline=\"\"); " + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="utf-8-sig"' + "' > /tmp/d/o",
+    "export PYTHONIOENCODING=l1; python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "export PYTHONUTF8=0; python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "LANG=en_US.ISO8859-1; python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c 'import os; os.putenv(\"LC_CTYPE\",\"en_US.ISO8859-1\"); " + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "LC_ALL=en_US.ISO8859-1 python3 - > /tmp/d/o <<'PY'\n" + _S13 + "\n" + _PR13 % '' + "\nPY",
+    "env LC_CTYPE=en_US.ISO8859-1 python3 - <<'PY' > /tmp/d/o\n" + _S13 + "\n" + _PR13 % '' + "\nPY",
+    "cat <<'PY' | LC_ALL=en_US.ISO8859-1 python3 - > /tmp/d/o\n" + _S13 + "\n" + _PR13 % '' + "\nPY",
+    "LC_ALL=en_US.ISO8859-1 python3 <<< '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "LC_ALL=en_US.ISO8859-1 bash -c \"python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o\"",
+    "python3 -c '" + _S13 + _PR13 % ',newline=""' + "' > /tmp/d/o",
+    "python3 -c 'import codecs; " + _S13 + "print(codecs.open(s,\"r\",\"l1\").read(),end=\"\")' > /tmp/d/o",
+    "PYTHONIOENCODING=l1 python3 -c '" + _S13 + _PR13 % ',encoding="l1"' + "' > /tmp/d/o",
+    "python3 -c 'import sys; print(open(sys.argv[1],encoding=\"l1\",newline=\"\").read(),end=\"\")' " + _G13 + " > /tmp/d/o",
+]
+R13_CODEC_ALLOW = [
+    "python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="utf-8"' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="utf-8",newline=""' + "' > /tmp/d/o",
+    "python3 -c '" + _S13 + _PR13 % ',encoding="ascii"' + "' > /tmp/d/o",  # a shim's first byte 0xca fails ascii
+    "python3 -c 'import locale; " + _S13 + _PR13 % ',encoding="utf-8"' + "' > /tmp/d/o",
+    "python3 -c 't=\"LC_ALL=C sort\"; " + _S13 + _PR13 % '' + "' > /tmp/d/o",  # a locale name only as text
+    # a locale prefix on another command of the text holds for that command only
+    "LC_ALL=C grep -n x f; python3 - > /tmp/d/o <<'PY'\n" + _S13 + "\n" + _PR13 % '' + "\nPY",
+    "LC_ALL=C grep -c x f && python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o",
+    "python3 - > /tmp/d/o <<'PY'\n" + _S13 + "\n" + _PR13 % '' + "\nPY\nLC_ALL=C sort f",
+    "LC_ALL=C python3 - <<'A'\nprint(1)\nA\npython3 - > /tmp/d/o <<'PY'\n" + _S13 + "\n" + _PR13 % '' + "\nPY",
+    "python3 -c 'import json; print(json.load(open(\"x.json\"))[\"a\"])'",
+    "python3 -c 'open(\"/tmp/d/o\",\"w\").write(\"hi\")'",
+]
+for cmd in R13_CODEC_DENY:
+    if gate.judge(cmd, gate.Ctx(r12d, _U8)) is None:
+        fails += 1
+        print(f'FAIL r13 codec read passes: {cmd!r}')
+for cmd in R13_CODEC_ALLOW:
+    r = gate.judge(cmd, gate.Ctx(r12d, _U8))
+    if r is not None:
+        fails += 1
+        print(f'FAIL r13 codec strict read refused ({r}): {cmd!r}')
+# the locale around the hook: not proven UTF-8 -> a plain text open() is a sink too
+_L1 = dict(_U8, LANG='en_US.ISO8859-1')
+if gate.judge("python3 -c '" + _S13 + _PR13 % '' + "' > /tmp/d/o", gate.Ctx(r12d, _L1)) is None:
+    fails += 1
+    print('FAIL r13 codec: a plain text read under a latin-1 hook locale passes')
+for lab, env, want in (('unset', {}, False), ('utf-8', {'LANG': 'en_NZ.UTF-8'}, True),
+                       ('LC_ALL wins', {'LC_ALL': 'C', 'LANG': 'en_NZ.UTF-8'}, False),
+                       ('LC_CTYPE before LANG', {'LC_CTYPE': 'UTF-8', 'LANG': 'en_US.ISO8859-1'}, True)):
+    if gate.r13_env_utf8(env) is not want:
+        fails += 1
+        print(f'FAIL r13 env utf8 {lab}: not {want}')
+for lab, env, want in (('latin-1', _L1, True), ('utf-8', _U8, False)):
+    if gate.r13_locale_unsafe(gate.Ctx(r12d, env)) is not want:  # a Ctx no judge() has set: from its own vars
+        fails += 1
+        print(f'FAIL r13 locale of a bare Ctx {lab}: not {want}')
+if gate.r13_text_read_keeps_bytes('x = "open(p, encoding=\'l1\')"', gate.Ctx(r12d, _U8)):
+    fails += 1
+    print('FAIL r13 codec: a call held as text in a string literal counts')
 # (D) Tcl code under the hint: a script file, stdin, wish
 R12M_TCL = ['/opt/homebrew/bin/tclsh /tmp/k9/a.tcl', "echo 'puts hi' | /opt/homebrew/bin/tclsh",
             '/opt/homebrew/bin/wish /tmp/k9/a.tcl', '/opt/homebrew/bin/expect -c "spawn ls"']
