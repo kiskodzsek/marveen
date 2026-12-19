@@ -15,7 +15,7 @@ are closed by class: tail -c +N is a start offset (a whole copy), not a count; p
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
 Round 8 (card 8ba2437d, split off e2ee4107 by Klodel B 70126; Viktor's fresh probe 3d01d0eb, 14 confirmed cases):
 closed by class. (a) A command word is read after repeat N, a [[ ]] / [ ] test and a leading here-string (the zsh
-short form "if [[ x ]] CMD" / "while [[ x ]] CMD" is NOT: OPEN, see below). (b) A variable written by a builtin (read,
+short form "if [[ x ]] CMD" / "while [[ x ]] CMD": round 10). (b) A variable written by a builtin (read,
 typeset) is not trusted from the environment. (c) A backslash-newline is taken off before the literal text is read.
 (d) ".." through any link the command makes is physical; past the made-folder cap no path is known, past the cap of
 links into other folders no ".." is. (e) A glob also matches the shims the command copies into a folder. (f) A
@@ -25,23 +25,47 @@ separator; coproc is a prefix word; several words before a ")" are a command, on
 quoted or escaped "<" / ">" is part of a file name, never a redirection (main dropped such a word, so a shim copied or
 linked under a name like ">o" passed).
 Round 9 (card 826bd22a, Klodel 70275; the 8 cases left open by round 8, Viktor 70219 / 70234), with the class list
-fixed on the card before the probe. (b), closed by class: a name is trusted as a literal path only if EVERY write of
-it in the text is an absolute literal path (an assignment, a for list) and no use comes before the first write; any
-other spot the name stands as a word of its own (read, printf -v, typeset / declare / local / export without a
-literal, getopts, mapfile, vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py" and
-${py} alike. (d), NOT closed (see OPEN): after a link this command makes or moves that the reader does not follow to
-its target (mv, cp -R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path the command made or of a path
-not known; an ln -s whose new path is not known; a link, copy or move call in code) every ".." is unknown, as past the
-links cap (MADE_LINKS_CAP); an ln -s with a known source and new path stays physical (daily "ln -sfn proj cur; cp
-cur/../a b"). Viktor's 7 rows of absolute-path writes (r8b-twice ...) stay trusted (INFO, accepted in 70219).
-OPEN (NYITOTT, card 0bf2f251, high; Klodel 70331 on Viktor 70328), NOT a known limit. Round 9 went in on decision B
-as a strict improvement (Viktor's fresh probe da6f90b4: main 17 fail-open, this head 4, 0 on this head only).
-(d) A link renamed from embedded code is not followed: python os.rename / os.replace, perl rename, ruby FileUtils.mv,
-then "l/../" under the old name stays physical: ALLOW (on main too). His direction is by class: after any embedded
-code (python -c, perl -e, ruby -e, node -e, osascript -e, a heredoc to an interpreter) every ".." is unknown.
-(a) The zsh short form "if [[ ... ]] CMD" and "while [[ ... ]] CMD" (SHORT_LOOPS, on by default) is not read as a
-command: ALLOW (on main too); the long form (if ...; then ...; fi) is refused. Target rows for his 6 mutant
-survivors (R05, R07, R09, R11, R15, R18) go to the same card.
+fixed on the card before the probe. (b): a name is trusted as a literal path only if EVERY write of it in the text is
+an absolute literal path (an assignment, a for list) and no use comes before the first write; any other spot the name
+stands as a word of its own (read, printf -v, typeset / declare / local / export without a literal, getopts, mapfile,
+vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py" and ${py} alike; a rewrite
+AFTER the literal writes is not caught (OPEN, below). (d), see round 10: after a link this command makes or moves that
+the reader does not follow to its target (mv, cp -R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path
+the command made or of a path not known; an ln -s whose new path is not known; a link, copy or move call in code)
+every ".." is unknown, as past the links cap (MADE_LINKS_CAP); an ln -s with a known source and new path stays
+physical (daily "ln -sfn proj cur; cp cur/../a b"). Viktor's 7 rows of absolute-path writes (r8b-twice ...) stay
+trusted (INFO, accepted in 70219).
+Round 10 (card 0bf2f251, Klodel 70358 decision A; Viktor 70328 / 70346; the 4 cases round 9 left open, ALLOW on main
+too), with the class list fixed on the card; the 4 cases are closed, the class is NOT (OPEN, below). (d) A ".." is
+known only while every program the text runs is one this reader takes, BY ITS NAME, for a program that cannot make,
+move or rename a link (NO_LINK: data and read-only tools, writers of bytes, the cd family and shell builtins, mkdir /
+rm / touch / chmod / sed / find, git and gh subcommands that write no work-tree file); the linkers (ln, cp, mv, gmv,
+rsync, ditto, install) decide by their own words as in round 9. After any other program every ".." is unknown: an
+interpreter however its code comes (-c / -e, a heredoc, a here-string, stdin, a script file, -m; only a shell running
+a string is read as shell), a script, source, tar / unzip, git checkout / switch / stash / an alias, gh pr checkout,
+rename(1), make, npm, awk (system()), an alias, a non-literal command word, a function name. When the text holds a
+form whose words run in another order than the text (a loop, trap, eval, source, coproc, a pipeline, "&", a command or
+process substitution, which this reader reads after the commands) and a ".." became unknown, the whole text is read
+again with every ".." unknown from the start, within the same time budget; plain "a; b" and "a && b" run in the order
+of the text. (a) A word after a [[ ]] / [ ] test is a command word: the zsh short "if / while / until [[ x ]] CMD"
+(SHORT_LOOPS, on by default), also "{ CMD }" after it (the elif short form is OPEN, below); a test with nothing after
+it is data.
+OPEN (NYITOTT, card 3634b8e6, high; Klodel 70380 on Viktor 70378), NOT a known limit. Round 10 went in on decision B
+as a strict improvement (Viktor's fresh probe 3306049a: main 74 fail-open, this head 17, 0 on this head only). All 17
+are ALLOW on main too. (d1) The no-link list goes by the program's NAME, not the program: after "./git status",
+"PATH=.:$PATH git status", zsh "hash git=./mk.sh; git status" or "env -P . git" a ".." stays known. His direction:
+no-link only for the real program (an absolute path or a PATH lookup with no change of PATH, hash, alias, env -P or
+"./" in the command); after any of these every ".." is unknown. (d2) A listed git subcommand runs a configured
+program: "git -c core.sshCommand=./mk.sh fetch", core.hooksPath, filter.*.clean, "GIT_EXTERNAL_DIFF=./mk.sh git diff
+--no-index"; direction: with git -c / --config-env / a GIT_* prefix the git subcommand is not no-link. (d3) Forms that
+run later or alongside are left out of the second reading: the text of a trap ("trap 'cp l/../bin/git nx' EXIT;
+./mk.sh"), "|&", zsh =( ), a quoted command substitution in a let / (( )) index; direction: the second-reading marker
+takes every such form (trap, |&, =( ), <( ), >( ), let / (( )), coproc, &, wait). (a) The zsh elif short form ("if [[
+-z x ]] { true } elif [[ -n x ]] { ln -s /usr/bin/git ./foo }", also without braces) is not read as a command;
+direction: the word after a [[ ]] / [ ] test is a command position after elif and in the { } form too. (b) A name
+rewritten after its literal writes ("e=/bin/echo; printf -v e %s env; $e ln -s /usr/bin/git ./foo", "read e <<< env",
+unset and then ${e:=env}) is trusted; direction: any write of the name, in any order, makes it unknown unless EVERY
+write is a literal.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
@@ -684,6 +708,16 @@ def skip_prefix(toks, on_env_s=None):
             assigns[a.group(1)] = a.group(2)
             i += 1
             continue
+        if t in ('[[', '['):
+            # round 10 (a), card 0bf2f251 (Viktor 70328): a word after a test is a command word: the zsh short forms
+            # "if [[ x ]] CMD", "while / until [[ x ]] CMD", "elif [[ x ]] CMD" (SHORT_LOOPS, on by default); with
+            # nothing after the closing bracket the test itself is the command (data)
+            close = ']]' if t == '[[' else ']'
+            e = toks.index(close, i + 1) + 1 if close in toks[i + 1:] else len(toks)
+            if e < len(toks):
+                i = e
+                continue
+            break
         if lt == 'exec':
             opts = []
             k = i + 1
@@ -1133,7 +1167,13 @@ def scan(cmd, force_heredoc=None):
 # ---------------------------------------------------------------------------------------------------------------
 # tables
 # ---------------------------------------------------------------------------------------------------------------
-LINKERS = {'ln', 'gln', 'zf_ln', 'cp', 'gcp', 'ditto', 'rsync', 'install', 'ginstall', 'link', 'clonefile', 'mv'}
+LINKERS = {'ln', 'gln', 'zf_ln', 'cp', 'gcp', 'ditto', 'rsync', 'install', 'ginstall', 'link', 'clonefile', 'mv', 'gmv'}
+# round 10 (d): a form whose words may run in another order than the text: a loop (its body runs again), a trap
+# (runs where it is called), eval / source / coproc, a pipeline or "&" (side by side), a command or process
+# substitution (it runs before its command; this reader reads it after the commands, _judge). A function "f() {..}"
+# needs no entry: its name is read as a program not on the list (NO_LINK) before its body.
+ORDER_FORM_RX = re.compile(r'(?<![\w./-])(?:for|while|until|repeat|select|function|coproc|trap|eval|source|\.)'
+                           r'(?![\w./-])|(?<![&>|])&(?![&>])|(?<!\|)\|(?![|&])|[$<>]\(|`')
 # per tool, from the local man pages (2026-12-18): (letters without a value, letters taking a value, long options
 # without a value, long options taking a value). ln/cp/mv/install/link use getopt: options end at the first operand.
 RSYNC_LONG = {'--archive', '--append', '--backup', '--blocking-io', '--cache', '--no-cache', '--checksum', '--compress',
@@ -1207,6 +1247,30 @@ GIT_SAFE = {'commit', 'log', 'show', 'status', 'diff', 'add', 'rm', 'mv', 'resto
             'diff-files', 'mktree', 'write-tree', 'read-tree', 'update-index', 'commit-tree', 'archive', 'bundle'}
 GIT_UNSAFE_OPT = {'--upload-pack', '--receive-pack', '--exec', '--template', '--ext-diff', '-u'}
 STDIN_DATA = DATA | {'cat', 'gcat', 'tee', 'head', 'tail', 'git', 'gh', 'curl', 'dd', 'pv'}
+# round 10 (d), card 0bf2f251 (Klodel 70358, Viktor 70346): the programs this reader knows can NOT make, move or rename
+# a link (data and read-only tools, file writers that write bytes, the cd family and shell builtins, file-system
+# tools that make no link). Any other program (an interpreter or a script, tar / unzip, rename(1), make, npm, an
+# unknown runner, an alias, a non-literal command word) may make one this reader does not follow, so after it every
+# ".." is unknown. The linkers (LINKERS) decide by their own words.
+NO_LINK = (DATA | WRITERS | NONPRES | PRES) - {'awk'} | {  # awk: system() and a pipe run a command
+    'cd', 'chdir', 'pushd', 'popd', 'dirs', 'pwd', 'export', 'unset', 'set', 'setopt', 'unsetopt', 'typeset',
+    'declare', 'local', 'readonly', 'read', 'shift', 'exit', 'return', 'wait', 'jobs', 'umask', 'ulimit', 'let',
+    'hash', 'history', 'mkdir', 'gmkdir', 'rmdir', 'rm', 'grm', 'touch', 'chmod', 'chown', 'chgrp', 'chflags',
+    'mktemp', 'wget', 'sed', 'find', 'tput', 'clear', 'say', 'defaults', 'caffeinate', 'nproc', 'id',
+    'whoami', 'hostname', 'groups', 'env', 'printenv', 'seq', 'yes', 'expr', 'bc', 'tac', 'look', 'col', 'colrm',
+    'expand', 'unexpand', 'pr', 'ul', 'tree', 'host', 'dig', 'nslookup', 'ping', 'nc', 'ifconfig', 'netstat',
+    'top', 'vm_stat', 'iostat', 'uptime', 'w', 'who', 'last', 'log', 'pmset', 'system_profiler', 'ioreg',
+    'xcode-select', 'softwareupdate', 'gh', 'git'}
+# git subcommands that write no file into the work tree (git_sub): any other one (checkout, switch, restore, reset,
+# stash, pull, merge, rebase, cherry-pick, revert, apply, am, clone, worktree, mv, read-tree, an alias) may write a
+# link there
+GIT_NO_LINK = {'status', 'log', 'show', 'diff', 'add', 'rm', 'commit', 'branch', 'tag', 'notes', 'blame', 'grep',
+               'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'cat-file', 'hash-object', 'fetch', 'push', 'remote',
+               'describe', 'shortlog', 'reflog', 'format-patch', 'range-diff', 'merge-base', 'show-ref',
+               'for-each-ref', 'symbolic-ref', 'update-ref', 'check-ignore', 'check-attr', 'count-objects', 'fsck',
+               'gc', 'prune', 'clean', 'var', 'version', 'help', 'verify-commit', 'name-rev', 'whatchanged', 'cherry',
+               'diff-tree', 'diff-index', 'diff-files', 'mktree', 'write-tree', 'commit-tree', 'config'}
+GH_LINK = {'checkout', 'clone', 'sync', 'extension', 'ext', 'alias', 'codespace', 'cs'}
 
 
 class OverBudget(Exception):
@@ -1266,6 +1330,11 @@ class Ctx:
         # where a link POINTS; only an ln -s with a known new path and source is followed (made_dirs, made_links)
         self.link_made = False
         self.made_dirs_full = False
+        # round 10 (d), card 0bf2f251: the order of the words is not the order things happen (a loop runs its body
+        # again, a function runs where it is called), so judge() reads the whole text a second time with link_made set
+        # from the start when it was set anywhere; init_args make that second reader (dotdot_preset marks it)
+        self.init_args = (cwd, env)
+        self.dotdot_preset = False
         self.note_cwd(cwd)
 
     def dotdot_unknown(self):
@@ -2141,6 +2210,10 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
         if args and shim_prog(ctx, ctx.prog_path(args[0])):
             return 'rename', None
         return None, {i}
+    if not ctx.link_made and name not in LINKERS and not INTERP_RX.match(name) and (
+            name not in NO_LINK or (name == 'git' and git_sub(low_args) not in GIT_NO_LINK)
+            or (name == 'gh' and GH_LINK.intersection(low_args))):
+        ctx.link_made = True  # round 10 (d): a program that may make, move or rename a link (NO_LINK)
     prog = ctx.prog_path(word) if name not in ('cd', 'export', 'exec', 'hash') else None
     zsh = ctx.shell == 'zsh'
     a0 = assigns.get('ARGV0') if 'ARGV0' in assigns else (ctx.vars.get('ARGV0') if 'ARGV0' in ctx.exported else None)
@@ -2155,6 +2228,13 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
     # interpreters: the code arguments are judged as code; an escaped (unquoted) one too
     if INTERP_RX.match(name):
         code_at, glued_at, end = interp_opts(name, args)
+        # round 10 (d), card 0bf2f251 (Viktor 70328 / 70346, Klodel 70358): code may rename, move or link a link this
+        # reader does not follow (os.rename / os.replace, pathlib, perl rename, FileUtils.mv, a name built at run time,
+        # a script file, code on stdin), so after any interpreter runs every ".." is unknown, by class and not by a
+        # list of call names. Only a shell running a string (sh -c '..') is left to its own words: they are read as
+        # shell, and a mv or ln in them decides as anywhere else.
+        if not (SHELL_RX.match(name) and code_at):
+            ctx.link_made = True
         for k2 in code_at:
             if k2 >= len(args):
                 continue
@@ -2185,7 +2265,7 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
             return (r, None) if r else (None, ALL)
         return None, own | sentences(args, argi)  # code with arguments: the words are checked
     if name in ('source', '.'):
-        ctx.cwd_unfollowed = True  # round 6, K2: the file may cd anywhere
+        ctx.cwd_unfollowed = True  # round 6, K2: the file may cd anywhere (and move a link: NO_LINK, round 10)
         ctx.cwd_forms = True  # round 7 (Viktor 70046): else sources() never asks shim_named
         return unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later)
     if name in ('cd', 'chdir', 'pushd', 'popd', 'dirs'):
@@ -2481,6 +2561,24 @@ def unknown_runner(toks, i, args, argi, ctx, depth, nested, own, later):
     return None, own
 
 
+def git_sub(low_args):
+    """Round 10 (d): git's subcommand after its global options (git(1)), or None (an option this reader does not know
+    the value of, a config that may run something)."""
+    k = 0
+    while k < len(low_args):
+        a = low_args[k]
+        if a in ('-c', '-C', '--git-dir', '--work-tree', '--namespace'):
+            k += 2
+            continue
+        if a.startswith('-'):
+            if a.startswith(('--exec-path', '-c')) and a not in ('--exec-path',):
+                return None
+            k += 1
+            continue
+        return a
+    return None
+
+
 def git_safe(low_args):
     k, sub = 0, None
     while k < len(low_args):
@@ -2749,7 +2847,8 @@ KW = r'(?:\w+\s*=\s*)?'
 def code_made_dirs(ctx, lits):
     """A link or copy call in code whose one literal is a folder that reaches shims (round 5b): the other literal is a
     made folder (either argument order: keyword arguments, os.symlink vs Path.symlink_to)."""
-    ctx.link_made = True  # round 9 (d): a link, copy or move call in code: after it a ".." is unknown
+    # (round 9 set link_made here; round 10 sets it for every interpreter run in judge_simple, the class this call
+    # list was a part of, so a link call in text that no interpreter runs, echo "python3 -c '..symlink..'", is data)
     if len(lits) < 2:
         return
     for x, other in ((lits[0], lits[1]), (lits[1], lits[0])):
@@ -3130,7 +3229,19 @@ def judge(cmd, ctx=None, depth=0, force_heredoc=None, shell=None):
         if depth:
             return _judge(cmd, ctx, depth, force_heredoc)
         try:
-            return _judge(cmd, ctx, depth, force_heredoc)
+            r = _judge(cmd, ctx, depth, force_heredoc)
+            if r is None and ctx.dotdot_unknown() and not ctx.dotdot_preset and ORDER_FORM_RX.search(cmd):
+                # round 10 (d), card 0bf2f251: a ".." the first reading took as known may come BEFORE the link move
+                # in the text but run after it ("for ..; do cp l/../x y; mv us l; done", a function called later, a
+                # pipeline or "&" running side by side): the whole text again, every ".." unknown from the start,
+                # within the same time budget. Plain "a; b" and "a && b" run in the order of the text.
+                again = Ctx(*ctx.init_args)
+                again.deadline, again.link_made, again.dotdot_preset = ctx.deadline, True, True
+                again.set_hint(cmd)
+                if shell:
+                    again.shell = ctx.shell
+                r = _judge(cmd, again, depth, force_heredoc)
+            return r
         except OverBudget:
             return 'budget'
     finally:
