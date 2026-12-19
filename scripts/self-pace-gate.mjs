@@ -344,7 +344,13 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // agents/pulzus/work/engine-2c-d0eb909a (SHA256SUMS d4af06f3 at pin time). The 976dc673 run tree's hash (b1ced9ce,
   // on the host until this window) STAYS approved as the package's rollback (Pulzus 70742: Pulzus, a sub-agent, can
   // bootstrap the old plist again if the new run tree fails); the next re-pin drops it.
-  'local.bubek.engine': new Set(['1e465b72d25cf1befb1647afed06f6c8d6c98c88fdc7b38bfb85b36db13b33ec', 'b1ced9ce72bd5960e721153f2e365887ab753294ecf0a7e2c97356c94ac352e5']),
+  // Re-pinned 2026-12-19 (Pulzus 70797, Klodel 70752 and card comment 14:21, card 0595b858): the engine plist of the
+  // run tree engine-run-9fdc8890 (bubek main 9fdc8890, PR 292, migration 29), byte-identical to
+  // local.bubek.engine.plist.new of Pulzus's package agents/pulzus/work/engine-2c-9fdc8890 (SHA256SUMS not yet sealed at
+  // pin time). The d0eb909a run tree's hash (1e465b72, on the host until this window) STAYS approved as the package's
+  // rollback; the 976dc673 one (b1ced9ce, the rollback kept by PR 522) is no longer approved (Viktor 70764: the set
+  // holds at most two).
+  'local.bubek.engine': new Set(['2d951d0489ce18995e3633a055e71d4b1f2a3393d4b214d54b1cfedf14dc5c81', '1e465b72d25cf1befb1647afed06f6c8d6c98c88fdc7b38bfb85b36db13b33ec']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
