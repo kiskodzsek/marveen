@@ -196,8 +196,10 @@ const SATURATION_OVERRIDE_TTL_MS = 3 * INTERVAL_MS
 
 // agent name -> guard state. In-memory: a dashboard restart re-arms every
 // agent at 'idle', which is safe -- the worst case is a repeated handoff
-// request, and cooldown prevents restart loops within a run. The one
-// exception is await-ready after a restart that ran: see PENDING_RESUME_PATH.
+// request, and cooldown prevents restart loops within a run. Two exceptions:
+// await-ready after a restart that ran (see PENDING_RESUME_PATH), and
+// await-handoff, whose promised restart is lost if the context drops below the
+// threshold meanwhile (card f85c23e4, see PENDING_HANDOFF_PATH).
 const guardStates = new Map<string, GuardState>()
 // CGGAPS1013 / Viktor 2453 L2: early cooldown exits in the current chain, per
 // agent (reset when a cooldown runs out normally). In memory, like guardStates.
@@ -679,12 +681,22 @@ export function pendingHandoffRestore(entry: unknown, key: string | null, nowMs:
   if (!num(e.savedMs) || e.savedMs > nowMs || nowMs - e.savedMs > PENDING_HANDOFF_MAX_AGE_MS) return null
   const s = e.state
   if (!s || typeof s !== 'object' || Array.isArray(s) || s.phase !== 'await-handoff') return null
-  if (!num(s.deadlineMs) || !(s.deadlineMs > 0)) return null
-  if (s.handoffMtimeAtRequest !== null && !num(s.handoffMtimeAtRequest)) return null
-  if (!num(s.staleRefreshCount) || !num(s.handoffResendCount ?? 0)) return null
-  const flag = (v: unknown): v is boolean | undefined => v === undefined || typeof v === 'boolean'
-  if (!flag(s.requestUnconfirmed) || !flag(s.bgReleased) || !flag(s.bgRestopSent) || !flag(s.bgRefreshSent)) return null
-  if (s.requestReason !== undefined && s.requestReason !== null && typeof s.requestReason !== 'string') return null
+  // One rule per field (Viktor 70232): only undefined means "absent" (and only
+  // where a field may be absent); null is a value, allowed only where the
+  // GuardState field itself is nullable (handoffMtimeAtRequest, requestReason).
+  // Any other type -- null elsewhere, a string, an object, an array, a non-finite
+  // number (JSON 1e999 is Infinity) -- drops the entry.
+  const opt = (v: unknown, ok: (x: unknown) => boolean): boolean => v === undefined || ok(v)
+  const isFlag = (v: unknown): boolean => typeof v === 'boolean'
+  const isStr = (v: unknown): boolean => typeof v === 'string'
+  if (!num(s.deadlineMs) || !(s.deadlineMs > 0)) return null // required
+  if (s.handoffMtimeAtRequest !== null && !num(s.handoffMtimeAtRequest)) return null // required, nullable
+  if (!num(s.staleRefreshCount)) return null // required
+  if (!opt(s.handoffResendCount, num)) return null // optional, not nullable
+  if (!opt(s.requestReason, (v) => v === null || isStr(v))) return null // optional, nullable
+  for (const v of [s.requestUnconfirmed, s.bgReleased, s.bgRestopSent, s.bgRefreshSent]) {
+    if (!opt(v, isFlag)) return null // optional, not nullable
+  }
   const count = (v: number) => Math.max(0, Math.floor(v))
   return {
     ...INITIAL_GUARD_STATE,

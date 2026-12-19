@@ -21,10 +21,11 @@ mkdirSync(join(SANDBOX, 'agents', 'dave'), { recursive: true })
 afterAll(() => rmSync(SANDBOX, { recursive: true, force: true }))
 const STORE_FILE = join(SANDBOX, 'store', 'context-guard-pending-handoff.json')
 const HANDOFF = join(SANDBOX, 'agents', 'dave', 'HANDOFF.md')
+const RESUME_FILE = join(SANDBOX, 'store', 'context-guard-pending-resume.json')
 const LIMIT = 500_000
 
 // What the mocks answer; changed by the tests.
-const world = { key: '1795200000:4242' as string | null, pane: '', tokens: 0 }
+const world = { key: '1795200000:4242' as string | null, pane: '', tokens: 0, guardOff: false }
 const info = vi.fn()
 const restartAgentProcess = vi.fn(async () => ({ ok: true }))
 const sendSystemDirective = vi.fn(async () => 'sent')
@@ -59,7 +60,11 @@ vi.mock('../web/agent-config.js', async (orig) => {
 })
 vi.mock('../web/context-guard-store.js', async () => {
   const { DEFAULT_CONTEXT_GUARD } = await import('../context-guard.js')
-  return { readContextGuardConfig: () => ({ ...DEFAULT_CONTEXT_GUARD, enabled: true, actPct: 0.7, limitTokens: LIMIT }) }
+  return {
+    readContextGuardConfig: () => (world.guardOff
+      ? { ...DEFAULT_CONTEXT_GUARD, enabled: false, saturationRestart: false, idleFlushEnabled: false, dailyHandoffEnabled: false }
+      : { ...DEFAULT_CONTEXT_GUARD, enabled: true, actPct: 0.7, limitTokens: LIMIT }),
+  }
 })
 vi.mock('../web/active-model.js', async (orig) => {
   const actual = await orig<typeof import('../web/active-model.js')>()
@@ -139,6 +144,42 @@ describe('pendingHandoffRestore (pure)', () => {
     expect(pendingHandoffRestore(entry({}, { bgReleased: 'yes' }), KEY, NOW)).toBeNull()
     expect(pendingHandoffRestore(entry({}, { requestReason: 7 }), KEY, NOW)).toBeNull()
   })
+  // Viktor 70232: one rule per field. Only undefined is "absent" (where a field may be absent);
+  // null only where the GuardState field is nullable; every other type drops the entry.
+  const BAD: Array<[string, unknown]> = [['null', null], ['string', '1'], ['boolean', true], ['object', {}], ['array', []], ['Infinity (JSON 1e999)', Infinity], ['NaN', Number.NaN]]
+  const FIELDS: Array<{ field: string; absent: 'drop' | 'ok'; nullOk: boolean; kind: 'num' | 'flag' | 'str' }> = [
+    { field: 'deadlineMs', absent: 'drop', nullOk: false, kind: 'num' },
+    { field: 'handoffMtimeAtRequest', absent: 'drop', nullOk: true, kind: 'num' },
+    { field: 'staleRefreshCount', absent: 'drop', nullOk: false, kind: 'num' },
+    { field: 'handoffResendCount', absent: 'ok', nullOk: false, kind: 'num' },
+    { field: 'requestReason', absent: 'ok', nullOk: true, kind: 'str' },
+    { field: 'requestUnconfirmed', absent: 'ok', nullOk: false, kind: 'flag' },
+    { field: 'bgReleased', absent: 'ok', nullOk: false, kind: 'flag' },
+    { field: 'bgRestopSent', absent: 'ok', nullOk: false, kind: 'flag' },
+    { field: 'bgRefreshSent', absent: 'ok', nullOk: false, kind: 'flag' },
+  ]
+  for (const f of FIELDS) {
+    it(`field type axis: ${f.field} (absent ${f.absent}, null ${f.nullOk ? 'ok' : 'drop'}, other types drop)`, () => {
+      const withField = (v: unknown) => {
+        const e = entry()
+        if (v === undefined) delete (e.state as Record<string, unknown>)[f.field]
+        else (e.state as Record<string, unknown>)[f.field] = v
+        return pendingHandoffRestore(JSON.parse(JSON.stringify(e, (_k, x) => (typeof x === 'number' && !Number.isFinite(x) ? `__${x}` : x)), (_k, x) => (x === '__Infinity' ? Infinity : x === '__NaN' ? Number.NaN : x)), KEY, NOW)
+      }
+      expect(withField(undefined) === null).toBe(f.absent === 'drop')
+      for (const [label, v] of BAD) {
+        const accepted = (label === 'null' && f.nullOk) || (label === 'string' && f.kind === 'str') || (label === 'boolean' && f.kind === 'flag')
+        expect([label, withField(v) !== null]).toEqual([label, accepted])
+      }
+    })
+  }
+  it('the JSON text 1e999 (Infinity) in deadlineMs or savedMs drops the entry', () => {
+    const text = JSON.stringify(entry()).replace(/"deadlineMs":\d+/, '"deadlineMs":1e999')
+    expect(text).toContain('1e999')
+    expect(pendingHandoffRestore(JSON.parse(text), KEY, NOW)).toBeNull()
+    const text2 = JSON.stringify(entry()).replace(/"savedMs":\d+/, '"savedMs":1e999')
+    expect(pendingHandoffRestore(JSON.parse(text2), KEY, NOW)).toBeNull()
+  })
   it('a negative or fractional count is clamped, not trusted; a foreign field is not carried', () => {
     const r = pendingHandoffRestore(entry({}, { staleRefreshCount: -2, handoffResendCount: 1.9, cooldownUntilMs: NOW + 1, saturatedStreak: 9 }), KEY, NOW)
     expect(r?.staleRefreshCount).toBe(0)
@@ -160,6 +201,8 @@ describe('await-handoff across a dashboard restart (runner, fake timers)', () =>
     restartAgentProcess.mockClear()
     sendSystemDirective.mockClear()
     world.key = KEY
+    world.guardOff = false
+    rmSync(RESUME_FILE, { force: true })
     world.pane = IDLE
     world.tokens = Math.round(0.71 * LIMIT)
   })
@@ -240,6 +283,51 @@ describe('await-handoff across a dashboard restart (runner, fake timers)', () =>
     await startAt(await freshRunner(), T0, INITIAL_DELAY_MS)
     expect(sendSystemDirective).toHaveBeenCalledTimes(1)
     expect(existsSync(STORE_FILE) && stored().dave !== undefined).toBe(false)
+  })
+
+  it('the pane key is read once per sequence: a key change mid-sequence does not rewrite the stored key', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const r = await freshRunner()
+    await startAt(r, T0, INITIAL_DELAY_MS)
+    expect(stored().dave.key).toBe(KEY)
+    world.key = '1795209999:5151'
+    // the next sweeps keep dave in await-handoff (no handoff written, still over the threshold)
+    await vi.advanceTimersByTimeAsync(2 * INTERVAL_MS)
+    expect(stored().dave).toMatchObject({ key: KEY, state: { phase: 'await-handoff' } })
+  })
+
+  it('the guard switched off: the disabled path removes the entry', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const r = await freshRunner()
+    await startAt(r, T0, INITIAL_DELAY_MS)
+    expect(stored().dave).toBeDefined()
+    world.guardOff = true
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS)
+    expect(stored().dave).toBeUndefined()
+  })
+
+  it('an agent the pending resumes already restored is not overwritten: its handoff entry is dropped', async () => {
+    await requestThenCompact()
+    const now = Date.now() + 8_000
+    writeFileSync(RESUME_FILE, JSON.stringify({ dave: { restartedAtMs: now - 1_000, deadlineMs: now + 60_000, handoffStaleMinutes: null } }))
+    const r2 = await freshRunner()
+    info.mockClear()
+    vi.clearAllTimers()
+    vi.setSystemTime(now)
+    r2.startContextGuardRunner()
+    const call = info.mock.calls.find((c) => c[1] === 'context-guard: pending handoffs restored after a dashboard restart')
+    expect(call?.[0]).toEqual({ restored: [], dropped: ['dave'] })
+    expect(stored().dave).toBeUndefined()
+  })
+
+  it('an array-shaped file is read as empty: nothing restored, the start does not break', async () => {
+    writeFileSync(STORE_FILE, JSON.stringify([{ dave: { key: KEY } }]))
+    vi.useFakeTimers({ now: T0 })
+    const r = await freshRunner()
+    info.mockClear()
+    await startAt(r, T0, FAST_INTERVAL_MS)
+    expect(logged('context-guard: pending handoffs restored after a dashboard restart')).toBe(false)
+    expect(restartAgentProcess).not.toHaveBeenCalled()
   })
 
   it('a link planted at a tmp path is not followed; a garbage file does not break the start', async () => {
