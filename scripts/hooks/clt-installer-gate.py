@@ -23,13 +23,16 @@ runs is counted once. (g) Counter-probes on the round-8 head: a redirection oper
 ">!", "2>&1", "<&0") is one operator before a command word, not a separator; coproc is a prefix word; several words
 before a ")" are a command, only one word is a case pattern; a quoted or escaped "<" / ">" is part of a file name,
 never a redirection (main dropped such a word, so a shim copied or linked under a name like ">o" passed).
-OPEN (NYITOTT, card 826bd22a, planned; Klodel 70222 on Viktor 70219): the round-8 head is a strict improvement (Viktor's
-fresh probe: no case passes on the head only, 22 of main's 37 fail-open cases closed), but 8 low fail-open cases in
-two classes still pass, on main too. (b) A name is trusted as a literal path while it is used before its first literal
-write ("$py /usr/bin; py=/usr/bin/true; ..."), or after a builtin rewrites it (read -r py, printf -v py), quoted or
-not. (d) A ".." is still taken as known past the cap of links into other folders (33 or 200 links), through a link
-renamed by mv, and through a link copied by cp -R. These are NOT a known limit; the closed class list is on 826bd22a,
-and a form outside it is INFO there.
+Round 9 (card 826bd22a, Klodel 70275; the 8 cases left open by round 8, Viktor 70219 / 70234): closed by class,
+with the class list fixed on the card before the probe. (b) A name is trusted as a literal path only if EVERY write of
+it in the text is an absolute literal path (an assignment, a for list) and no use comes before the first write; any
+other spot the name stands as a word of its own (read, printf -v, typeset / declare / local / export without a
+literal, getopts, mapfile, vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py"
+and ${py} alike. (d) After a link this command makes or moves that the reader does not follow to its target (mv, cp
+-R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path the command made or of a path not known; an ln
+-s whose new path is not known; a link, copy or move call in code) every ".." is unknown, as past the links cap
+(MADE_LINKS_CAP); an ln -s with a known source and new path stays physical (daily "ln -sfn proj cur; cp
+cur/../a b"). Viktor's 7 rows of absolute-path writes (r8b-twice ...) stay trusted (INFO, accepted in 70219).
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
@@ -161,6 +164,7 @@ Test: scripts/hooks/clt-installer-gate_test.py
 import bisect
 import errno
 import fnmatch
+import functools
 import glob as globmod
 import hashlib
 import json
@@ -288,22 +292,59 @@ NL_ASSIGN = re.compile(r'\w+(?:\[[^\]]*\])?\+?=')  # a=, a+=, a[i]=: an assignme
 def ext_var(w, text, env):
     """A command word that is a variable whose every value is an absolute literal path (each assignment in the text,
     or the environment's if none): an external program, which cannot change the shell's cwd (round 7b; 14-day replay:
-    "py=/usr/bin/python3 ... $py -I x.py")."""
+    "py=/usr/bin/python3 ... $py -I x.py"). Round 9 (b): only if the text writes it in no other way."""
     m = re.fullmatch(r'\$(\w+)', w)
     if not m:
         return False
-    n = re.escape(m.group(1))
-    vals = re.findall(r'(?<![\w$])%s=([^\s;&|)]*)' % n, text)
-    for lst in re.findall(r'(?<![\w-])for\s+%s\s+in\s+([^;\n]*)' % n, text):
-        vals += lst.split() or ['']
-    if not vals:
-        # round 8 (b): a name written by a builtin (read HOME, typeset / local / export NAME, printf -v NAME) stands
-        # as a word of its own somewhere in the text: its environment value is not the one the command runs
-        if re.search(r'(?:^|(?<=[\s;&|(]))%s(?=$|[\s;&|)])' % n, text):
-            return False
+    lit = lit_writes(m.group(1), text)
+    if lit is None:  # no write in the text: the environment's value
         v = (env or {}).get(m.group(1))
-        vals = [v] if isinstance(v, str) else []
-    return bool(vals) and all(EXT_PATH.fullmatch(v) for v in vals)
+        return isinstance(v, str) and bool(EXT_PATH.fullmatch(v))
+    return lit
+
+
+@functools.lru_cache(maxsize=64)
+def lit_writes(name, text):
+    """True if every write of NAME in the text gives it an absolute literal path, False if one does not (a builtin
+    write, a use before the first write, a value that is not one), None if the text does not write it. Cached:
+    nonlit_cmd_word asks once per command word, on the same text (n "$py" words read whole n times was quadratic,
+    on main too)."""
+    n = re.escape(name)
+    # round 9 (b), card 826bd22a: a name is trusted as a literal path only if EVERY write of it in the text is one
+    # (an assignment or a for-list of absolute literal paths) and no use comes before the first such write. Every
+    # other spot the name stands as a word of its own is a write this reader does not follow (read, printf -v,
+    # typeset / declare / local without a literal, getopts, mapfile, vared, read NAME?prompt, NAME+=, NAME[i]=,
+    # ${NAME:=..}, select, a zsh "for NAME (..)"): the name is unknown at every use, quoted or braced alike.
+    writes = []
+    vals = []
+    for a in re.finditer(r'(?<![\w$])%s=([^\s;&|)]*)' % n, text):
+        writes.append(a.start())
+        vals.append(a.group(1))
+    fors = []
+    for f in re.finditer(r'(?<![\w-])for\s+(%s)\s+in\s+([^;\n]*)' % n, text):
+        writes.append(f.start())
+        fors.append(f.start(1))
+        vals += f.group(2).split() or ['']
+    first_use = next((u.start() for u in re.finditer(r'\$\{?%s(?!\w)' % n, text)), None)
+    if writes and first_use is not None and first_use < min(writes):
+        return False  # a use before the first literal write: its value comes from elsewhere
+    write_at, for_at = set(writes), set(fors)
+    # the name as a word of its own: "read py", "printf -v py", "typeset py", "py+=", "py[0]=", "${py:=..}", "py?x"
+    # (round 8 (b) read only this when the text had no literal write; round 9 reads it always)
+    for o in re.finditer(r'(?<![\w$.\-/@:%%])%s(?![\w.\-/@])' % n, text):
+        p = o.start()
+        if text[max(0, p - 2):p] == '${':
+            if text[o.end():o.end() + 1] != '}':
+                return False  # ${NAME:=..}, ${NAME=..}, ${NAME:-..}, ${NAME%..}: not a plain use
+            continue
+        if p in for_at or (text[o.end():o.end() + 1] == '=' and p in write_at):
+            continue
+        return False  # a write this reader does not follow
+    if re.search(r'(?<![\w-])-v\s*%s(?!\w)' % n, text):
+        return False  # printf -vNAME (bash): written without a space
+    if not vals:
+        return None
+    return all(EXT_PATH.fullmatch(v) for v in vals)
 # The text this hook reads whole: past it the command is refused ('budget', fail-closed) before any costly reading.
 # 14-day replay 12-18: 154 751 Bash calls, the longest 26 846 characters; a 500 KB backtick chain took 15 s (Viktor
 # 70046), over the hook's 10 s limit, before the time budget could be checked. 128 KB keeps the ~100 KB harmless
@@ -1209,8 +1250,45 @@ class Ctx:
         self.made_dirs = []
         self.made_links = []        # round 8 (d): links into folders without shims, for ".."
         self.made_links_full = False
+        # round 9 (d), card 826bd22a: a link this command makes or moves that this reader does not follow to its
+        # target: a link (on disk or made here) or an unknown path copied, moved, renamed or linked again (mv, cp
+        # -R/-P/-a, rsync, ditto, install, a hard ln), an ln -s whose new path is not known, a link, copy or move
+        # call in code. After it every ".." is unknown, as past the links cap (Viktor 70219). A ".." goes up from
+        # where a link POINTS; only an ln -s with a known new path and source is followed (made_dirs, made_links)
+        self.link_made = False
         self.made_dirs_full = False
         self.note_cwd(cwd)
+
+    def dotdot_unknown(self):
+        """Round 9 (d): a ".." is not known (a link not followed, or past the links cap)."""
+        return self.link_made or self.made_links_full
+
+    def near_made(self, tok, base_dir=None):
+        """Round 9 (d): a source word whose WRITTEN path (before a made path is mapped to its source: "mv l0 l"
+        after "ln -s /usr/share l0") is a made path, under one or above one; not known: True."""
+        if not (self.made_dirs or self.made_links):
+            return False  # (past a cap a ".." is unknown already: dotdot_unknown, via_made)
+        v = self.expand(tok)
+        if v is None:
+            return True
+        if not v.startswith('/'):
+            bs = self.bases(base_dir)
+            if not bs:
+                return True
+            v = os.path.join(bs[0], v)
+        r = os.path.normpath(v)
+        for md, _ in self.made_dirs + self.made_links:
+            m = os.path.normpath(md)
+            if r == m or r.startswith(m.rstrip('/') + '/') or m.startswith(r.rstrip('/') + '/'):
+                return True
+        return False
+
+    def is_link(self, p):
+        """A path that is a symlink on disk (round 9 d; a made one: near_made); an error reads as a link."""
+        try:
+            return os.path.islink(p)
+        except (OSError, ValueError):
+            return True
 
     def holds_shims(self, p):
         """A folder that is a shim folder, inside one, or above one (/, /usr): a link to it or a copy of it reaches
@@ -1227,7 +1305,7 @@ class Ctx:
             # round 8 (d): a link into a folder without shims: kept for ".." (physical), its own cap; past it a ".."
             # is unknown (14-day replay: a loop linking every node_modules entry, no "..")
             if (new, src) not in self.made_links:
-                if len(self.made_links) >= 64:
+                if len(self.made_links) >= MADE_LINKS_CAP:
                     self.made_links_full = True
                 else:
                     self.made_links.append((new, src))
@@ -1444,7 +1522,7 @@ class Ctx:
         parts = p.split('/')
         if '..' not in parts:
             return self.via_made(os.path.normpath(p))
-        if self.made_links_full:  # round 8 (d): past the cap of links into other folders a ".." is not known
+        if self.dotdot_unknown():  # round 9 (d): after a link this reader does not follow a ".." is not known
             return None
         cur = '/' if p.startswith('/') else ''
         for part in parts:
@@ -1488,7 +1566,9 @@ class Ctx:
         m = re.search(r'[\x00$`*?\[\]{}]', t)
         prefix = t[:m.start()] if m else t
         if not prefix or '..' in t[len(prefix):]:
-            return bool(self.hint)
+            return bool(self.hint) or (self.dotdot_unknown() and '..' in t.split('/'))
+        if self.dotdot_unknown() and '..' in prefix.split('/'):
+            return True  # round 9 (d): after a link this reader does not follow a ".." is unknown, never harmless
         if prefix.startswith('/'):
             pres = [prefix]
         else:
@@ -2532,6 +2612,7 @@ def link_copy(name, args, ctx, xargs=None, ins=()):
         return None, (ALL if known else set())
     symbolic = name in ('ln', 'gln', 'zf_ln') and ('s' in flags or '--symbolic' in flags)
     dp = ctx.path(dest) if dest is not None else None
+    made = symbolic and dp is None  # round 9 (d): a new link at a path not known; set after this command's words
     link_base = (dp if dest_is_dir else (os.path.dirname(dp) if dp else None)) if symbolic else None
     for s_ in srcs:
         if plain(s_) in STDIN_PATHS:
@@ -2550,6 +2631,9 @@ def link_copy(name, args, ctx, xargs=None, ins=()):
             new_name = KEEP if dest_is_dir else (base(plain(de)) if de is not None else static)
         if renames(ctx, s_, new_name, link_base):
             return 'link_copy', None
+        if not made and (re.search(r'[$`{}' + UNK + WHL + ']', ctx.partial(s_)) or ctx.near_made(s_, link_base)
+                         or any(p is None or ctx.is_link(p) for p in ctx.sources(s_, link_base))):
+            made = True  # round 9 (d): a link or a path not known (a variable, a substitution) copied, moved, linked
         if dp is not None and not dest_is_dir and any(p == dp for p in ctx.sources(s_, link_base) if p and ctx.shim(p)):
             return 'link_copy', None  # onto the shim's own path (fail-closed; ln and cp refuse it anyway)
         mk = (ctx.partial(s_), link_base, dp, dest_is_dir)
@@ -2565,9 +2649,15 @@ def link_copy(name, args, ctx, xargs=None, ins=()):
                     # folder, both read as the source (a folder made earlier in the command is not known here)
                     for new in (dp, os.path.join(dp, base(p) if p else '')):
                         ctx.note_made_dir(os.path.normpath(new), p)
+    if made:
+        ctx.link_made = True
     return None, (ALL if known else set())
 
 
+# round 9 (d): links into folders without shims kept for ".." (two entries a link: the path, and the path inside an
+# existing folder). 256 = 128 links (Viktor 70219 r8d-links-40-ok: 40 links into a project folder, then a file through
+# ".."); past it every ".." is unknown (r8d-links-200-abs)
+MADE_LINKS_CAP = 256
 SIZE_RX = re.compile(r'^(\d+)([kKmMgGbw]?)$')
 MULT = {'': 1, 'b': 512, 'k': 1024, 'm': 1 << 20, 'g': 1 << 30, 'w': 4}
 
@@ -2650,6 +2740,7 @@ KW = r'(?:\w+\s*=\s*)?'
 def code_made_dirs(ctx, lits):
     """A link or copy call in code whose one literal is a folder that reaches shims (round 5b): the other literal is a
     made folder (either argument order: keyword arguments, os.symlink vs Path.symlink_to)."""
+    ctx.link_made = True  # round 9 (d): a link, copy or move call in code: after it a ".." is unknown
     if len(lits) < 2:
         return
     for x, other in ((lits[0], lits[1]), (lits[1], lits[0])):
