@@ -23,6 +23,13 @@ runs is counted once. (g) Counter-probes on the round-8 head: a redirection oper
 ">!", "2>&1", "<&0") is one operator before a command word, not a separator; coproc is a prefix word; several words
 before a ")" are a command, only one word is a case pattern; a quoted or escaped "<" / ">" is part of a file name,
 never a redirection (main dropped such a word, so a shim copied or linked under a name like ">o" passed).
+OPEN (NYITOTT, card 826bd22a, planned; Klodel 70222 on Viktor 70219): the round-8 head is a strict improvement (Viktor's
+fresh probe: no case passes on the head only, 22 of main's 37 fail-open cases closed), but 8 low fail-open cases in
+two classes still pass, on main too. (b) A name is trusted as a literal path while it is used before its first literal
+write ("$py /usr/bin; py=/usr/bin/true; ..."), or after a builtin rewrites it (read -r py, printf -v py), quoted or
+not. (d) A ".." is still taken as known past the cap of links into other folders (33 or 200 links), through a link
+renamed by mv, and through a link copied by cp -R. These are NOT a known limit; the closed class list is on 826bd22a,
+and a form outside it is INFO there.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
