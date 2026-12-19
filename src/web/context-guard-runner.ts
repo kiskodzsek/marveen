@@ -196,8 +196,10 @@ const SATURATION_OVERRIDE_TTL_MS = 3 * INTERVAL_MS
 
 // agent name -> guard state. In-memory: a dashboard restart re-arms every
 // agent at 'idle', which is safe -- the worst case is a repeated handoff
-// request, and cooldown prevents restart loops within a run. The one
-// exception is await-ready after a restart that ran: see PENDING_RESUME_PATH.
+// request, and cooldown prevents restart loops within a run. Two exceptions:
+// await-ready after a restart that ran (see PENDING_RESUME_PATH), and
+// await-handoff, whose promised restart is lost if the context drops below the
+// threshold meanwhile (card f85c23e4, see PENDING_HANDOFF_PATH).
 const guardStates = new Map<string, GuardState>()
 // CGGAPS1013 / Viktor 2453 L2: early cooldown exits in the current chain, per
 // agent (reset when a cooldown runs out normally). In memory, like guardStates.
@@ -557,11 +559,184 @@ function clearPendingResume(name: string): void {
   writePendingResumes(map)
 }
 
-/** Every guardStates write goes through here, so the persisted entry can
- *  never outlive the await-ready phase it describes. */
+/** Every guardStates write goes through here, so the persisted entries can
+ *  never outlive the await-ready / await-handoff phase they describe. */
 function setGuardState(name: string, state: GuardState): void {
+  const prevPhase = guardStates.get(name)?.phase
   guardStates.set(name, state)
   if (state.phase !== 'await-ready') clearPendingResume(name)
+  syncPendingHandoff(name, state, prevPhase)
+}
+
+// Card f85c23e4 (measured 2026-12-18, store/dashboard.log + the agents'
+// transcripts): await-handoff lived only in guardStates, on the reading that a
+// dashboard restart re-arms the agent at 'idle' and at worst asks again. That
+// "asks again" needs the context to be still over actPct, and it was not: kernel
+// got the request at 71 % (21:41:30), the dashboard restarted 8 s later, and the
+// CLI's own auto-compact (21:44:28, 369 577 -> 37 538 tokens) dropped the
+// measured context to 25 %. The new runner read "below threshold" every sweep
+// for 30 minutes, while the agent, told to stop and wait for its restart, waited
+// (until a hand restart). Viktor the same day: a bg-deferred-release at 82 %,
+// two dashboard restarts, 35 minutes with no guard decision. So the await-handoff
+// state is persisted too, tied to the pane process it was requested from
+// (paneInstanceKey, as the background-shell clock, card 8121c1f5), and restored
+// at runner start: the restart the agent was promised comes, through the same
+// decideGuard path. Another pane process (the agent was restarted meanwhile):
+// dropped, the request is void.
+const PENDING_HANDOFF_PATH = join(PROJECT_ROOT, 'store', 'context-guard-pending-handoff.json')
+/** An entry last written longer ago than this is dropped at restore, even on the
+ *  same pane process. Not the phase deadline: a busy pane defers the restart past
+ *  it with no bound (card 0365c84e), and such a wait is exactly what must survive
+ *  a dashboard restart. One day is far past any measured await-handoff. */
+export const PENDING_HANDOFF_MAX_AGE_MS = 24 * 60 * 60_000
+
+export interface PendingHandoff {
+  key: string
+  savedMs: number
+  state: Partial<GuardState>
+}
+type PendingHandoffMap = Record<string, PendingHandoff>
+
+// The pane key read ONCE when an await-handoff sequence starts (null: tmux gave
+// none, the sequence is never persisted), as bgShellClockKey does for a clock.
+const pendingHandoffKey = new Map<string, string | null>()
+
+function readPendingHandoffs(): PendingHandoffMap {
+  try {
+    const parsed = JSON.parse(readFileSync(PENDING_HANDOFF_PATH, 'utf-8'))
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed as PendingHandoffMap : {}
+  } catch { return {} }
+}
+
+function writePendingHandoffs(map: PendingHandoffMap): void {
+  try {
+    // A fresh name, created exclusively: a link planted at a tmp path is not followed (Viktor 8121c1f5 r1)
+    const tmp = `${PENDING_HANDOFF_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
+    writeFileSync(tmp, JSON.stringify(map, null, 2), { flag: 'wx' })
+    renameSync(tmp, PENDING_HANDOFF_PATH)
+  } catch (err) {
+    logger.warn({ err }, 'context-guard: pending-handoff persist failed')
+  }
+}
+
+/** The await-handoff fields a restore may carry; everything else comes from
+ *  INITIAL_GUARD_STATE. */
+function pendingHandoffFields(s: GuardState): Partial<GuardState> {
+  return {
+    phase: 'await-handoff',
+    handoffMtimeAtRequest: s.handoffMtimeAtRequest,
+    deadlineMs: s.deadlineMs,
+    staleRefreshCount: s.staleRefreshCount,
+    requestReason: s.requestReason ?? null,
+    requestUnconfirmed: s.requestUnconfirmed ?? false,
+    handoffResendCount: s.handoffResendCount ?? 0,
+    bgReleased: s.bgReleased ?? false,
+    bgRestopSent: s.bgRestopSent ?? false,
+    bgRefreshSent: s.bgRefreshSent ?? false,
+  }
+}
+
+/** Mirror one agent's await-handoff state into the store; any other phase
+ *  removes the entry. */
+function syncPendingHandoff(name: string, state: GuardState, prevPhase: string | undefined): void {
+  if (state.phase !== 'await-handoff') {
+    pendingHandoffKey.delete(name)
+    const map = readPendingHandoffs()
+    if (!(name in map)) return
+    delete map[name]
+    writePendingHandoffs(map)
+    return
+  }
+  if (prevPhase !== 'await-handoff' || !pendingHandoffKey.has(name)) {
+    pendingHandoffKey.set(name, readPaneKey(sessionFor(name)))
+  }
+  const key = pendingHandoffKey.get(name) ?? null
+  const map = readPendingHandoffs()
+  if (key === null) {
+    if (name in map) {
+      delete map[name]
+      writePendingHandoffs(map)
+    }
+    return
+  }
+  const fields = pendingHandoffFields(state)
+  const prev = map[name]
+  if (prev && prev.key === key && JSON.stringify(prev.state) === JSON.stringify(fields)) return
+  map[name] = { key, savedMs: Date.now(), state: fields }
+  writePendingHandoffs(map)
+}
+
+/**
+ * Pure, card f85c23e4: the await-handoff state a persisted entry restores, or
+ * null when it must be dropped: malformed, another pane process (or none read),
+ * written in the future or longer ago than PENDING_HANDOFF_MAX_AGE_MS, or a
+ * field of the wrong type. Only the await-handoff fields are taken; the rest is
+ * INITIAL_GUARD_STATE.
+ */
+export function pendingHandoffRestore(entry: unknown, key: string | null, nowMs: number): GuardState | null {
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  // A non-finite clock makes every age comparison below false (Viktor 70255): no restore.
+  if (!num(nowMs)) return null
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+  const e = entry as Partial<PendingHandoff>
+  if (key === null || typeof e.key !== 'string' || e.key !== key) return null
+  if (!num(e.savedMs) || e.savedMs > nowMs || nowMs - e.savedMs > PENDING_HANDOFF_MAX_AGE_MS) return null
+  const s = e.state
+  if (!s || typeof s !== 'object' || Array.isArray(s) || s.phase !== 'await-handoff') return null
+  // One rule per field (Viktor 70232): only undefined means "absent" (and only
+  // where a field may be absent); null is a value, allowed only where the
+  // GuardState field itself is nullable (handoffMtimeAtRequest, requestReason).
+  // Any other type -- null elsewhere, a string, an object, an array, a non-finite
+  // number (JSON 1e999 is Infinity) -- drops the entry.
+  const opt = (v: unknown, ok: (x: unknown) => boolean): boolean => v === undefined || ok(v)
+  const isFlag = (v: unknown): boolean => typeof v === 'boolean'
+  const isStr = (v: unknown): boolean => typeof v === 'string'
+  if (!num(s.deadlineMs) || !(s.deadlineMs > 0)) return null // required
+  if (s.handoffMtimeAtRequest !== null && !num(s.handoffMtimeAtRequest)) return null // required, nullable
+  if (!num(s.staleRefreshCount)) return null // required
+  if (!opt(s.handoffResendCount, num)) return null // optional, not nullable
+  if (!opt(s.requestReason, (v) => v === null || isStr(v))) return null // optional, nullable
+  for (const v of [s.requestUnconfirmed, s.bgReleased, s.bgRestopSent, s.bgRefreshSent]) {
+    if (!opt(v, isFlag)) return null // optional, not nullable
+  }
+  const count = (v: number) => Math.max(0, Math.floor(v))
+  return {
+    ...INITIAL_GUARD_STATE,
+    phase: 'await-handoff',
+    handoffMtimeAtRequest: s.handoffMtimeAtRequest ?? null,
+    deadlineMs: s.deadlineMs,
+    staleRefreshCount: count(s.staleRefreshCount),
+    requestReason: s.requestReason ?? null,
+    requestUnconfirmed: s.requestUnconfirmed ?? false,
+    handoffResendCount: count(s.handoffResendCount ?? 0),
+    bgReleased: s.bgReleased ?? false,
+    bgRestopSent: s.bgRestopSent ?? false,
+    bgRefreshSent: s.bgRefreshSent ?? false,
+  }
+}
+
+/** At runner start, after the pending resumes: every persisted await-handoff
+ *  that still belongs to the agent's pane process comes back; the rest is
+ *  dropped from the file. */
+function restorePendingHandoffs(nowMs: number): void {
+  const map = readPendingHandoffs()
+  const names = Object.keys(map)
+  if (names.length === 0) return
+  const restored: string[] = []
+  const dropped: string[] = []
+  for (const name of names) {
+    const state = guardStates.has(name) ? null : pendingHandoffRestore(map[name], readPaneKey(sessionFor(name)), nowMs)
+    if (state === null) {
+      dropped.push(name)
+      delete map[name]
+      continue
+    }
+    guardStates.set(name, state)
+    pendingHandoffKey.set(name, map[name].key)
+    restored.push(name)
+  }
+  if (dropped.length > 0) writePendingHandoffs(map)
+  logger.info({ restored, dropped }, 'context-guard: pending handoffs restored after a dashboard restart')
 }
 
 /**
@@ -885,6 +1060,7 @@ async function checkAgent(name: string, nowMs: number, mode: CheckMode = 'sweep'
   if (!cfg.enabled && !cfg.saturationRestart && !cfg.idleFlushEnabled && !cfg.dailyHandoffEnabled) {
     guardStates.delete(name)
     clearPendingResume(name)
+    syncPendingHandoff(name, INITIAL_GUARD_STATE, undefined)
     return
   }
 
@@ -1472,6 +1648,9 @@ export function startContextGuardRunner(): NodeJS.Timeout {
   // CGRESUME1021: before the first fast round, so a restart that ran just
   // before this dashboard started still gets its resume within ~20 s.
   restorePendingResumes(Date.now())
+  // Card f85c23e4: and an await-handoff whose restart was promised before the
+  // restart; the fast round below picks it up within ~20 s.
+  restorePendingHandoffs(Date.now())
   setTimeout(sweep, INITIAL_DELAY_MS)
   setInterval(fastRound, FAST_INTERVAL_MS).unref?.()
   return setInterval(sweep, INTERVAL_MS)
