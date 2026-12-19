@@ -65,15 +65,48 @@ a name neither zsh nor bash uses (man zshparam, bash, zshmodules) and not in the
 with PATH, HOME, LANG, LC_ALL, TMPDIR, USER, TERM only (a PATH of literal absolute folders) and an absolute command
 word. The cost, measured on 14 days of the fleet's Bash calls: 2309 of 118998 unique calls refused, main 107 (Viktor
 70648); the narrowing is backlog, planned / low.
-OPEN (NYITOTT, card 55a4090f, high; Klodel 71012 decision B on Viktor 71006), NOT a known limit. Round 13 goes in as
-an improvement in fail-open only (Viktor's fresh probe 6d2eaac6: round 12 36 fail-open, this head 13, 0 on this head
-only); overblock is worse (16 -> 34, the 18 new rows on card bd5032ed). All 13 are ALLOW on round 12 too. A read is
-seen only in the listed call forms, so these pass: an optional call "?.(" or a comment between the name and "(", a
-coderef or lambda call (perl $f->(p), &{...}(p), sub{...}->(p); ruby ->(p){}.(p)), a method chain after a constructor
-(IO::File->new(...)->getline); a copy with no call (perl -pe '' or print while <>, ruby -pe '', the shim as the
-argument); a stdin to stdout copy (cat of the shim into python3 -c code that writes stdin to stdout, then > a file).
-Direction (Viktor 71006; Kernel 71010, Klodel 71013): the signal is the shim path on the command line, not the form of
-the call: an interpreter and a shim path in one command is refused, the data commands of the allowlist excepted.
+NYITOTT after round 14 (OPEN, card 3a4cb03e; Klodel 71148 decision B on Viktor 71143: this head goes, it closes 28 of
+the 35 fail-open rows of main 6e2c1268 in Viktor's independent 188-case probe and adds none): 7 FAIL-OPEN rows stay
+open, each also fail-open on main. The gate judges a call by its literal arguments as written, not by what the call
+opens at run time: (1) a runner's cwd (cwd= / cwd: / Dir.chdir / os.chdir) turns a relative literal ("cat", "git")
+into a shim path (r14-call-py-runcwd, r14-call-js-runcwd); (2) an argument list written at run time (sys.argv[1:] =,
+ARGV[0] =, process.argv) feeds fileinput / ARGF / <> a shim with no call argument (r14-call-py-fileinput-argv,
+r14-call-rb-argf); (3) a binding by destructuring rename ({readFileSync: print}), alias import or getattr makes a
+reader of another name (r14-bind-js-keyword-print); (4) a path is matched before it is normalised (".", "..", a
+repeated "/"): /usr/lib/../bin/git is the shim (r14-argv-dotdot); and a tip, not counted, as its byte exactness is
+not measured: a here-string of a command substitution that reads a shim, into python, into a file
+(r14-stdin-herestring-sub). 4 overblocks of this head that main allows are open on the same card: the final fd target
+of a redirect (1>&2 2>x writes no stdout into x), a length / count sink (wc -c, php strlen) is no copy, php -r with no
+shim path is no read. Until 3a4cb03e closes them, these rows are NOT proven safe by this hook.
+Round 14 (card 55a4090f, Klodel 71013 plan A on Viktor 71006) closes the 13 rows round 13 left open (all ALLOW on
+round 12 too), by class on three axes, not by more call shapes. (1) Any call form: a call is found by its "(" (every
+"(" outside a string that does not group: r14_calls, so "?.(", a comment before the "(", perl $f->(p), &{...}(p),
+sub{...}->(p), ruby ->(p){}.(p), IO::File->new(...)); perl / ruby calls without "(" with a non-literal argument
+(r14_noparen_read: open my $h, "<", EXPR; File.binread EXPR) and members called without "(" (p.binread, $h->getline);
+and a method's receiver is an argument too (p.read_bytes(), (Path(a) / b).read_bytes(), Path(a).joinpath(b), five
+live fail-opens of round 13 found this round), a literal only when proven: a namespace never bound again, or a chain
+of literal-only calls whose literals spell no part of a shim path (r14_recv_literal); names that never read a file's
+bytes are an allowlist (R14_NONREAD); adjacent literals ("/u" "sr/bin/git") are a value built from parts. (2) A copy
+with no call: a shim among an interpreter's words after its code, or on its stdin through "<", is refused unless the
+code only reads and prints with its stdout on the terminal (perl / ruby -p / -n, <>, ARGF, @ARGV). (3) stdin to
+stdout: a source's raw bytes piped into an interpreter are refused when its stdout goes to a file, its code writes or
+runs, or no code is on the line. NOT MODELLED, as before: a script file run with a shim among its arguments (the
+script's own text is not read; it may name the shim itself). A name the code binds is a name like any other
+(r14_bound): a keyword, an allowlisted (R14_NONREAD) or a write-only name the code assigns, imports as, defines or
+sets as an attribute (my = open, write = open, P.upper = P.read_bytes, ruby def upcase; binread) is judged as a
+call. php / lua / swift / pwsh join the Tcl family (D): no sink word of theirs is known, so their code is refused
+when the hint or the switch is on. AppleScript reaches a file or runs one through any app's verbs (Finder / System
+Events / TextEdit open, launch, login items, duplicate, read POSIX file) and through raw codes («class psxf»), so a
+word list cannot hold it (11 probe forms passed on main 6e2c1268): under the hint it is proven only in a closed
+read-only grammar (r14_as_readonly: System Events process / window names, a notification, a quit, an "is running"
+test, a do shell script of one literal that (C) judges as shell). The perl timeout prefix (perl -e 'alarm N;
+exec @ARGV' CMD) also takes setpgrp(0,0) and $SIG{NAME} = "DEFAULT" / "IGNORE"; CMD is judged as the command.
+Measured on the round-14 head: the round-13 probe (Viktor's, 187 cases) 0 FAIL-OPEN and 35 OVERBLOCK (main 6e2c1268:
+13 and 34; the one new overblock is a copy whose code holds a /usr-like chain literal); the 14-day replay of the
+fleet's 163952 Bash calls, both modules on the same rows: 12 rows refused only by the head (a non-literal call's
+result written, a "bin" chain literal, heredoc code whose output is not known, swift under the hint, an AppleScript
+set, and one line piping into osascript whose other strings are read as its code), 3 only by main (System Events
+reads, allowed on purpose).
 CLOSED in round 12 (card d9e5f31f, PR 524, main faf86476, Viktor 70855 MEHET + HASH-OK): the round-11 OPEN classes
 (e1) a byte copy in interpreter code through read + write outside the call list and (e2) a run or link call without
 parentheses, on stdin or joined at run time, are read by class, not by a call list: (B) the read side, any call with a
@@ -694,8 +727,11 @@ PREFIX_OPTS = {
 # xargs(1) options that take an argument (BSD: -E -I -J -L -n -P -R -S -s; GNU: -a -d), and GNU long ones
 XARGS_ARG = set('EIJLnPRSsad')
 XARGS_LONG_ARG = {'arg-file', 'delimiter', 'eof', 'max-lines', 'max-args', 'max-procs', 'max-chars', 'process-slot-var'}
-# perl -e 'alarm N; exec @ARGV' (a timeout runner): the words after the code are the command, argv[0] unchanged
-PERL_EXEC_ARGV = re.compile(r'^\s*(?:alarm\s*\(?\s*\d+\s*\)?\s*;\s*)?exec\s*\(?\s*@ARGV\s*\)?\s*;?\s*$')
+# perl -e 'alarm N; exec @ARGV' (a timeout runner): the words after the code are the command, argv[0] unchanged;
+# round 14: also setpgrp(0,0) and $SIG{NAME} = "WORD" before it (no code of its own, no sub to name)
+PERL_EXEC_ARGV = re.compile(r'^\s*(?:(?:alarm\s*\(?\s*\d+\s*\)?|setpgrp\s*\(\s*\d*\s*,?\s*\d*\s*\)|'
+                            r'\$SIG\{\w+\}\s*=\s*["\'](?:DEFAULT|IGNORE)["\'])\s*;\s*)*'
+                            r'exec\s*\(?\s*@ARGV\s*\)?\s*;?\s*$')
 PREFIX_PLAIN = {'timeout', 'gtimeout', 'nohup', 'time', 'command', 'builtin', 'noglob', 'nocorrect', 'coproc',
                 'eval', 'stdbuf', 'unbuffer', 'chronic', 'then', 'else', 'elif', 'do', 'if', 'while', 'until', '!',
                 '{', '}', 'done', 'fi', 'esac', 'in', 'repeat'}
@@ -2026,6 +2062,15 @@ def flow_ok(later, ctx, raw):
                 return False
             continue
         if INTERP_RX.match(nm) and stdin_reader(' '.join(toks)) is None:
+            # round 14 (axis 3): a source's raw bytes on an interpreter's stdin are copied by any code
+            # (sys.stdout.write(sys.stdin.read()), perl -pe ''): refused when its stdout goes to a file, its code writes
+            # or runs, or no code is on the line (a script file); a later stage is judged on (raw stays)
+            if raw:
+                words_ = [plain(t) for t in toks[i + 1:] if not is_redir(t)]
+                code_at, glued_at, _ = interp_opts(nm, words_)
+                code = ' '.join(words_[k] for k in code_at if k < len(words_))
+                if outs or not (code_at or glued_at) or code_runs(code) or WRITE_ANY.search(QSTR.sub(' ', code)):
+                    return False
             continue  # a script file reading data on stdin (NOT MODELLED)
         if '/' in plain(word) and not INTERP_RX.match(nm) and not shim_prog(ctx, ctx.prog_path(word)):
             continue  # a script by its path (NOT MODELLED)
@@ -2284,7 +2329,10 @@ def _judge_simple(toks, ctx, depth, later=(), nested=0):
 
     # interpreters: the code arguments are judged as code; an escaped (unquoted) one too
     if INTERP_RX.match(name):
-        if CLOSED_GRAMMAR and (ctx.hint or ctx.switch) and re.match(r'^(?:tclsh|wish|expect)[\d.]*$', name):
+        if CLOSED_GRAMMAR and (ctx.hint or ctx.switch) and re.match(r'^(?:tclsh|wish|expect|php|lua|swift|pwsh)'
+                                                                     r'[\d.]*$', name):
+            # round 14 (card 55a4090f): php file_get_contents / file_put_contents, lua io.open, swift FileManager
+            # copied a shim on 6e2c1268 (rc 0: no sink word this reader knows); like Tcl, not modelled: refused
             # round 12 (D), card d9e5f31f: Tcl code (tclsh, wish, expect: a script file, -c, stdin) is not read by
             # this reader; its file copy / file link / exec / spawn run anything, so a Tcl run with the hint on is
             # not proven (Viktor 70690: expect -c 'spawn ..' is the same family)
@@ -2329,8 +2377,19 @@ def _judge_simple(toks, ctx, depth, later=(), nested=0):
         # options and their values ("sh -c" with no string: end is past the words)
         own |= {argi[k2] for k2 in range(min(end, len(argi))) if k2 not in code_at and k2 not in glued_at}
         codes = [plain(args[k2]) for k2 in code_at if k2 < len(args)] + [plain(args[k2])[2:] for k2 in glued_at]
-        if codes and not any(code_runs(c) or WRITE_ANY.search(QSTR.sub(' ', c)) or
-                             (READB_RX.search(c) and (outs or later)) for c in codes):
+        data_only = codes and not any(code_runs(c) or WRITE_ANY.search(QSTR.sub(' ', c)) or
+                                      (READB_RX.search(c) and (outs or later)) for c in codes)
+        # round 14 (card 55a4090f, axes 2 and 3, Viktor 71006): bytes reach the code without any call in it: a shim
+        # among the words after the code or the script (perl / ruby -p / -n, <>, ARGF, @ARGV, sys.argv) or on its
+        # stdin through "<". The signal is the shim path on the command line, not the code's shape: such a run is
+        # refused unless its code only reads and prints, and its stdout stays on the terminal. Code on the line only:
+        # a script file stays NOT MODELLED (its own text may name the shim), a shell's code is read as shell.
+        tail = [args[k2] for k2 in range(min(end, len(args)), len(args)) if k2 not in code_at and k2 not in glued_at]
+        if codes and not SHELL_RX.match(name) and \
+                any(trigger_word(ctx, t) for t in tail + ins) and \
+                not (data_only and not outs and not later):
+            return 'unproven', None
+        if data_only:
             own |= {argi[k2] for k2 in range(end, len(args))}  # code that only reads and prints: its argv is data
         if not code_at and not glued_at:
             if nested >= len(SUFFIX_CAP):
@@ -3169,9 +3228,41 @@ def r13_text_read_keeps_bytes(text, ctx=None):
     return False
 
 
+def r14_applescript(ctx):
+    """Is the code being judged AppleScript (osascript, every reader of it)?"""
+    lang = getattr(ctx, 'r12_lang', None) if ctx is not None else None
+    langs = {lang} if lang else (getattr(ctx, 'r12_langs', frozenset()) if ctx is not None else frozenset())
+    return bool(langs) and all(x == 'osascript' for x in langs)
+
+
+def r14_as_readonly(text):
+    """Round 14 (2): is this AppleScript proven to only read System Events process / window names or show a
+    notification? Outside its "..." strings only letters, digits, blanks, braces, commas and parentheses, every word in R14_AS_WORDS, and
+    every "application" names a literal in R14_AS_APPS; a quit-only tell, an "is running" test and a
+    do shell script of one literal (round 12 (C) judges its shell text) are blanked first. Curly quotes, chevrons and the continuation sign change how
+    AppleScript reads its strings, so they are refused anywhere in the text."""
+    if re.search('[\u201c\u201d\u00ab\u00bb\u00ac]', text):
+        return False
+    for rx in (QUIT_RX, RUNNING_RX, R14_AS_DOSHELL):  # proven forms; a do shell script literal is shell (C) judges
+        text = rx.sub(lambda m: ' ' * len(m.group(0)), text)
+    outside = R14_AS_STR.sub(lambda m: ' ' * len(m.group(0)), text)  # the same length: positions line up
+    if re.search(r'[^A-Za-z0-9 \t\n{},()]', outside):  # ( ) only group: every word is a read-only one
+        return False
+    if any(w.lower() not in R14_AS_WORDS for w in re.findall(r'[A-Za-z]\w*', outside)):  # 1st, x1: words
+        return False
+    for m in re.finditer(r'(?i)\bapplication\b', outside):
+        rest = text[m.end():]
+        lit = R14_AS_STR.match(text, m.end() + len(rest) - len(rest.lstrip(' \t')))
+        if not lit or lit.group(0)[1:-1] not in R14_AS_APPS:
+            return False
+    return True
+
+
 def code_has_sink(text, ctx=None):
-    """code_runs, or a read of a file as bytes (a copy needs one), or a text read that may keep them (round 13)."""
-    return bool(READB_RX.search(text)) or code_runs(text) or r13_text_read_keeps_bytes(text, ctx)
+    """code_runs, or a read of a file as bytes (a copy needs one), or a text read that may keep them (round 13), or
+    AppleScript outside the read-only grammar (round 14)."""
+    return bool(READB_RX.search(text)) or code_runs(text) or r13_text_read_keeps_bytes(text, ctx) or \
+        (r14_applescript(ctx) and not r14_as_readonly(text))
 
 
 def _code_judge(text, ctx, depth):
@@ -3662,27 +3753,319 @@ R12V_KEYWORDS = {'if', 'elif', 'while', 'for', 'foreach', 'switch', 'catch', 're
 R12V_WRITE_ONLY = {'write_text', 'write_bytes', 'writeFileSync', 'appendFileSync', 'mkdir', 'makedirs', 'write'}
 
 
+# round 14 (card 55a4090f, axis 1): a call is found by its "(", not by the shape in front of it. Round 13's
+# R12V_CALL knew "name(", "a.b(", ")(" and "](" and missed "?.(", a comment before the "(", a coderef "&{..}(" /
+# "$f->(", "sub {..}->(", a lambda ".(" and a keyword name as a member ("->new("). Now every "(" outside a string is a
+# call unless what stands before it (whitespace skipped, and in a second reading comments skipped too: a "(" is a
+# call if either reading says so) is an operator, the text's start, a string's end, or a keyword that is not a member.
+R14_KEYWORDS = R12V_KEYWORDS | {'async', 'not', 'q', 'qq', 'qw', 'qr', 'm', 's', 'tr', 'y', 'elsif', 'when', 'case',
+                                'then', 'or', 'xor', 'eq', 'ne', 'lt', 'gt', 'le', 'ge', 'cmp', 'x', 'of', 'instanceof',
+                                'void', 'delete', 'from', 'import', 'export', 'const', 'let', 'var', 'is'}
+R14_COMMENT = re.compile(r'/\*.*?\*/|(?://|#)[^\n]*', re.S)
+
+
+# Round 14, the receiver (axis 1): a method's receiver is an argument too (self), so "p.read_bytes()",
+# "(Path(a) / b).read_bytes()", "Path(a).joinpath(b).read_bytes()" and ruby "(Pathname.new(a) + b).binread" read a
+# value built at run time (live fail-opens, measured on 6e2c1268: rc 0). A member call reads unless its receiver is a
+# literal (a string, a number) or its name is in R14_NONREAD: names that never read a file's bytes, whatever they are
+# given (an allowlist: an unknown name reads). Python / ruby / C adjacent literals ("/u" "sr/bin/git") are one value
+# built from parts: not a literal (r14_nonlit).
+R14_NONREAD = frozenset((
+    'upper lower strip lstrip rstrip split rsplit splitlines join replace startswith endswith format format_map encode '
+    'decode find rfind index rindex count isdigit isalpha isalnum isspace isupper islower zfill ljust rjust center '
+    'partition rpartition title capitalize casefold expandtabs removeprefix removesuffix append extend insert pop remove '
+    'sort sorted reverse keys values items get setdefault update add discard clear dumps loads dump search match '
+    'fullmatch findall finditer sub subn compile group groups groupdict span start end exists isfile isdir islink '
+    'basename dirname abspath normpath expanduser splitext getsize getmtime relpath listdir getcwd getenv getpid stat '
+    'lstat time sleep strftime strptime now today isoformat timestamp fromtimestamp utcnow flush exit log error warn '
+    'info debug stringify parse toString toFixed toISOString map filter forEach reduce slice substring substr includes '
+    'indexOf lastIndexOf push shift unshift concat trim trimStart trimEnd padStart padEnd entries assign isArray then '
+    'catch finally each each_with_index select reject to_s to_i to_f to_a to_h to_sym inspect chomp chop downcase upcase '
+    'gsub size length empty include key fetch first last min max sum round floor ceil abs hex sprintf printf print '
+    'puts say write writelines write_text write_bytes writeFileSync appendFileSync writeFile appendFile binwrite '
+    'syswrite mkdir makedirs mkdir_p mkdirSync chmod is_file is_dir is_symlink with_suffix with_name '
+    'as_posix wait communicate kill terminate close fileno isatty'
+).split())
+
+
+def r14_nonlit(args):
+    """A call's argument text holds a value that is not a literal (round 12's test, plus adjacent literals)."""
+    marked = STR_ANY.sub('\x07', args)
+    if re.search('\x07\\s*\x07', marked):
+        return True  # "/u" "sr/bin/git": one string from parts
+    return bool(CODE_ARG_OK.sub('', marked.replace('\x07', '')).strip())
+
+
+# A receiver counts as a literal only when this proves it (else it is a value built at run time, like a name argument):
+# (a) a namespace: an imported module or a class constant whose name the code never binds again (every use is a member
+#     access, the rest are import / require lines; and no globals() / setattr / sys.modules style rebinding at all);
+# (b) a chain of calls and members with literal arguments only, no operator, whose literals spell no part of a shim
+#     path (no "usr", "libexec", "bin/", glob character, "..", "~" or backslash escape): "open('notes.txt').read()".
+R14_REBIND_ANY = re.compile(r'\b(?:globals|locals|vars|setattr|delattr|__import__|importlib|instance_variable_set|'
+                            r'const_set|define_method|defineProperty|globalThis|__dict__|__builtins__|builtins|modules)\b|'
+                            r'(?<![\w$@%])\*[A-Za-z_]\w*\s*=')
+R14_CHAIN_HINT = re.compile(r'(?i)usr|libexec|bin/|[*?\[\]~\\]|\.\.')
+
+
+@functools.lru_cache(maxsize=4096)
+def r14_bound(name, text):
+    """Does the code bind this name (so it is not the keyword or the method a list names)? An assignment (=, +=, :=, an
+    attribute: X.name = ..), a def / function / sub / class / alias, an import or "as", a loop or lambda variable, a
+    parameter, a destructuring, a perl typeglob; and any setattr / globals() style rebinding at all (R14_REBIND_ANY).
+    Round 14: "my = open; my(p)", "print = open", "P.upper = P.read_bytes" (live fail-opens on 6e2c1268)."""
+    if R14_REBIND_ANY.search(text) or re.search(r'\bprototype\b|\balias(?:_method)?\b|\bundef\b', text):
+        return True
+    n = re.escape(name)
+    return bool(re.search(
+        r'(?<![\w$@%])' + n + r'\s*(?:[-+*/%&|^@]|//|\*\*|<<|>>|:|\|\||&&|\?\?)?=(?![=~>])'
+        r'|\b(?:def|function|sub|class|module|as|import|let|const|var|my|our|local|for|foreach|lambda|global|nonlocal)'
+        r'\b[^\n;:=]*?(?<![\w$@%.])' + n + r'(?![\w$])'
+        r'|(?<![\w$@%.])' + n + r'\s*(?:,[^\n=;]*)?\)\s*(?:=>|\{)'
+        r'|(?:\(|,)\s*\*{0,2}' + n + r'\s*(?:[,)=:]|$)'
+        r'|(?<![\w$@%.])' + n + r'\s*,[^\n;=]*=(?!=)|,\s*' + n + r'\s*[\])]?\s*=(?!=)'
+        r'|\b' + n + r'\s*:(?!:)\s*(?:function\b|\(|[A-Za-z_$][\w$.]*\s*[,}])'
+        r'|[.:]\s*' + n + r'\s*(?:[-+*/%&|^]|//|\*\*)?=(?![=~>])'
+        r'|\*' + n + r'\s*=', text))
+
+
+def r14_ns_ok(name, text, in_str):
+    """(a): name is a namespace the code never binds again."""
+    if not re.match(r'^[A-Za-z_]\w*$', name) or R14_REBIND_ANY.search(text):
+        return False
+    for m in re.finditer(r'(?<![\w$@%&.])' + name + r'(?![\w$])', text):
+        k = m.start()
+        if in_str(k):
+            continue
+        if text[max(0, k - 2):k] in ('->', '::') or text[max(0, k - 1):k] == '.':
+            continue  # someone else's member of that name
+        line_start = text.rfind('\n', 0, k) + 1
+        if re.match(r'^\s*(?:import|from)\s[^=()]*$', text[line_start:k].split(';')[-1]):
+            continue  # in a python import statement (the statement holding this use, not the line's first)
+        if re.match(r'\s*=\s*require\s*\(\s*' + STR1 + r'\s*\)', text[m.end():]) and \
+                re.search(r'(?:const|let|var)\s+$', text[max(0, k - 8):k]):
+            continue  # const fs = require("fs")
+        if re.search(r'\bimport\s+(?:\*\s+as\s+)?$', text[max(0, k - 16):k]) and \
+                re.match(r'\s+from\s+' + STR1, text[m.end():]):
+            continue  # import fs from "fs"
+        after = re.match(r'\s*(?:\.|->|::)\s*\w+((?:\s*(?:\.|->|::)\s*\w+|\s*\[[^\]\n]*\])*)\s*(.?)(.?)', text[m.end():])
+        if not after:
+            return False
+        if after.group(2) == '=' and after.group(3) not in ('=', '~', '>'):
+            return False  # os.environ = ..., os.x = ...
+        if after.group(2) in '+-*/%&|^' and after.group(2) and after.group(3) == '=':
+            return False  # os.x += ...
+    return True
+
+
+def r14_recv_literal(text, q, in_str):
+    """Is the receiver ending at q (the last character before ".", "->" or "::") a literal (see above)?"""
+    if q < 0:
+        return False
+    if in_str(q) or text[q].isdigit():
+        return True
+    j = q
+    while j >= 0:
+        c = text[j]
+        if in_str(j):
+            j -= 1
+            continue
+        if c in ')]':
+            depth, j = 1, j - 1
+            while j >= 0 and depth:
+                if not in_str(j):
+                    if text[j] in ')]':
+                        depth += 1
+                    elif text[j] in '([':
+                        depth -= 1
+                j -= 1
+            if depth:
+                return False
+            continue
+        if c == '_' or c.isalnum():
+            j -= 1
+            continue
+        if c in '$@%&':
+            j -= 1
+            break  # a sigil starts the receiver ($h, &$f): "a&b" is an operator, its receiver is "&b"
+        if c == '.':
+            j -= 1
+            continue
+        if c in ' \t':  # a space only around a member operator ("a . b", "x\n  .y"): else the receiver ends here
+            jj = j
+            while jj >= 0 and text[jj] in ' \t':
+                jj -= 1
+            if (jj >= 0 and text[jj] in '.>:') or text[j + 1:j + 2] in ('.', '-', ':'):
+                j = jj
+                continue
+            break
+        if c in '>:' and j > 0 and text[j - 1] in '-:':
+            j -= 2
+            continue
+        break
+    recv = text[j + 1:q + 1].strip()
+    if not recv:
+        return False
+    lits = [m.group(0)[1:-1] for m in STR_ANY.finditer(recv)]
+    if any(R14_CHAIN_HINT.search(x) for x in lits + [''.join(lits), '/'.join(lits)]):
+        return False
+    bare = STR_ANY.sub('\x07', recv)
+    if re.search('\x07\\s*\x07', bare):
+        return False
+    for m in re.finditer(r'[(\[]', bare):
+        args = call_args(bare, m.start() + 1)
+        if args is None or CODE_ARG_OK.sub('', args.replace('\x07', '')).strip():
+            return False  # a call, a group or an index in the chain with a value that is not a literal
+    head = re.match(r'\s*([$@%&]?)([A-Za-z_]\w*)\s*(\(?)', bare)
+    if not head:
+        return False  # the walk above stops at any operator; a group's, a call's or an index's text is checked above
+    if head.group(1):
+        return False  # a perl / php variable ($h->getline)
+    if head.group(3):
+        return True  # starts with a call of literals: Path("/tmp/a"), open('notes.txt'), require('fs')
+    return r14_ns_ok(head.group(2), text, in_str)
+
+
+def r14_call_paren(text, k, masked, in_str):
+    """Is the "(" at k a call? Returns (call, name, receiver): receiver is True for a member call on a receiver that is
+    not a literal (a name, a call's result, a group, an item)."""
+    for t in (text, masked):
+        j = k - 1
+        while j >= 0 and t[j] in ' \t\r\n':
+            j -= 1
+        if j < 0:
+            continue
+        c = t[j]
+        if c in ')]}':
+            return True, '', False
+        if c == '.' or (c == '>' and j > 0 and t[j - 1] == '-'):
+            return True, '', False  # "?.(", ruby ".(", perl / php "->(": a call of the value before it
+        if c in '?!' and j > 0 and (t[j - 1] == '_' or t[j - 1].isalnum()):
+            j -= 1  # ruby "exist?(", "sub!(": the name ends in ? or !
+            c = t[j]
+        if c == '_' or c == '$' or c.isalnum():
+            e = j + 1
+            while j >= 0 and (t[j] == '_' or t[j] == '$' or t[j].isalnum()):
+                j -= 1
+            name = t[j + 1:e].lstrip('$')
+            p = j
+            while p >= 0 and t[p] in ' \t':
+                p -= 1
+            dot = p >= 0 and (t[p] == '.' or t[max(0, p - 1):p + 1] in ('->', '::'))
+            member = dot or (p >= 0 and t[p] in '$&')
+            if not member and (not name or name[0].isdigit() or
+                               (name in R14_KEYWORDS and not r14_bound(name, text))):
+                continue
+            if t[j + 1] == '$' and re.search(r'\b(?:my|our|local|state|for|foreach)\s*$', t[max(0, j - 12):j + 1]):
+                continue  # perl "foreach my $x (LIST)": the loop's list
+            if not member and re.search(r'\b(?:def|function|sub|class)\s+$', t[max(0, j - 12):j + 1]):
+                return False, '', False  # a definition's parameter list
+            recv = member and not dot  # "$f(", "&$f(": a call through a variable
+            if dot:
+                q = p - (1 if t[p] == '.' else 2)
+                while q >= 0 and t[q] in ' \t\r\n':
+                    q -= 1
+                recv = not r14_recv_literal(text, q, in_str)
+            return True, name, recv
+    return False, '', False
+
+
+def r14_calls(text, in_str):
+    """(name, args or None, receiver) for every "(" in the code that may be a call (round 14)."""
+    masked = R14_COMMENT.sub(lambda m: ' ' * len(m.group(0)), text)
+    k = text.find('(')
+    while k >= 0:
+        if not in_str(k):
+            call, name, recv = r14_call_paren(text, k, masked, in_str)
+            if call:
+                yield name, call_args(text, k + 1), recv
+        k = text.find('(', k + 1)
+
+
 def r12_byte_read_unknown(text, in_str):
     """(B), Viktor 70690: a read is any call with a non-literal argument (or one that does not close), except a
-    write-only call (R12V_WRITE_ONLY, open in a w / a / x mode). Keywords and definitions are not calls."""
-    for m in R12V_CALL.finditer(text):
-        if in_str(m.start()):
-            continue
-        name = m.group(2) or ''
-        pre = text[max(0, m.start() - 6):m.start()]
-        if name in R12V_KEYWORDS or re.search(r'\b(?:def|function|sub|class)\s*$', pre):
-            continue
-        args = call_args(text, m.end())
+    write-only call (R12V_WRITE_ONLY, open in a w / a / x mode). Keywords and definitions are not calls; a call is
+    any "(" that does not group (r14_calls, round 14)."""
+    for name, args, recv in r14_calls(text, in_str):
         if args is None:
             return True
-        if name in R12V_WRITE_ONLY:
+        if name in R12V_WRITE_ONLY and not r14_bound(name, text):
             continue
         if name == 'open':
             parts = top_args(args)
-            mode = ''.join(x for x in parts[1:2] if R12_LIT.match(x)).strip('\'" ')
+            mode = ''.join(x for x in parts[0 if recv else 1:][:1] if R12_LIT.match(x)).strip('\'" ')
             if mode and re.match(r'^[wax]', mode) or mode.startswith(('>', '+>')):
                 continue
-        if CODE_ARG_OK.sub('', STR_ANY.sub('', args)).strip():
+        if r14_nonlit(args) or (recv and (name not in R14_NONREAD or r14_bound(name, text))):
+            return True
+    return False
+
+
+# round 14 (axis 1, the languages that call without "("): perl / ruby (and code whose language is not known) read
+# with "open my $h, '<', EXPR", "File.binread EXPR", "IO.read EXPR": a name followed by a space and an argument. Any
+# such name (a member too: File.binread, IO::File->new) whose arguments up to the statement's end hold a value that is
+# not a literal is a read, like a "(" call (r12_byte_read_unknown); keywords and print-like words are not.
+# perl -e 'alarm N; exec @ARGV' CMD (also setpgrp(0,0), $SIG{..} = "DEFAULT") is a timeout prefix: skip_prefix
+# (PERL_EXEC_ARGV) judges CMD as a command
+# (2) AppleScript can reach a file or run one through any app's verbs (Finder / System Events / TextEdit open, launch,
+# login items, Finder duplicate, read POSIX file) and through raw codes («class psxf», «event ...») that no word list
+# sees: a word list is a call list (round 14 found five of these open on main 6e2c1268 and on the round-14 head).
+# So with the hint on AppleScript is proven only in a closed read-only grammar (r14_as_readonly): the fleet's own
+# use in 14 days was System Events process / window names and a notification.
+R14_AS_WORDS = frozenset(('tell', 'application', 'process', 'processes', 'to', 'get', 'name', 'names', 'of', 'every',
+                          'whose', 'is', 'visible', 'frontmost', 'or', 'and', 'not', 'true', 'false', 'window',
+                          'windows', 'position', 'size', 'display', 'notification', 'with', 'title', 'subtitle',
+                          'count', 'return', 'end', 'id', 'the', 'contains', 'unix', 'background', 'only', 'bundle',
+                          'identifier', 'if', 'then', 'else', 'exists', 'as', 'text', 'string', 'list', 'integer',
+                          'number'))
+R14_AS_APPS = frozenset(('System Events',))
+R14_AS_STR = re.compile(r'"(?:\\.|[^"\\\n])*"')
+R14_AS_DOSHELL = re.compile(r'(?i)\bdo\s+shell\s+script\s+"(?:\\.|[^"\\\n])*"')
+
+
+R14_NOPAREN = re.compile(r'(?<![\w$@%&])((?:[A-Za-z_]\w*\s*(?:\.|::|->)\s*)*)([A-Za-z_]\w*)[ \t]+'
+                         r'(?=[\w$@%"\'\\\[&:*<])')
+R14_NOPAREN_SKIP = R14_KEYWORDS | {'print', 'printf', 'say', 'puts', 'p', 'pp', 'die', 'warn', 'exit', 'next', 'last',
+                                   'redo', 'defined', 'undef', 'use', 'no', 'require', 'require_relative', 'package',
+                                   'module', 'begin', 'end', 'rescue', 'ensure', 'yield', 'proc', 'then', 'BEGIN', 'END',
+                                   'local', 'scalar', 'ref', 'wantarray', 'binmode', 'close', 'chomp', 'chop', 'lc', 'uc',
+                                   'length', 'exists', 'keys', 'values', 'each', 'sort', 'reverse', 'join', 'split',
+                                   'map', 'grep', 'push', 'pop', 'shift', 'unshift', 'int', 'abs', 'sprintf', 'attr_reader',
+                                   'attr_accessor', 'include', 'extend', 'raise', 'loop', 'alias', 'super'}
+
+
+R14_MEMBER_NOPAREN = re.compile(r'(?:\.|->)\s*([A-Za-z_]\w*[?!]?)(?!\s*\()(?!\s*=[^=~>])')
+
+
+def r14_noparen_read(text, in_str):
+    """A paren-free call with a non-literal argument (round 14, axis 1): see R14_NOPAREN. And a member called without
+    "(" (ruby "p.binread", perl "$h->getline") on a receiver that is not a literal, unless its name is in R14_NONREAD."""
+    for m in R14_MEMBER_NOPAREN.finditer(text):
+        nm = m.group(1).rstrip('?!')
+        if in_str(m.start()) or (nm in R14_NONREAD and not r14_bound(nm, text)):
+            continue
+        q = m.start() - 1
+        while q >= 0 and text[q] in ' \t\r\n':
+            q -= 1
+        if r14_recv_literal(text, q, in_str):
+            continue  # "abc".size, File.basename, a literal chain
+        return True
+    for m in R14_NOPAREN.finditer(text):
+        if in_str(m.start(2)):
+            continue
+        if not m.group(1) and m.group(2) in R14_NOPAREN_SKIP and not r14_bound(m.group(2), text):
+            continue
+        if not m.group(1) and re.fullmatch(R12_NAMES, m.group(2)):
+            continue  # a run / link name: the round-12 rule (R12_NOPAREN) judges it, "exec @ARGV" prefix included
+        if re.search(r'\b(?:def|sub|function|class|module)\s+$', text[max(0, m.start() - 10):m.start()]):
+            continue
+        rest = text[m.end():m.end() + 8192]
+        end = re.search(r'[;\n{}]|\s(?:or|and|if|unless|while|until|do)\b|\|\||&&', rest)
+        stmt = rest[:end.start() if end else len(rest)]
+        parts = top_args(stmt)
+        if m.group(2) == 'open' and len(parts) > 1 and R12_LIT.match(parts[1]) and \
+                parts[1].strip('\'" ').startswith(('>', '+>')):
+            continue  # perl open for writing (">", ">>", "+>" truncates): reads no file
+        if r12_interp(stmt) or r14_nonlit(stmt.replace('=>', ',')):
             return True
     return False
 
@@ -3774,6 +4157,14 @@ def code_r12_check(text, in_str, ctx):
     lang = getattr(ctx, 'r12_lang', None)
     langs = {lang} if lang else getattr(ctx, 'r12_langs', frozenset())
     paren_free = not langs or not all(R12_NOPAREN_FREE.match(x) for x in langs)  # False: python3 / node code only
+    if paren_free and r14_applescript(ctx) and not re.match(r'(?is)\s*(?:ObjC|//|var|const|let|function|\(|Application)', text) \
+            and not r14_as_readonly(text):
+        return 'unproven'  # (2) AppleScript outside the read-only grammar (r14_as_readonly)
+    if paren_free and not r14_applescript(ctx) and r14_noparen_read(text, in_str) and (getattr(ctx, 'r12_stdout', True) or
+                                                          WRITE_ANY.search(QSTR.sub(' ', text)) or
+                                                          R12_WRITE.search(text)):
+        ctx.r12_read_hit = True
+        return 'unproven'
     if paren_free:
         for m in R12_NOPAREN.finditer(text):
             if in_str(m.start(2)):

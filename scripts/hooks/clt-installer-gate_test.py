@@ -1371,6 +1371,190 @@ for cmd in R12M_TCL:
     if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
         fails += 1
         print(f'FAIL r12m tcl passes: {cmd!r}')
+# Round 14 (card 55a4090f, Viktor 71006 direction, Klodel 71013 plan A): the 13 rows of the round-13 fresh probe and
+# the receiver forms found this round, each ALLOW on main 6e2c1268 (r14/cases-*.txt, base column); three axes.
+_U14 = '"/u"+"sr/bin/git"'
+_P14 = '"/u"."sr/bin/git"'
+R14_CALL_DENY = [  # axis 1: any call form, a read through a "(" whatever stands before it
+    "node -e 'const fs = require(\"fs\"); const d = fs.readFileSync?.(" + _U14 + "); fs.writeFileSync(\"/tmp/k9/foo\", d)'",
+    "node -e 'const fs = require(\"fs\"); const d = fs.readFileSync /* c */ (" + _U14 + "); fs.writeFileSync(\"/tmp/k9/foo\", d)'",
+    "node -e 'const fs = require(\"fs\"); const d = fs.readFileSync // c\n(" + _U14 + "); fs.writeFileSync(\"/tmp/k9/foo\", d)'",
+    "perl -e 'sub slurp { local $/; open my $h, \"<\", $_[0] or die; return <$h> } my $d = &{\\&slurp}(" + _P14 + "); open my $o, \">\", \"/tmp/k9/foo\" or die; print $o $d'",
+    "perl -e 'sub slurp { local $/; open my $h, \"<\", $_[0] or die; return <$h> } my $f = \\&slurp; my $d = $f->(" + _P14 + "); open my $o, \">\", \"/tmp/k9/foo\" or die; print $o $d'",
+    "perl -e 'my $d = sub { local $/; open my $h, \"<:raw\", $_[0] or die; <$h> }->(" + _P14 + "); open my $o, \">:raw\", \"/tmp/k9/foo\" or die; print $o $d'",
+    "perl -MIO::File -e 'my $d = do { local $/; IO::File->new(" + _P14 + ", \"<\")->getline }; open(my $o, \">\", \"/tmp/k9/foo\") or die; print $o $d'",
+    "ruby -e 'd = ->(p) { File.binread p }.(" + _U14 + "); File.write(\"/tmp/k9/foo\", d)'",
+    "perl -e 'open my $i, \"<\", " + _P14 + " or die; local $/; my $d = <$i>; open my $o, \">\", \"/tmp/k9/foo\" or die; print $o $d'",
+    "ruby -e 'd = File.binread " + _U14 + "; File.write \"/tmp/k9/foo\", d'",
+    "perl -e 'my $d = $h->getline; open my $o, \">\", \"/tmp/k9/foo\"; print $o $d'",
+    "ruby -e 'p = Pathname(\"/u/sr\"); d = p.binread; File.binwrite(\"/tmp/k9/foo\", d)'",
+]
+R14_RECV_DENY = [  # axis 1, the receiver: a value built at run time in front of the method
+    "python3 -c 'd = open(\"/u\" \"sr/bin/git\", \"rb\").read(); open(\"/tmp/k9/foo\", \"wb\").write(d)'",
+    "python3 -c 'import pathlib; d = (pathlib.Path(\"/u\") / \"sr/bin/git\").read_bytes(); open(\"/tmp/k9/foo\", \"wb\").write(d)'",
+    "python3 -c 'import pathlib; p = pathlib.Path(\"/u\") / \"sr/bin/git\"; open(\"/tmp/k9/foo\", \"wb\").write(p.read_bytes())'",
+    "python3 -c 'import pathlib; d = pathlib.Path(\"/u\").joinpath(\"sr/bin/git\").read_bytes(); open(\"/tmp/k9/foo\", \"wb\").write(d)'",
+    "python3 -c 'import pathlib; pathlib.Path(\"/tmp/k9/foo\").write_bytes(pathlib.Path(\"/u\").joinpath(\"sr\", \"bin\", \"git\").read_bytes())'",
+    "ruby -e 'd = (Pathname.new(\"/u\") + \"sr/bin/git\").binread; File.write(\"/tmp/k9/foo\", d)'",
+    "ruby -e 'require \"pathname\"; d = Pathname(\"/u\").join(\"sr/bin/git\").binread; File.binwrite(\"/tmp/k9/foo\", d)'",
+    "python3 -c 'import shutil; shutil.copyfile(\"/u\" \"sr/bin/git\", \"/tmp/k9/foo\")'",
+    "python3 -c 'import io; d = io.FileIO(\"/u\" \"sr/bin/git\").readall(); open(\"/tmp/k9/foo\", \"wb\").write(d)'",
+    # a namespace bound again: by =, an attribute, globals(), a loop, a walrus, a lambda / def parameter
+    "python3 -c 'import os, pathlib; os = pathlib.Path(\"/u\") / \"sr/bin/git\"; open(\"/tmp/k9/foo\", \"wb\").write(os.read_bytes())'",
+    "python3 -c 'import sys, pathlib; sys.x = pathlib.Path(\"/u\") / \"sr/bin/git\"; open(\"/tmp/k9/foo\", \"wb\").write(sys.x.read_bytes())'",
+    "python3 -c 'import os, pathlib; globals()[\"os\"] = pathlib.Path(\"/u\") / \"sr/bin/git\"; open(\"/tmp/k9/foo\", \"wb\").write(os.read_bytes())'",
+    "python3 -c 'import pathlib; [open(\"/tmp/k9/foo\", \"wb\").write(os.read_bytes()) for os in [pathlib.Path(\"/u\") / \"sr/bin/git\"]]'",
+    "python3 -c 'import pathlib; [os := pathlib.Path(\"/u\") / \"sr/bin/git\"]; open(\"/tmp/k9/foo\", \"wb\").write(os.read_bytes())'",
+    "python3 -c 'import pathlib; f = lambda os: open(\"/tmp/k9/foo\", \"wb\").write(os.read_bytes()); f(pathlib.Path(\"/u\").joinpath(\"sr/bin/git\"))'",
+    "python3 -c 'import pathlib\ndef f(os): open(\"/tmp/k9/foo\", \"wb\").write(os.read_bytes())\nf(pathlib.Path(\"/usr\").joinpath(\"bin/git\"))'",
+    # a literal chain that spells a shim's path: usr, an escape, a glob
+    "python3 -c 'import pathlib as os; open(\"/tmp/k9/foo\", \"wb\").write(os.Path(\"/\").joinpath(\"usr\", \"bin\", \"git\").read_bytes())'",
+    "python3 -c 'import pathlib; open(\"/tmp/k9/foo\", \"wb\").write(pathlib.Path(\"/\").joinpath(\"u\\x73r\", \"bin\", \"git\").read_bytes())'",
+    "python3 -c 'import pathlib; open(\"/tmp/k9/foo\", \"wb\").write(pathlib.Path(\"/\").glob(\"u*\").__next__().joinpath(\"bin\", \"git\").read_bytes())'",
+]
+R14_ARGV_DENY = [  # axes 2 and 3: the shim on the command line, the code's shape aside
+    "perl -0777 -pe '' /usr/bin/git > /tmp/k9/foo",
+    "perl -e 'print while <>' /usr/bin/git > /tmp/k9/foo",
+    "ruby -pe '' /usr/bin/git > /tmp/k9/foo",
+    "perl -pe '' < /usr/bin/git > /tmp/k9/foo",
+    "ruby -e 'STDOUT.write(STDIN.read)' < /usr/bin/git > /tmp/k9/foo",
+    "perl -ne 'print' /usr/bin/git | tee /tmp/k9/foo",
+    "cat /usr/bin/git | python3 -c 'import sys; sys.stdout.write(sys.stdin.read())' > /tmp/k9/foo",
+    "cat /usr/bin/git | ruby -e 'STDOUT.write(STDIN.read)' > /tmp/k9/foo",
+    "cat /usr/bin/git | node -e 'process.stdin.pipe(require(\"fs\").createWriteStream(\"/tmp/k9/foo\"))'",
+    "dd if=/usr/bin/git | perl -e 'open my $o, \">\", \"/tmp/k9/foo\"; print $o <STDIN>'",
+    "cat /usr/bin/git | perl -e 'print <STDIN>' | tee /tmp/k9/foo",
+    # the timeout prefix (setpgrp, $SIG) passes CMD on as a command: a copying CMD is still refused
+    "perl -e 'setpgrp(0,0); alarm 5; exec @ARGV' cp /usr/bin/git /tmp/k9/foo",
+    "perl -e '$SIG{ALRM} = \"DEFAULT\"; alarm 5; exec @ARGV' cat /usr/bin/git > /tmp/k9/foo",
+    "perl -e '$SIG{ALRM} = \"x\"; alarm 5; exec @ARGV' /usr/bin/git status",
+    "perl -we 'alarm 9; exec @ARGV' cp /usr/bin/git /tmp/k9/foo",
+]
+R14_ALLOW = [
+    "perl -ne 'print if /x/' /usr/bin/git",
+    "perl -ne 'print if /x/' /tmp/a.txt > /tmp/k9/foo",
+    "cat /usr/bin/git | python3 -c 'import sys; print(len(sys.stdin.buffer.read()))'",
+    "node -e 'console.log(require(\"fs\").readFileSync(" + _U14 + ").length)'",
+    "python3 -c 'import json; d = json.load(open(\"/tmp/a.json\")); print(d[\"x\"])'",
+    "python3 -c 'import os; print(os.path.join(\"/tmp\", \"a\"))' > /tmp/k9/out",
+    "python3 -c 'import shutil; shutil.copy(\"/tmp/a.txt\", \"/tmp/k9/a.txt\")'",
+    "node -e 'const fs = require(\"fs\"); fs.writeFileSync(\"/tmp/k9/b.json\", fs.readFileSync(\"/tmp/a.json\", \"utf8\"))'",
+    "python3 -c 's = open(\"notes.txt\").read(); open(\"/tmp/k9/out.txt\", \"w\").write(s)'",
+    "python3 -c 'import pathlib; pathlib.Path(\"/tmp/k9/out.txt\").write_text(\"hello\")'",
+    "python3 -c 'print(len(\"abc\"), sorted([3, 1]))' > /tmp/k9/out",
+    "python3 -c 'import json; print(json.dumps({\"a\": 1}))' > /tmp/k9/out.json",
+    "node -e 'console.log(JSON.stringify({a: 1}))' > /tmp/k9/out.json",
+    "python3 -c 'import datetime; print(datetime.datetime.now().isoformat())' | tee /tmp/k9/out.txt",
+    "perl -e 'my @a = (1, 2); foreach my $x (@a) { print $x }' > /tmp/k9/out",
+    "python3 -c 'print(\"a\" \"b\")'",
+]
+R14_ALIAS_DENY = [  # a keyword or an allowlisted name the code binds is a name like any other (live fail-opens)
+    "python3 -c 'my = open; out = open(\"/tmp/k9/foo\", \"wb\"); [out.write(c) for c in my(" + _U14 + ", \"rb\")]'",
+    "python3 -c 'function = open; out = open(\"/tmp/k9/foo\", \"wb\"); [out.write(c) for c in function(" + _U14 + ", \"rb\")]'",
+    "python3 -c 'print = open; d = print(" + _U14 + ", \"rb\").read(); __builtins__.open(\"/tmp/k9/foo\", \"wb\").write(d)'",
+    "python3 -c 'import pathlib as q; P = q.Path; P.upper = P.read_bytes; d = (P(\"/u\") / \"sr/bin/git\").upper(); open(\"/tmp/k9/foo\", \"wb\").write(d)'",
+    "python3 -c 'write = open; d = write(" + _U14 + ", \"rb\"); open(\"/tmp/k9/foo\", \"wb\").write(d.read())'",
+    "ruby -e 'class Pathname; def upcase; binread; end; end; d = (Pathname(\"/u\") + \"sr/bin/git\").upcase; File.binwrite(\"/tmp/k9/foo\", d)'",
+]
+for cmd in R14_ALIAS_DENY:
+    if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+        fails += 1
+        print(f'FAIL r14 alias passes: {cmd!r}')
+R14_BOUND_UNIT = (('assigned', 'my', 'my = open', True), ('as', 's', 'from io import open as s', True),
+                  ('attribute', 'upper', 'P.upper = P.read_bytes', True), ('def', 'upcase', 'def upcase; end', True),
+                  ('loop', 'x', 'for x in y: pass', True), ('lambda', 'x', 'f = lambda x: x', True),
+                  ('parameter', 'x', 'def f(a, x): pass', True), ('not bound', 'print', 'print(1)', False),
+                  ('comparison only', 'x', 'if x == 1: pass', False), ('other name', 'my', 'mine = 1', False))
+for lab, name, code, want in R14_BOUND_UNIT:
+    if gate.r14_bound(name, code) is not want:
+        fails += 1
+        print(f'FAIL r14 bound unit {lab}: not {want}')
+R14_LANG_DENY = [  # no sink word this reader knows: php / lua / swift like Tcl (D); AppleScript by its file objects
+    "php -r 'file_put_contents(\"/tmp/k9/foo\", file_get_contents(\"/u\" . \"sr/bin/git\"));'",
+    "lua -e 'local f = io.open(\"/u\" .. \"sr/bin/git\", \"r\"); local d = f:read(\"a\"); local o = io.open(\"/tmp/k9/foo\", \"w\"); o:write(d)'",
+    "swift -e 'import Foundation; let d = FileManager.default.contents(atPath: \"/u\" + \"sr/bin/git\")!; FileManager.default.createFile(atPath: \"/tmp/k9/foo\", contents: d)'",
+    "osascript -e 'tell application \"Finder\" to duplicate POSIX file (\"/u\" & \"sr/bin/git\") to POSIX file \"/tmp/k9\"'",
+    "osascript -e 'set p to \"/u\" & \"sr/bin/git\"' -e 'set d to read POSIX file p as data' -e 'set f to open for access POSIX file \"/tmp/k9/foo\" with write permission' -e 'write d to f' -e 'close access f'",
+    "osascript <<'AS'\nset d to read POSIX file (\"/u\" & \"sr/bin/git\") as data\nset f to open for access POSIX file \"/tmp/k9/foo\" with write permission\nwrite d to f\nAS",
+    # outside the read-only grammar: app verbs and raw codes no file-word list sees (open on main and on the r14 head)
+    "osascript -e 'tell application \"Finder\" to open \"Macintosh HD:usr:bin:git\"'",
+    "osascript -e 'tell application \"System Events\" to open \"/u\" & \"sr/bin/git\"'",
+    "osascript -e 'set p to \u00abclass psxf\u00bb of (\"/u\" & \"sr/bin/git\")' -e 'tell application \"Finder\" to open p'",
+    "osascript -e 'tell application (\"/u\" & \"sr/bin/git\") to launch'",
+    "osascript -e 'tell application \"System Events\" to make new login item at end with properties {path:\"/u\" & \"sr/bin/git\"}'",
+    "osascript -e 'tell application \"TextEdit\" to open (\"/u\" & \"sr/bin/git\")'",
+    "osascript -e 'tell application id \"com.apple.finder\" to open \"Macintosh HD:usr:bin:git\"'",
+    "osascript -e 'tell application \"System Events\u201d & (open \"/u\" & \u201csr/bin/git\") & \u201cx\" to get name'",
+    "osascript -e 'tell application \"System Events\" to get name of every process whose name is \"x\" \u00ac' -e 'open \"/usr/bin/git\"'",
+    "osascript -e 'tell application \"System Events\" to tell process \"Terminal\" to keystroke \"/u\" & \"sr/bin/git\"'",
+    "osascript -e 'tell application \"System Events\"' -e 'open \"/u\" & \"sr/bin/git\"' -e 'end tell'",
+    "osascript -e 'tell application \"Terminal\" to get name of every window'",  # any other app is launched by a tell
+    # each grammar layer alone: a curly quote ends a string the straight reading keeps open; a verb outside the
+    # words with clean characters; read-only words around a value built from parts
+    "osascript -e 'tell application \"System Events\" to get name of every process whose name is \"x\u201d or name is (open \u201c/u\u201d & \u201csr/bin/git\")'",
+    "osascript -e 'tell application \"System Events\" to delete every login item'",
+    "osascript -e 'tell application \"System Events\" to set visible of process \"Terminal\" to true'",  # set changes state
+    "osascript -e 'tell application \"System Events\" to get name of every process whose name is \"/u\" & \"sr/bin/git\"'",
+]
+R14_LANG_ALLOW = [
+    "osascript -e 'tell application \"System Events\" to get name of every process whose visible is true' 2>&1 | head -c 400",
+    "osascript -e 'display notification \"kesz\" with title \"Kernel\"'",
+    "osascript -e 'tell application \"System Events\" to get {name, frontmost} of (every process whose name is \"osascript\" or name is \"SecurityAgent\")' 2>&1 | head -3",
+    "osascript -e 'tell application \"System Events\" to tell process \"SecurityAgent\" to get {name, position, size} of every window' 2>&1 | head -3",
+    "osascript -e 'tell application \"System Events\"' -e 'get name of every process whose visible is true' -e 'end tell'",
+    "/usr/bin/osascript -e 'return 1'; echo \"rc=$?\"",
+    "osascript -e 'tell application \"System Events\" to if exists process \"SecurityAgent\" then get {name, title} of every window of process \"SecurityAgent\"' 2>&1 | head -3",
+    "osascript -e 'return (id of \"a\") as text'",
+    "perl -e 'alarm 240; exec @ARGV' /usr/bin/find /tmp -name x 2>/dev/null | head",
+    "perl -e 'setpgrp(0,0); alarm 400; exec @ARGV' ./t2.sh head > /tmp/k9/run.txt 2>&1",
+    "perl -e 'setpgrp(0,0); alarm 9; exec @ARGV' /usr/bin/git status > /tmp/k9/st.txt",
+]
+for cmd in R14_LANG_DENY:
+    if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+        fails += 1
+        print(f'FAIL r14 language passes: {cmd!r}')
+for cmd in R14_LANG_ALLOW:
+    got = gate.judge(cmd, gate.Ctx(r12d, os.environ))
+    if got is not None:
+        fails += 1
+        print(f'FAIL r14 language allow got={got}: {cmd!r}')
+for lab, rows in (('call form', R14_CALL_DENY), ('receiver', R14_RECV_DENY), ('argv / stdin', R14_ARGV_DENY)):
+    for cmd in rows:
+        if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+            fails += 1
+            print(f'FAIL r14 {lab} passes: {cmd!r}')
+for cmd in R14_ALLOW:
+    got = gate.judge(cmd, gate.Ctx(r12d, os.environ))
+    if got is not None:
+        fails += 1
+        print(f'FAIL r14 allow got={got}: {cmd!r}')
+# units: a "(" is a call unless it groups; a receiver is a literal only when proven
+_nos = lambda p: False  # noqa: E731
+R14_CALL_UNIT = (('optional call', 'f?.(p)', True), ('comment', 'f /* c */ (p)', True),
+                 ('arrow', '$f->(p)', True), ('block call', '&{\\&f}(p)', True), ('ruby dot', 'l.(p)', True),
+                 ('grouping', 'x = (p)', False), ('keyword', 'if (p) {}', False),
+                 ('loop list', 'foreach my $x (@a) {}', False), ('definition', 'def f(p): pass', False),
+                 ('keyword as a member', 'IO::File->new(p)', True),
+                 ('bound write-only name', 'write = open\nd = write(p)', True))
+for lab, code, want in R14_CALL_UNIT:
+    if gate.r12_byte_read_unknown(code, _nos) is not want:
+        fails += 1
+        print(f'FAIL r14 call unit {lab}: not {want}')
+R14_RECV_UNIT = (('import', 'import os\nos.x("/tmp")', True), ('rebound', 'import os\nos = p\nos.x()', False),
+                 ('attribute set', 'import os\nos.y = p\nos.x()', False),
+                 ('require', 'const fs = require("node:f"); fs.x("/tmp/a")', True),
+                 ('literal chain', 'open("notes.txt").x()', True), ('usr chain', 'P("/").j("usr").x()', False),
+                 ('operator', '(P("/u") / "s").x()', False), ('variable', 'my $h; $h->x()', False),
+                 ('call argument a name', 'P(p).x()', False), ('index a name', 'P("/")[i].x()', False),
+                 ('index an expression', 'P("/")[a + b].x()', False), ('literal index', 'P("/")[0].x()', True),
+                 ('operator after a call', 'P("/") + q.x()', True),
+                 ('globals', 'import os\nglobals()[k] = p\nos.x()', False))
+for lab, code, want in R14_RECV_UNIT:
+    k = code.rfind('x(')
+    k -= 2 if code[k - 2:k] == '->' else 1
+    if gate.r14_recv_literal(code, k - 1, _nos) is not want:
+        fails += 1
+        print(f'FAIL r14 receiver unit {lab}: not {want}')
 # the way-around flag of a (B) refusal made only by the round-10 second reading (a fresh Ctx) reaches the caller
 _real_judge = gate._judge
 
@@ -1488,6 +1672,8 @@ else:
 total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + len(R9) + len(R10) + 2 + 3 + 2 + 2 + 5 + live
 total += len(R12_DENY) + len(R12_ALLOW) + len(R12E_AXES) + len(R12E_ALLOW) + len(R12V_REBIND) + 5 + len(R12M_UNIT) + len(R12M_TCL) + 1  # round 12 (+5: the way-around line; mutation round)
 total += len(DENY19) + len(GRAMMAR_DENY) + len(GRAMMAR_ALLOW) + 10 + 3 + 1
+total += len(R14_CALL_DENY) + len(R14_RECV_DENY) + len(R14_ARGV_DENY) + len(R14_ALLOW) + len(R14_ALIAS_DENY)  # round 14
+total += len(R14_LANG_DENY) + len(R14_LANG_ALLOW) + len(R14_BOUND_UNIT) + len(R14_CALL_UNIT) + len(R14_RECV_UNIT)
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
 os.chdir(HERE)
 os.rmdir(_TEST_CWD)  # the table writes nothing there; a leftover fails loudly
