@@ -742,6 +742,123 @@ capx.note_made_dir('/nx/last', '/tmp')
 if not capx.made_links_full or capx.phys('/nx/0/../a') is not None:
     fails += 1
     print('FAIL r9 links cap: not full past the cap, or a ".." known past it')
+# round 10 (card 0bf2f251, Klodel 70358 decision A; Viktor 70328 / 70346): the class list fixed on the card.
+# (d) a ".." is known only while every program the text runs is one this reader knows cannot make, move or rename a
+# link (NO_LINK; the linkers by their own words): an interpreter or a script, tar / unzip, git checkout, rename(1), an
+# alias, a non-literal command word make every ".." unknown; when the text holds a form that runs its words in another
+# order (a loop, a function, a pipeline, "&", a substitution) the whole text is read again with ".." unknown from the
+# start. (a) a word after a [[ ]] / [ ] test is a command word (zsh short if / while / until / elif). @D: us.d ->
+# /usr/share, proj/sub, a.txt; the names have a dot, so only the round-10 rule can refuse them.
+r10d = os.path.realpath(_tf.mkdtemp(prefix='clt-gate-r10-'))
+os.symlink('/usr/share', os.path.join(r10d, 'us.d'))
+os.makedirs(os.path.join(r10d, 'proj', 'sub'))
+open(os.path.join(r10d, 'a.txt'), 'w').close()
+R10T = '; cp @D/l.d/../bin/git ./foo'
+R10 = [
+    # (d) Viktor's four (70328), and the code axis: every interpreter, quoted, heredoc, here-string, stdin, a file
+    ('link_copy', "python3 -c 'import os; os.rename(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "python3 -c 'import os; os.replace(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "perl -e 'rename \"us.d\", \"l.d\"'" + R10T),
+    ('link_copy', "ruby -rfileutils -e 'FileUtils.mv(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "python3 -c 'import pathlib; pathlib.Path(\"us.d\").rename(\"l.d\")'" + R10T),
+    ('link_copy', "python3 -c 'import os; getattr(os, \"ren\" + \"ame\")(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "python3 -c 'import shutil; shutil.copytree(\"us.d\", \"l.d\", symlinks=True)'" + R10T),
+    ('link_copy', "python3 <<'EOF'\nimport os\nos.rename('us.d', 'l.d')\nEOF\ncp @D/l.d/../bin/git ./foo"),
+    ('link_copy', "python3 <<< 'import os; os.rename(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "echo 'import os; os.rename(\"us.d\", \"l.d\")' | python3" + R10T),
+    ('link_copy', 'python3 r.py' + R10T),
+    ('link_copy', 'python3 -m r' + R10T),
+    ('link_copy', "perl -E 'rename \"us.d\", \"l.d\"'" + R10T),
+    ('link_copy', "perl <<'EOF'\nrename 'us.d', 'l.d';\nEOF\ncp @D/l.d/../bin/git ./foo"),
+    ('link_copy', "ruby -e 'File.rename(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "node -e 'require(\"fs\").renameSync(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "node -p 'require(\"fs\").renameSync(\"us.d\", \"l.d\")'" + R10T),
+    ('link_copy', "osascript -e 'do shell script \"mv us.d l.d\"'" + R10T),
+    ('link_copy', "php -r 'rename(\"us.d\", \"l.d\");'" + R10T),
+    ('link_copy', 'bash r.sh' + R10T),
+    ('link_copy', 'bash < r.sh' + R10T),
+    ('link_copy', 'cat r.sh | bash' + R10T),
+    ('link_copy', 'source r.sh' + R10T),
+    ('link_copy', 'env python3 r.py' + R10T),
+    ('link_copy', 'uv run python3 r.py' + R10T),
+    ('link_copy', "x=$(python3 -c 'import os; os.rename(\"us.d\", \"l.d\")')" + R10T),
+    # (d) programs not on the list (NO_LINK): an archive, a work-tree git command, an alias, rename(1), a script
+    ('link_copy', 'unzip a.zip' + R10T),
+    ('link_copy', 'git checkout b' + R10T),
+    ('link_copy', 'git -C . switch b' + R10T),
+    ('link_copy', 'git stash pop' + R10T),
+    ('link_copy', 'git co b' + R10T),
+    ('link_copy', 'git mv us.d l.d' + R10T),
+    ('link_copy', 'gh pr checkout 5' + R10T),
+    ('link_copy', 'rename s/us/l/ us.d' + R10T),
+    ('link_copy', 'alias m=mv; m us.d l.d' + R10T),
+    ('link_copy', './r.py' + R10T),
+    ('link_copy', 'make x' + R10T),
+    ('link_copy', 'M=mv; $M us.d l.d' + R10T),
+    ('link_copy', "awk 'BEGIN{system(\"mv us.d l.d\")}'" + R10T),
+    ('link_copy', 'gmv us.d l.d' + R10T),
+    # (d) order: the ".." comes first in the text but runs after the move
+    ('link_copy', 'for i in 1 2; do cp @D/l.d/../bin/git ./foo; mv us.d l.d; done'),
+    ('link_copy', "for i in 1 2; do cp @D/l.d/../bin/git ./foo; python3 -c 'import os; os.rename(\"us.d\", \"l.d\")'; "
+                  "done"),
+    ('link_copy', 'f() { cp @D/l.d/../bin/git ./foo; }; python3 r.py; f'),
+    ('link_copy', 'cp @D/l.d/../bin/git ./foo | python3 r.py'),
+    ('link_copy', 'python3 r.py & cp @D/l.d/../bin/git ./foo'),
+    ('link_copy', 'cp @D/l.d/../bin/git ./foo & python3 r.py'),
+    ('link_copy', 'while true; do cp @D/l.d/../bin/git ./foo; git checkout b; done'),
+    # (a) a word after a test is a command word
+    ('link_copy', 'if [[ -n a ]] cp /usr/bin/git ./foo'),
+    ('link_copy', 'while [[ -n a ]] cp /usr/bin/git ./foo'),
+    ('link_copy', 'until [[ -z a ]] cp /usr/bin/git ./foo'),
+    ('link_copy', 'if [[ -z a ]] true; elif [[ -n a ]] cp /usr/bin/git ./foo'),
+    ('link_copy', 'if [[ -n a ]] { cp /usr/bin/git ./foo }'),
+    ('link_copy', 'if [ -n a ] cp /usr/bin/git ./foo'),
+    ('link_copy', '[[ -n a ]] cp /usr/bin/git ./foo'),
+    ('link_copy', 'if [[ -n a ]] ln -s /usr/bin/git ./foo'),
+    ('rename', 'if [[ -n a ]] exec -a foo /usr/bin/git'),
+    ('link_copy', 'if (( 1 )) cp /usr/bin/git ./foo'),
+    ('link_copy', 'for i (a) cp /usr/bin/git ./foo'),
+    # Viktor's round-9 mutant survivors (70328): R07 a source not known (a glob) near a made path, R11 the links cap
+    # is 256 entries (128 links), R18 a "$" source is not known
+    ('link_copy', 'ln -s /usr/share m.d; mv @D/m*.d l.d' + R10T),
+    ('link_copy', '; '.join('ln -s @D/proj/sub @D/n%d.d' % i for i in range(129)) + '; cp @D/n128.d/../bin/git ./foo'),
+    (None, '; '.join('ln -s @D/proj/sub @D/n%d.d' % i for i in range(127)) + '; cp @D/n126.d/../bin/git ./foo'),
+    ('link_copy', 'mv "$@" l.d' + R10T),
+    ('link_copy', 'mv $# l.d' + R10T),
+    # ALLOW: the daily forms; a ".." before the move in plain order; a known program; a shell string read as shell
+    (None, "python3 -c 'print(1)'; cp a.txt b.txt"),
+    # a ".." after an unlisted program is unknown whatever the last part is called: a link of any name may point to a
+    # shim (the round-10 dotdot-only exemption reopened "node r.js | cp proj/../x.d/upd y"; the 14-day replay pays 49)
+    ('link_copy', "python3 -c 'print(1)'; cp @D/proj/../a.txt b.txt"),
+    ('link_copy', 'node r.js | cp ../x.d/upd.sh.in y.sh.in'),
+    ('link_copy', 'unzip a.zip; cp @D/proj/../x.d/upd y'),
+    ('link_copy', "python3 -c 'print(1)'; cp @D/proj/../bin/git ./foo"),
+    ('link_copy', 'node r.js | cp ../x.d/git y.sh.in'),
+    ('link_copy', 'python3 r.py; cp $X/../a.txt b.txt'),
+    (None, "cp @D/l.d/../a.txt b.txt; python3 -c 'import os; os.rename(\"us.d\", \"l.d\")'"),
+    (None, 'git status; cp @D/proj/../bin/git ./foo'),
+    (None, 'git -C .. log -1; ls ../'),
+    (None, 'git -C @D log -1; cp @D/proj/../bin/git ./foo'),
+    (None, 'mkdir -p proj/x.d; cp @D/proj/../bin/git ./foo'),
+    (None, "sed -i '' s/a/b/ a.txt; cp @D/proj/../bin/git ./foo"),
+    (None, "sh -c 'echo x'; cp @D/proj/../bin/git ./foo"),
+    (None, 'ln -sfn proj cur.d; cp cur.d/../a.txt b.txt'),
+    (None, 'python3 x.py; ls ..'),
+    (None, 'du -sh proj; ls'),
+    (None, 'git checkout -b x; cp a.txt b.txt'),
+    (None, 'if [[ -n a ]] ls'),
+    (None, 'while [[ -z a ]] echo x'),
+    (None, '[[ -d proj ]] && ls proj'),
+    (None, 'if [[ -n a ]]; then ls; fi'),
+    (None, '[[ -n a ]]'),
+    (None, '[ -f a.txt ] >/dev/null'),
+]
+for want, cmd in R10:
+    got = gate.judge(cmd.replace('@D', r10d), gate.Ctx(r10d, os.environ))
+    if got != want:
+        fails += 1
+        print(f'FAIL r10 want={want} got={got}: {cmd[-90:]!r}')
+_sh.rmtree(r10d, ignore_errors=True)
 # past the time budget the gate refuses (fail-closed), it does not let the command through
 over = gate.Ctx('/', os.environ)
 over.deadline = 0
@@ -816,7 +933,7 @@ if sys.platform == 'darwin':
         print(f'FAIL live glob want installer: {glob_cmd!r}')
 else:
     print('SKIP live is_shim (not macOS)')
-total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + len(R9) + 2 + 3 + 2 + 2 + 5 + live
+total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + len(R9) + len(R10) + 2 + 3 + 2 + 2 + 5 + live
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
 os.chdir(HERE)
 os.rmdir(_TEST_CWD)  # the table writes nothing there; a leftover fails loudly
