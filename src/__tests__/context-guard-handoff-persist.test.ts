@@ -173,6 +173,12 @@ describe('pendingHandoffRestore (pure)', () => {
       }
     })
   }
+  it('a non-finite clock (nowMs NaN or Infinity) restores nothing', () => {
+    expect(pendingHandoffRestore(entry(), KEY, NOW)).not.toBeNull()
+    expect(pendingHandoffRestore(entry(), KEY, Number.NaN)).toBeNull()
+    expect(pendingHandoffRestore(entry(), KEY, Infinity)).toBeNull()
+    expect(pendingHandoffRestore(entry(), KEY, -Infinity)).toBeNull()
+  })
   it('the JSON text 1e999 (Infinity) in deadlineMs or savedMs drops the entry', () => {
     const text = JSON.stringify(entry()).replace(/"deadlineMs":\d+/, '"deadlineMs":1e999')
     expect(text).toContain('1e999')

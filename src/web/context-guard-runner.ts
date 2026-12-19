@@ -674,10 +674,12 @@ function syncPendingHandoff(name: string, state: GuardState, prevPhase: string |
  * INITIAL_GUARD_STATE.
  */
 export function pendingHandoffRestore(entry: unknown, key: string | null, nowMs: number): GuardState | null {
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  // A non-finite clock makes every age comparison below false (Viktor 70255): no restore.
+  if (!num(nowMs)) return null
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
   const e = entry as Partial<PendingHandoff>
   if (key === null || typeof e.key !== 'string' || e.key !== key) return null
-  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
   if (!num(e.savedMs) || e.savedMs > nowMs || nowMs - e.savedMs > PENDING_HANDOFF_MAX_AGE_MS) return null
   const s = e.state
   if (!s || typeof s !== 'object' || Array.isArray(s) || s.phase !== 'await-handoff') return null
