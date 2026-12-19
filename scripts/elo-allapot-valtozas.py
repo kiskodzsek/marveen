@@ -78,6 +78,20 @@ def write_state(path, value):
     os.replace(tmp, path)
 
 
+# Joke guard (Klodel, hibanapló 12-19 15:02, the 2nd case after 12-17 11:55): the schedule prompt pipes straight
+# into this script and skips the POEN-KAPU of elo-kor.sh nez; a joke with "mondja" went out to the group. The same
+# rule as elo-kor.sh nez now stops the raw pipe too: rc 2, nothing on stdout, state untouched.
+JOKE_BAD = re.compile(r"\b(szerint|mondja|mondják|mondta|mondták|azt mondja|állítja|állítják|szerinte)\b", re.I)
+
+
+def joke_refused(text):
+    for line in text.splitlines():
+        if line.startswith('\U0001F604'):
+            if JOKE_BAD.search(line) or re.search(r"\bPatrik", line):
+                return line.strip()
+    return ''
+
+
 def main(argv):
     args, state, record, explicit, rest = [], None, True, False, list(argv[1:])
     while rest:
@@ -104,6 +118,12 @@ def main(argv):
     text = sys.stdin.read(MAX_INPUT + 1)
     if not text.strip() or len(text) > MAX_INPUT:
         print('elo-allapot-valtozas: empty or oversized input, nothing to edit', file=sys.stderr)
+        return 2
+    bad = joke_refused(text)
+    if bad:
+        print('POEN-KAPU: the joke line puts words in someone\'s mouth or is about Patrik, nothing to edit; '
+              'fix "poen" in store/projektek.json and run: sh store/klodel-tools/elo-kor.sh nez  -- ' + bad,
+              file=sys.stderr)
         return 2
     new = digest(text)
     if read_state(state) == new:

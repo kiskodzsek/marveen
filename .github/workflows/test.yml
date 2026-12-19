@@ -158,6 +158,9 @@ jobs:
       # Card 5e664183 (TG 6187): the live status round's silence reminder; temp projects file and ledger
       # (LEDGER_DB_PATH), MAIN_AGENT_ID=main, synthetic chat ids, fixed --now.
       - run: python3 -I scripts/__tests__/elo-allapot-csend.test.py
+      # The live status round's change filter and its joke guard (card 12610b8d; hibanapló 12-19 15:02: the raw
+      # schedule pipe skipped the POEN-KAPU). Hermetic: synthetic text, temp --state, no store/ write.
+      - run: python3 -I scripts/__tests__/elo-allapot-valtozas.test.py
       # PRIVTOPIC1106 (card 6dbeadad, #123): the private-topic group gate blocks a
       # private project's words in the team group; its fail-closed cases (bad regex,
       # broken store, unknown private chat) are the gate. Hermetic: throwaway

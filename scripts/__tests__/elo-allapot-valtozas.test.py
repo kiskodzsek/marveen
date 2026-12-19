@@ -131,6 +131,15 @@ def real_state_is_recorded_only_with_explicit_record(state):
 
 
 @case
+def joke_putting_words_in_mouth_or_about_patrik_never_edits(state):
+    # hibanapló 12-19 15:02: the raw schedule pipe skipped the POEN-KAPU of elo-kor.sh nez
+    bad = [run(state, text(joke=j)) for j in ('Csak Viktor mondja még ki, hogy szabad enni.',
+                                               'Patrik ma is gyorsabb a buildnél.',
+                                               'Kernel szerint ez a kapu örök.')]
+    return all(c == 2 and not o for c, o in bad) and read(state) is None and run(state, text())[0] == 0
+
+
+@case
 def unreadable_state_counts_as_change(state):
     os.makedirs(os.path.dirname(state))
     with open(state, 'wb') as fh:
