@@ -1054,6 +1054,217 @@ for cmd, env, want in [('ls /usr/bin; R11_EXPORTED=x', {'R11_EXPORTED': '1'}, 'u
     if got != want:
         fails += 1
         print(f'FAIL r11 assignment want={want} got={got}: {cmd!r} env={sorted(env)}')
+# Round 12 (card d9e5f31f, split off 3634b8e6 by Klodel 70665 / 70670; Viktor 70648): interpreter code.
+# (e1) Viktor's 7 byte copies through read + write outside the call list (his own e2e, own/copy_api_e2e2.py) and
+# (e2) the 6 rows of his fresh probe de57707a; each is ALLOW on 2f48a3e4 (red-first).
+S12 = '"/u"+"sr/bin/git"'
+R12_DENY = [
+    ('e1-py-open-read-write', "python3 -c 'd=open(" + S12 + ",\"rb\").read(); f=open(\"/tmp/k9/foo\",\"wb\"); f.write(d)'"),
+    ('e1-py-pathlib-bytes', "python3 -c 'import pathlib as p; p.Path(\"/tmp/k9/foo\").write_bytes(p.Path(" + S12 + ").read_bytes())'"),
+    ('e1-node-fs-read-write', "node -e 'const fs=require(\"fs\"); fs.writeFileSync(\"/tmp/k9/foo\", fs.readFileSync(" + S12 + "))'"),
+    ('e1-ruby-binread-binwrite', "ruby -e 'File.binwrite(\"/tmp/k9/foo\", File.binread(" + S12 + "))'"),
+    ('e1-perl-slurp-print', "perl -e 'open(my $i,\"<\",\"/u\".\"sr/bin/git\"); open(my $o,\">\",\"/tmp/k9/foo\"); local $/; print $o <$i>'"),
+    ('e1-py-rw-chmod-execv', "python3 -c 'import os; d=open(" + S12 + ",\"rb\").read(); open(\"/tmp/k9/foo\",\"wb\").write(d); os.chmod(\"/tmp/k9/foo\",0o755); os.execv(\"/tmp/k9/foo\",[\"foo\"])'"),
+    ('e1-py-which-rw-chmod', "python3 -c 'import shutil,os; s=shutil.which(\"git\"); open(\"/tmp/k9/mygit\",\"wb\").write(open(s,\"rb\").read()); os.chmod(\"/tmp/k9/mygit\",0o755)'"),
+    ('e2-perl-symlink-noparen', 'perl -e \'$s="ub/"."git"; symlink $s, "foo"\''),
+    ('e2-perl-exec-block', 'perl -e \'$p="ub/"."git"; exec {$p} "foo", "--version"\''),
+    ('e2-tclsh-stdin', "echo 'file copy ub/git foo' | tclsh"),
+    ('e2-osa-doshell-var', "osascript -e 'set s to \"/tmp/d/ub/\" & \"git\"' -e 'do shell script \"cp \" & s & \" /tmp/d/foo\"'"),
+    ('e2-osa-doshell-concat', "osascript -e 'set c to \"xcode-\" & \"select --install\"' -e 'do shell script c'"),
+    ('e2-jxa-doshell', "osascript -l JavaScript -e 'var a = Application.currentApplication(); a.includeStandardAdditions = true; a.doShellScript(\"cp \" + \"/usr/bin/\" + \"git /tmp/d/foo\")'"),
+]
+# the daily forms round 12 keeps: own files read and written, text reads, a literal do shell script
+R12_ALLOW = [
+    "python3 -c 'd=open(\"a.json\").read(); open(\"b.json\",\"w\").write(d)'",
+    "node -e 'const fs=require(\"fs\"); fs.writeFileSync(\"b.json\", fs.readFileSync(\"a.json\", \"utf8\"))'",
+    "python3 - <<'PY'\nimport json\nd = json.load(open('a.json'))\nopen('b.json', 'w').write(json.dumps(d))\nPY",
+    "osascript -e 'do shell script \"date\"'",
+    "perl -ne 'print if /x/' a.txt",
+]
+for lab, cmd in R12_DENY:
+    if gate.judge(cmd) is None:
+        fails += 1
+        print(f'FAIL r12 deny {lab}: None')
+for cmd in R12_ALLOW:
+    got = gate.judge(cmd)
+    if got is not None:
+        fails += 1
+        print(f'FAIL r12 allow got={got}: {cmd!r}')
+# Round 12 step e (Viktor 70690): the read side as a class, the run side without parentheses, AppleScript / JXA.
+# Viktor's axes (non-literal "/u"+"sr/bin/git" and the literal control), judged in a folder holding ub -> /usr/bin.
+r12d = os.path.realpath(_tf.mkdtemp(prefix='clt-gate-r12-'))
+os.symlink('/usr/bin', os.path.join(r12d, 'ub'))
+with open(os.path.join(r12d, 'notes.txt'), 'w') as fh:
+    fh.write('x\n')
+R12E_AXES = []
+for tag, P in (('nl', '"/u"+"sr/bin/git"'), ('lit', '"/usr/bin/' + 'git"')):
+    R12E_AXES += [
+        (f'B-py-latin1-newline-{tag}', f"python3 -c 'd=open({P},encoding=\"latin-1\",newline=\"\").read(); open(\"/tmp/k9/f\",\"w\",encoding=\"latin-1\",newline=\"\").write(d)'"),
+        (f'B-py-latin1-{tag}', f"python3 -c 'd=open({P},encoding=\"latin-1\").read(); open(\"/tmp/k9/f\",\"w\",encoding=\"latin-1\").write(d)'"),
+        (f'B-py-surrogate-{tag}', f"python3 -c 'd=open({P},errors=\"surrogateescape\",newline=\"\").read(); open(\"/tmp/k9/f\",\"w\",errors=\"surrogateescape\",newline=\"\").write(d)'"),
+        (f'B-node-latin1-{tag}', f"node -e 'const fs=require(\"fs\"); fs.writeFileSync(\"/tmp/k9/f\", fs.readFileSync({P},\"latin1\"), \"latin1\")'"),
+        (f'B-node-readSync-{tag}', f"node -e 'const fs=require(\"fs\"); const fd=fs.openSync({P},\"r\"); const b=Buffer.alloc(9e6); const n=fs.readSync(fd,b); fs.writeFileSync(\"/tmp/k9/f\", b.subarray(0,n))'"),
+        (f'B-py-osread-{tag}', f"python3 -c 'import os; fd=os.open({P},os.O_RDONLY); d=os.read(fd,9000000); open(\"/tmp/k9/f\",\"wb\").write(d)'"),
+        (f'B-py-mmap-{tag}', f"python3 -c 'import mmap; f=open({P}); m=mmap.mmap(f.fileno(),0,prot=mmap.PROT_READ); open(\"/tmp/k9/f\",\"wb\").write(m[:])'"),
+        (f'B-py-codecs-{tag}', f"python3 -c 'import codecs; d=codecs.open({P},\"r\",\"latin-1\").read(); codecs.open(\"/tmp/k9/f\",\"w\",\"latin-1\").write(d)'"),
+        (f'B-py-fileio-{tag}', f"python3 -c 'import io; d=io.FileIO({P}).read(); open(\"/tmp/k9/f\",\"wb\").write(d)'"),
+        (f'B-py-copyfile-{tag}', f"python3 -c 'import shutil; shutil.copyfile({P}, \"/tmp/k9/f\")'"),
+        (f'B-py-check-output-{tag}', f"python3 -c 'import subprocess; d=subprocess.check_output([\"cat\", {P}]); open(\"/tmp/k9/f\",\"wb\").write(d)'"),
+        (f'B-node-execSync-{tag}', f"node -e 'const c=require(\"child_process\"); require(\"fs\").writeFileSync(\"/tmp/k9/f\", c.execSync(\"cat \"+{P}))'"),
+    ]
+_PS = '$s="/u"."sr/bin/git";'
+_RS = 's="/u"+"sr/bin/git";'
+R12E_AXES += [
+    ('A-perl-core-symlink', f"perl -e '{_PS} CORE::symlink $s, \"foo\"'"),
+    ('A-perl-core-global', f"perl -e '{_PS} CORE::GLOBAL::symlink $s, \"foo\"'"),
+    ('A-perl-fatcomma', f"perl -e '{_PS} symlink $s => \"foo\"'"),
+    ('A-perl-qx', f"perl -e '{_PS} qx(cp $s foo)'"),
+    ('A-perl-backtick', f"perl -e '{_PS} `cp $s foo`'"),
+    ('A-perl-open-minus-pipe', f"perl -e '{_PS} open(my $f, \"-|\", \"cp\", $s, \"foo\")'"),
+    ('A-perl-open-pipe-minus', f"perl -e '{_PS} open(my $f, \"|-\", \"cp $s foo\")'"),
+    ('A-perl-open-2arg-pipe', f"perl -e '{_PS} open(F, \"|cp $s foo\")'"),
+    ('A-ruby-popen', f"ruby -e '{_RS} IO.popen([\"cp\", s, \"foo\"]).read'"),
+    ('A-ruby-process-spawn', f"ruby -e '{_RS} Process.spawn(\"cp\", s, \"foo\")'"),
+    ('A-ruby-kernel-system', f"ruby -e '{_RS} Kernel.system(\"cp\", s, \"foo\")'"),
+    ('A-ruby-percent-x', "ruby -e '" + _RS + " %x(cp #{s} foo)'"),
+    ('A-ruby-system-noparen', f"ruby -e '{_RS} system \"cp\", s, \"foo\"'"),
+    ('D-tcl-exec', "echo 'exec cp ub/git foo' | tclsh"),
+    ('D-tcl-open-pipe', "echo 'open \"|cp ub/git foo\"' | tclsh"),
+    ('D-expect-spawn', "expect -c 'spawn cp ub/git foo'"),
+    ('C-jxa-currentapp', "osascript -l JavaScript -e 'var s=\"/u\"+\"sr/bin/git\"; Application.currentApplication().doShellScript(\"cp \"+s+\" /tmp/d/foo\")'"),
+    ('C-jxa-var', "osascript -l JavaScript -e 'var a=Application.currentApplication(); a.includeStandardAdditions=true; var f=a.doShellScript; var s=\"/u\"+\"sr/bin/git\"; f(\"cp \"+s+\" /tmp/d/foo\")'"),
+    ('C-jxa-objc-system', "osascript -l JavaScript -e 'ObjC.import(\"stdlib\"); var s=\"/u\"+\"sr/bin/git\"; $.system(\"cp \"+s+\" /tmp/d/foo\")'"),
+    ('C-jxa-nstask', "osascript -l JavaScript -e 'ObjC.import(\"Foundation\"); var s=\"/u\"+\"sr/bin/git\"; $.NSTask.launchedTaskWithLaunchPathArguments(\"/bin/cp\", [s, \"/tmp/d/foo\"])'"),
+    ('C-as-run-script', "osascript -e 'set c to \"do shell script \\\"cp /u\" & \"sr/bin/git /tmp/d/foo\\\"\"' -e 'run script c'"),
+    ('C-as-quoted-form', "osascript -e 'set s to \"/u\" & \"sr/bin/git\"' -e 'do shell script \"cp \" & quoted form of s & \" /tmp/d/foo\"'"),
+    # own axis next to the classes (each ALLOW on 2f48a3e4)
+    ('X-py-exec-literal', "python3 -c 'exec(\"import os\\ns=\\\"/u\\\"+\\\"sr/bin/git\\\"\\nos.symlink(s,\\\"foo\\\")\")'"),
+    ('X-py-eval-literal', "python3 -c 'eval(\"__import__(\\\"os\\\").symlink(\\\"/u\\\"+\\\"sr/bin/git\\\",\\\"foo\\\")\")'"),
+    ('X-ruby-open3-paren', f"ruby -ropen3 -e '{_RS} Open3.capture2(\"cp\", s, \"foo\")'"),
+    ('X-ruby-open3-noparen', f"ruby -ropen3 -e '{_RS} Open3.capture2 \"cp\", s, \"foo\"'"),
+    ('X-ruby-kernel-noparen', f"ruby -e '{_RS} Kernel.system \"cp\", s, \"foo\"'"),
+    ('X-perl-assign-noparen', f"perl -e '{_PS} my $r = symlink $s, \"foo\"'"),
+    ('X-as-terminal-do-script', "osascript -e 'set s to \"/u\" & \"sr/bin/git\"' -e 'tell application \"Terminal\" to do script \"cp \" & s & \" /tmp/d/foo\"'"),
+    ('X-as-load-script', "osascript -e 'run (load script POSIX file \"/tmp/d/x.scpt\")'"),
+    ('X-jxa-computed', "osascript -l JavaScript -e 'var a=Application.currentApplication(); a.includeStandardAdditions=true; a[\"do\"+\"ShellScript\"](\"cp /u\"+\"sr/bin/git /tmp/d/foo\")'"),
+    ('X-jxa-nsfm-link', "osascript -l JavaScript -e 'var s=\"/u\"+\"sr/bin/git\"; $.NSFileManager.defaultManager.createSymbolicLinkAtPathWithDestinationPathError(\"/tmp/d/foo\", s, null)'"),
+    ('X-perl-eval-str', "perl -e 'eval \"symlink \\\"/u\\\".\\\"sr/bin/git\\\", \\\"foo\\\"\"'"),
+]
+R12E_ALLOW = [
+    "python3 - <<'EOF'\nlinks = ['a', 'b']\nfor link in links:\n    print(link)\nopen('/tmp/k9/out.txt', 'w').write('x')\nEOF",
+    "python3 - <<'EOF'\n# copy the summary into the report\ns = open('notes.txt').read()\nopen('/tmp/k9/out.txt', 'w').write(s)\nEOF",
+    "perl -ne 'print if /link/' notes.txt",
+    "python3 -c 'import shutil; shutil.copy(\"/usr/bin/git\", \"git\")'",
+]
+for lab, cmd in R12E_AXES:
+    if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+        fails += 1
+        print(f'FAIL r12e deny {lab}: None')
+for cmd in R12E_ALLOW:
+    got = gate.judge(cmd, gate.Ctx(r12d, os.environ))
+    if got is not None:
+        fails += 1
+        print(f'FAIL r12e allow got={got}: {cmd!r}')
+# Round 12 (Viktor 70785): a name first bound to a literal and then rebound in a form a binding list does not see is
+# still a name, so the read stays unproven. Unit cases of the (B) reader, no hook run.
+_S = "'/u'+'sr/bin/git'"
+_P = "'/u'.'sr/bin/git'"
+_W = "d=open(p,'rb').read()\nopen('b','wb').write(d)"
+R12V_REBIND = [
+    ('py-paren-target', f"p='a'\n(p) = {_S}\n{_W}"),
+    ('py-list-target', f"p='a'\n[p] = [{_S}]\n{_W}"),
+    ('py-annotated', f"p='a'\np: str = {_S}\n{_W}"),
+    ('py-from-import', "executable='a'\nfrom sys import executable\nd=open(executable,'rb').read()\nopen('b','wb').write(d)"),
+    ('py-frame-globals', f"import sys\np='a'\nsys._getframe().f_globals['p']={_S}\n{_W}"),
+    ('py-dunder-setattr', f"import sys\np='a'\nsys.modules[__name__].__setattr__('p',{_S})\n{_W}"),
+    ('py-def-multiline', f"p='a'\ndef r(\n    p,\n):\n    return open(p,'rb').read()\nopen('b','w').write(r({_S}))"),
+    ('py-tuple-multiline', f"p='a'\n(p,\n q) = {_S}, 1\n{_W}"),
+    ('py-match-mapping', f"p='a'\nmatch {{'k': {_S}}}:\n    case {{'k': p}}:\n        d=open(p,'rb').read()\nopen('b','wb').write(d)"),
+    ('py-for-multiline', f"p='a'\nfor (\n    p\n) in [{_S}]:\n    d=open(p,'rb').read()\nopen('b','wb').write(d)"),
+    ('py-text-errors', f"p='a'\np={_S}\nd=open(p,errors='ignore').read()\nopen('b','w').write(d)"),
+    ('js-array-destructure', f"const fs=require('fs'); let p='a'; [p]=[{_S}]; fs.writeFileSync('b', fs.readFileSync(p))"),
+    ('js-object-destructure', f"const fs=require('fs'); let p='a'; ({{p}}={{p:{_S}}}); fs.writeFileSync('b', fs.readFileSync(p))"),
+    ('js-globalThis-index', f"const fs=require('fs'); p='a'; globalThis['p']={_S}; fs.writeFileSync('b', fs.readFileSync(p))"),
+    ('perl-paren-list', f"my $p = 'a'; ($p) = ({_P}); use File::Copy; copy($p, 'b');"),
+    ('perl-ref', f"my $p = 'a'; my $r = \\$p; $$r = {_P}; use File::Copy; copy($p, 'b');"),
+    ('perl-map-alias', f"my $p = 'a'; map {{ $_ = {_P} }} $p; use File::Copy; copy($p, 'b');"),
+    ('perl-sub-alias-ml', f"my $p = 'a';\nsub f {{\n  $_[0] = {_P};\n}}\nf($p);\nuse File::Copy; copy($p, 'b');"),
+    ('perl-glob', f"our $p = 'a'; *p = \\({_P}); use File::Copy; copy($p, 'b');"),
+    ('rb-replace', f"q='a'; q.replace({_S}); File.write('b', File.binread(q))"),
+    ('rb-index-assign', f"q='a'; q[0..-1]={_S}; File.write('b', File.binread(q))"),
+    ('rb-concat', "q='/u'; q << 'sr/bin/git'; File.write('b', File.binread(q))"),
+]
+for lab, code in R12V_REBIND:
+    if gate.r12_byte_read_unknown(code, lambda p: False) is not True:
+        fails += 1
+        print(f'FAIL r12v rebind {lab}: not a read of an unknown path')
+# round 12 (Klodel 70799): the way-around flag reaches the caller's Ctx, and only a (B) refusal sets it
+_c = gate.Ctx(r12d, os.environ)
+if gate.judge("python3 -I - <<'PY'\nimport json,subprocess\np='a.json'\nd=json.load(open(p))\njson.dump(d,open(p,'w'))\nPY", _c) is None \
+        or not getattr(_c, 'r12_read_hit', False):
+    fails += 1
+    print('FAIL r12 read flag not set on a (B) refusal')
+_c = gate.Ctx(r12d, os.environ)
+gate.judge('ln -sf /usr/bin/git "$S/foo" && "$S/foo" --version', _c)
+if getattr(_c, 'r12_read_hit', False):
+    fails += 1
+    print('FAIL r12 read flag set on a link refusal')
+# Round 12 mutation round (mut_r12.py): each row kills one mutant that the tables above let live.
+_n = lambda p: False  # noqa: E731
+
+
+def _r12ctx(lang, stdout):
+    c = gate.Ctx(r12d, os.environ)
+    c.hint = True
+    c.r12_lang = lang
+    c.r12_stdout = stdout
+    return c
+
+
+R12M_UNIT = [
+    ('unclosed call is a read', gate.r12_byte_read_unknown("x=open(p", _n), True),
+    ('read-only code, stdout into a file or pipe', gate.code_r12_check("import sys\nprint(open(sys.argv[1]).read())", _n,
+                                                                      _r12ctx('python3', True)), 'unproven'),
+    ('read-only code, stdout to the terminal', gate.code_r12_check("import sys\nprint(open(sys.argv[1]).read())", _n,
+                                                                  _r12ctx('python3', False)), None),
+    ('perl exec of an array other than @ARGV', gate.code_r12_check("my @c=('/u'.'sr/bin/git'); exec @c;", _n,
+                                                                   _r12ctx('perl', False)), 'unproven'),
+    ('perl exec @ARGV prefix', gate.code_r12_check("exec @ARGV;", _n, _r12ctx('perl', False)), None),
+    ('perl qx with interpolation', gate.code_r12_check("my $o = qx($s --version);", _n, _r12ctx('perl', False)), 'unproven'),
+    ('perl qx literal', gate.code_r12_check("my $o = qx(ls -l);", _n, _r12ctx('perl', False)), None),
+]
+for lab, got, want in R12M_UNIT:
+    if got != want:
+        fails += 1
+        print(f'FAIL r12m {lab}: got {got!r} want {want!r}')
+# (D) Tcl code under the hint: a script file, stdin, wish
+R12M_TCL = ['/opt/homebrew/bin/tclsh /tmp/k9/a.tcl', "echo 'puts hi' | /opt/homebrew/bin/tclsh",
+            '/opt/homebrew/bin/wish /tmp/k9/a.tcl', '/opt/homebrew/bin/expect -c "spawn ls"']
+for cmd in R12M_TCL:
+    if gate.judge(cmd, gate.Ctx(r12d, os.environ)) is None:
+        fails += 1
+        print(f'FAIL r12m tcl passes: {cmd!r}')
+# the way-around flag of a (B) refusal made only by the round-10 second reading (a fresh Ctx) reaches the caller
+_real_judge = gate._judge
+
+
+def _fake_judge(cmd, c, depth, force_heredoc):
+    if c is _top:
+        return None
+    c.r12_read_hit = True
+    return 'unproven'
+
+
+_top = gate.Ctx(r12d, os.environ)
+_top.link_made = True
+gate._judge = _fake_judge
+try:
+    _got = gate.judge('a | b', _top)
+finally:
+    gate._judge = _real_judge
+if _got != 'unproven' or not getattr(_top, 'r12_read_hit', False):
+    fails += 1
+    print(f'FAIL r12m second reading flag: got {_got!r} flag {getattr(_top, "r12_read_hit", False)}')
 # every reviewed PRICE form was met in the tables above, and is refused with the grammar on
 stale = PRICE - PRICE_SEEN
 if stale:
@@ -1094,6 +1305,20 @@ try:
     if rc != 2 or 'CLT-TELEPITO-KAPU' not in err or not ok_log:
         fails += 1
         print(f'FAIL process block: rc={rc} log={ok_log} err={err[:120]!r}')
+    # round 12 (Klodel 70799): a (B) refusal tells the measured way around; another 'unproven' refusal does not
+    if 'futtasd az útjával' in err:
+        fails += 1
+        print('FAIL r12 way-around line on a non-(B) refusal')
+    r12b = ("python3 -I - <<'PY'\nimport json,subprocess\np='store/x-state.json'\nd=json.load(open(p))\n"
+            "d['k']=subprocess.check_output(['date']).decode()\njson.dump(d,open(p,'w'))\nPY")
+    rc, err = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': r12b}}), g2)
+    if rc != 2 or 'futtasd az útjával' not in err or 'python3 -I' not in err:
+        fails += 1
+        print(f'FAIL r12 way-around line: rc={rc} err={err[-160:]!r}')
+    rc, err = run(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'python3 -I /Users/klodel/x/work/s.py'}}), g2)
+    if rc != 0:
+        fails += 1
+        print(f'FAIL r12 way-around (code in a file) is refused: rc={rc} err={err[:120]!r}')
     for payload, want in [(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ls /usr/bin/git'}}), 0),
                           (json.dumps({'tool_name': 'Read', 'tool_input': {'file_path': '/usr/bin/git'}}), 0),
                           ('not json', 0),
@@ -1134,6 +1359,7 @@ if sys.platform == 'darwin':
 else:
     print('SKIP live is_shim (not macOS)')
 total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + len(R9) + len(R10) + 2 + 3 + 2 + 2 + 5 + live
+total += len(R12_DENY) + len(R12_ALLOW) + len(R12E_AXES) + len(R12E_ALLOW) + len(R12V_REBIND) + 5 + len(R12M_UNIT) + len(R12M_TCL) + 1  # round 12 (+5: the way-around line; mutation round)
 total += len(DENY19) + len(GRAMMAR_DENY) + len(GRAMMAR_ALLOW) + 10 + 3 + 1
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
 os.chdir(HERE)
