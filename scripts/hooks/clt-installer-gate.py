@@ -25,29 +25,47 @@ separator; coproc is a prefix word; several words before a ")" are a command, on
 quoted or escaped "<" / ">" is part of a file name, never a redirection (main dropped such a word, so a shim copied or
 linked under a name like ">o" passed).
 Round 9 (card 826bd22a, Klodel 70275; the 8 cases left open by round 8, Viktor 70219 / 70234), with the class list
-fixed on the card before the probe. (b), closed by class: a name is trusted as a literal path only if EVERY write of
-it in the text is an absolute literal path (an assignment, a for list) and no use comes before the first write; any
-other spot the name stands as a word of its own (read, printf -v, typeset / declare / local / export without a
-literal, getopts, mapfile, vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py" and
-${py} alike. (d), closed in round 10: after a link this command makes or moves that the reader does not follow to
-its target (mv, cp -R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path the command made or of a path
-not known; an ln -s whose new path is not known; a link, copy or move call in code) every ".." is unknown, as past the
-links cap (MADE_LINKS_CAP); an ln -s with a known source and new path stays physical (daily "ln -sfn proj cur; cp
-cur/../a b"). Viktor's 7 rows of absolute-path writes (r8b-twice ...) stay trusted (INFO, accepted in 70219).
+fixed on the card before the probe. (b): a name is trusted as a literal path only if EVERY write of it in the text is
+an absolute literal path (an assignment, a for list) and no use comes before the first write; any other spot the name
+stands as a word of its own (read, printf -v, typeset / declare / local / export without a literal, getopts, mapfile,
+vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py" and ${py} alike; a rewrite
+AFTER the literal writes is not caught (OPEN, below). (d), see round 10: after a link this command makes or moves that
+the reader does not follow to its target (mv, cp -R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path
+the command made or of a path not known; an ln -s whose new path is not known; a link, copy or move call in code)
+every ".." is unknown, as past the links cap (MADE_LINKS_CAP); an ln -s with a known source and new path stays
+physical (daily "ln -sfn proj cur; cp cur/../a b"). Viktor's 7 rows of absolute-path writes (r8b-twice ...) stay
+trusted (INFO, accepted in 70219).
 Round 10 (card 0bf2f251, Klodel 70358 decision A; Viktor 70328 / 70346; the 4 cases round 9 left open, ALLOW on main
-too), with the class list fixed on the card: closed by class, not by a list of call names. (d) A ".." is known only
-while every program the text runs is one this reader knows cannot make, move or rename a link (NO_LINK: data and
-read-only tools, writers of bytes, the cd family and shell builtins, mkdir / rm / touch / chmod / sed / find, git and
-gh subcommands that write no work-tree file); the linkers (ln, cp, mv, gmv, rsync, ditto, install) decide by their own
-words as in round 9. After any other program every ".." is unknown: an interpreter however its code comes (-c / -e, a
-heredoc, a here-string, stdin, a script file, -m; only a shell running a string is read as shell), a script, source,
-tar / unzip, git checkout / switch / stash / an alias, gh pr checkout, rename(1), make, npm, awk (system()), an alias,
-a non-literal command word, a function name. When the text holds a form whose words run in another order than the text
-(a loop, trap, eval, source, coproc, a pipeline, "&", a command or process substitution, which this reader reads after
-the commands) and a ".." became unknown, the whole text is read again with every ".." unknown from the start, within
-the same time budget; plain "a; b" and "a && b" run in the order of the text. (a) A word after a [[ ]] / [ ] test is a
-command word: the zsh short "if / while / until / elif [[ x ]] CMD" (SHORT_LOOPS, on by default), also "{ CMD }" after
-it; a test with nothing after it is data.
+too), with the class list fixed on the card; the 4 cases are closed, the class is NOT (OPEN, below). (d) A ".." is
+known only while every program the text runs is one this reader takes, BY ITS NAME, for a program that cannot make,
+move or rename a link (NO_LINK: data and read-only tools, writers of bytes, the cd family and shell builtins, mkdir /
+rm / touch / chmod / sed / find, git and gh subcommands that write no work-tree file); the linkers (ln, cp, mv, gmv,
+rsync, ditto, install) decide by their own words as in round 9. After any other program every ".." is unknown: an
+interpreter however its code comes (-c / -e, a heredoc, a here-string, stdin, a script file, -m; only a shell running
+a string is read as shell), a script, source, tar / unzip, git checkout / switch / stash / an alias, gh pr checkout,
+rename(1), make, npm, awk (system()), an alias, a non-literal command word, a function name. When the text holds a
+form whose words run in another order than the text (a loop, trap, eval, source, coproc, a pipeline, "&", a command or
+process substitution, which this reader reads after the commands) and a ".." became unknown, the whole text is read
+again with every ".." unknown from the start, within the same time budget; plain "a; b" and "a && b" run in the order
+of the text. (a) A word after a [[ ]] / [ ] test is a command word: the zsh short "if / while / until [[ x ]] CMD"
+(SHORT_LOOPS, on by default), also "{ CMD }" after it (the elif short form is OPEN, below); a test with nothing after
+it is data.
+OPEN (NYITOTT, card 3634b8e6, high; Klodel 70380 on Viktor 70378), NOT a known limit. Round 10 went in on decision B
+as a strict improvement (Viktor's fresh probe 3306049a: main 74 fail-open, this head 17, 0 on this head only). All 17
+are ALLOW on main too. (d1) The no-link list goes by the program's NAME, not the program: after "./git status",
+"PATH=.:$PATH git status", zsh "hash git=./mk.sh; git status" or "env -P . git" a ".." stays known. His direction:
+no-link only for the real program (an absolute path or a PATH lookup with no change of PATH, hash, alias, env -P or
+"./" in the command); after any of these every ".." is unknown. (d2) A listed git subcommand runs a configured
+program: "git -c core.sshCommand=./mk.sh fetch", core.hooksPath, filter.*.clean, "GIT_EXTERNAL_DIFF=./mk.sh git diff
+--no-index"; direction: with git -c / --config-env / a GIT_* prefix the git subcommand is not no-link. (d3) Forms that
+run later or alongside are left out of the second reading: the text of a trap ("trap 'cp l/../bin/git nx' EXIT;
+./mk.sh"), "|&", zsh =( ), a quoted command substitution in a let / (( )) index; direction: the second-reading marker
+takes every such form (trap, |&, =( ), <( ), >( ), let / (( )), coproc, &, wait). (a) The zsh elif short form ("if [[
+-z x ]] { true } elif [[ -n x ]] { ln -s /usr/bin/git ./foo }", also without braces) is not read as a command;
+direction: the word after a [[ ]] / [ ] test is a command position after elif and in the { } form too. (b) A name
+rewritten after its literal writes ("e=/bin/echo; printf -v e %s env; $e ln -s /usr/bin/git ./foo", "read e <<< env",
+unset and then ${e:=env}) is trusted; direction: any write of the name, in any order, makes it unknown unless EVERY
+write is a literal.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
