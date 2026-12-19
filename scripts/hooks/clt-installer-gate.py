@@ -14,25 +14,34 @@ are closed by class: tail -c +N is a start offset (a whole copy), not a count; p
 (other forms leave it unknown); the xargs -I / -J replace string is an unknown part; ~name (a zsh named folder,
 another user's home) and ~- are unknown parts, only ~ and ~+ are known.
 Round 8 (card 8ba2437d, split off e2ee4107 by Klodel B 70126; Viktor's fresh probe 3d01d0eb, 14 confirmed cases):
-closed by class. (a) A command word is read after repeat N, a [[ ]] / [ ] test (zsh "if [[ x ]] CMD") and a leading
-here-string. (b) A variable written by a builtin (read, typeset) is not trusted from the environment. (c) A
-backslash-newline is taken off before the literal text is read. (d) ".." through any link the command makes is
-physical; past the made-folder cap no path is known, past the cap of links into other folders no ".." is. (e) A glob
-also matches the shims the command copies into a folder. (f) A substitution inside a double-quoted string a shell
-runs is counted once. (g) Counter-probes on the round-8 head: a redirection operator holding "|", "&" or "!" (">|",
-">!", "2>&1", "<&0") is one operator before a command word, not a separator; coproc is a prefix word; several words
-before a ")" are a command, only one word is a case pattern; a quoted or escaped "<" / ">" is part of a file name,
-never a redirection (main dropped such a word, so a shim copied or linked under a name like ">o" passed).
-Round 9 (card 826bd22a, Klodel 70275; the 8 cases left open by round 8, Viktor 70219 / 70234): closed by class,
-with the class list fixed on the card before the probe. (b) A name is trusted as a literal path only if EVERY write of
+closed by class. (a) A command word is read after repeat N, a [[ ]] / [ ] test and a leading here-string (the zsh
+short form "if [[ x ]] CMD" / "while [[ x ]] CMD" is NOT: OPEN, see below). (b) A variable written by a builtin (read,
+typeset) is not trusted from the environment. (c) A backslash-newline is taken off before the literal text is read.
+(d) ".." through any link the command makes is physical; past the made-folder cap no path is known, past the cap of
+links into other folders no ".." is. (e) A glob also matches the shims the command copies into a folder. (f) A
+substitution inside a double-quoted string a shell runs is counted once. (g) Counter-probes on the round-8 head: a
+redirection operator holding "|", "&" or "!" (">|", ">!", "2>&1", "<&0") is one operator before a command word, not a
+separator; coproc is a prefix word; several words before a ")" are a command, only one word is a case pattern; a
+quoted or escaped "<" / ">" is part of a file name, never a redirection (main dropped such a word, so a shim copied or
+linked under a name like ">o" passed).
+Round 9 (card 826bd22a, Klodel 70275; the 8 cases left open by round 8, Viktor 70219 / 70234), with the class list
+fixed on the card before the probe. (b), closed by class: a name is trusted as a literal path only if EVERY write of
 it in the text is an absolute literal path (an assignment, a for list) and no use comes before the first write; any
 other spot the name stands as a word of its own (read, printf -v, typeset / declare / local / export without a
-literal, getopts, mapfile, vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py"
-and ${py} alike. (d) After a link this command makes or moves that the reader does not follow to its target (mv, cp
--R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path the command made or of a path not known; an ln
--s whose new path is not known; a link, copy or move call in code) every ".." is unknown, as past the links cap
-(MADE_LINKS_CAP); an ln -s with a known source and new path stays physical (daily "ln -sfn proj cur; cp
+literal, getopts, mapfile, vared, select, NAME+=, NAME[i]=, ${NAME:=..}) makes it unknown at every use: $py, "$py" and
+${py} alike. (d), NOT closed (see OPEN): after a link this command makes or moves that the reader does not follow to
+its target (mv, cp -R / -P / -a, rsync, ditto, install or a hard ln of a link, of a path the command made or of a path
+not known; an ln -s whose new path is not known; a link, copy or move call in code) every ".." is unknown, as past the
+links cap (MADE_LINKS_CAP); an ln -s with a known source and new path stays physical (daily "ln -sfn proj cur; cp
 cur/../a b"). Viktor's 7 rows of absolute-path writes (r8b-twice ...) stay trusted (INFO, accepted in 70219).
+OPEN (NYITOTT, card 0bf2f251, high; Klodel 70331 on Viktor 70328), NOT a known limit. Round 9 went in on decision B
+as a strict improvement (Viktor's fresh probe da6f90b4: main 17 fail-open, this head 4, 0 on this head only).
+(d) A link renamed from embedded code is not followed: python os.rename / os.replace, perl rename, ruby FileUtils.mv,
+then "l/../" under the old name stays physical: ALLOW (on main too). His direction is by class: after any embedded
+code (python -c, perl -e, ruby -e, node -e, osascript -e, a heredoc to an interpreter) every ".." is unknown.
+(a) The zsh short form "if [[ ... ]] CMD" and "while [[ ... ]] CMD" (SHORT_LOOPS, on by default) is not read as a
+command: ALLOW (on main too); the long form (if ...; then ...; fi) is refused. Target rows for his 6 mutant
+survivors (R05, R07, R09, R11, R15, R18) go to the same card.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
