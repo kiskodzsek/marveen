@@ -593,6 +593,155 @@ for cmd in FX_BLOCK + FX_ALLOW:
         fails += 1
         print(f'FAIL fixture want={"link_copy" if cmd in FX_BLOCK else None} got={got}: {cmd!r}')
 _sh.rmtree(fxd, ignore_errors=True)
+# round 9 (card 826bd22a): the closed class list of Klodel's frame (card comment), Viktor 70219 / 70234.
+# (d) after a link this command makes or moves that the reader does not follow (mv / cp -R / -P / -a / rsync / ditto /
+# install / a hard ln of a link, an ln -s of a made link or to an unknown path, a link call in code, past the links cap)
+# every ".." is unknown; (b) a name is trusted only if every write of it in the text is a literal absolute path and no
+# use comes before the first write. @D is a fixture folder with us -> /usr/share and proj/sub (no shims).
+r9d = os.path.realpath(_tf.mkdtemp(prefix='clt-gate-r9-'))
+os.symlink('/usr/share', os.path.join(r9d, 'us'))
+os.symlink('/usr/share', os.path.join(r9d, 'us.d'))  # a name with a dot: the stand-in is_shim never calls it a shim
+os.makedirs(os.path.join(r9d, 'proj', 'sub'))
+
+
+def r9_links(n, t):
+    return '; '.join('ln -s %s @D/n%d' % (t, i) for i in range(n))
+
+
+R9 = [
+    # (d) Viktor's four
+    ('link_copy', r9_links(33, '/usr/share') + '; cp @D/n32/../bin/git ./foo'),
+    ('link_copy', r9_links(200, '/usr/share') + '; cp @D/n199/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share l0; mv l0 l; cp @D/l/../bin/git ./foo'),
+    ('link_copy', 'cp -R us l2; cp @D/l2/../bin/git ./foo'),
+    # (d) the class axes: moved, copied, linked again, into a folder, unknown new path, code, hard link, cd through it
+    ('link_copy', 'ln -s /usr/share l0; mv l0 l; cp l/../bin/git ./foo'),
+    ('link_copy', 'cp -P us l3; cp l3/../bin/git ./foo'),
+    ('link_copy', 'cp -a us l4; cp l4/../bin/git ./foo'),
+    ('link_copy', 'rsync -l us l5; cp l5/../bin/git ./foo'),
+    ('link_copy', 'ditto us l6; cp l6/../bin/git ./foo'),
+    ('link_copy', 'install us l; cp l/../bin/git ./foo'),
+    ('link_copy', 'ln us hl; cp hl/../bin/git ./foo'),
+    ('link_copy', 'mkdir dd; ln -s /usr/share l7; mv l7 dd/; cp dd/l7/../bin/git ./foo'),
+    ('link_copy', 'mkdir d; ln -s /usr/share d/x; mv d e; cp e/x/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share a; ln -s a b; cp b/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share a; ln -s @D/a b; cp @D/b/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share a; cp -a a b; cp b/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share a; rsync -a a b; cp b/../bin/git ./foo'),
+    ('link_copy', 'ln -sfn /tmp l; ln -sfn /usr/share l; cp l/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share $X; cp n/../bin/git ./foo'),
+    ('link_copy', 'ln -s -t . /usr/share; mv share l; cp l/../bin/git ./foo'),
+    ('link_copy', "python3 -c 'import os; os.symlink(\"/usr/share\", \"l\")'; cp l/../bin/git ./foo"),
+    ('link_copy', 'ln -s /usr/share l && cd l && cp ../bin/git @D/foo'),
+    ('link_copy', 'ln -s /usr/share l; cd l/..; cp bin/git @D/foo'),
+    ('link_copy', 'ln -s /usr/share a; cp a/../bin/gi[t] ./foo'),
+    ('link_copy', 'ln -s /usr/share a; cp $PWD/a/../bin/git ./foo'),
+    # the same with names that cannot read as a shim's name, so only the round-9 rule can refuse them
+    ('link_copy', 'ln -s /usr/share l0.d; mv l0.d l.d; cp @D/l.d/../bin/git ./foo'),
+    ('link_copy', 'cp -R us.d l2.d; cp @D/l2.d/../bin/git ./foo'),
+    ('link_copy', 'cp -R us.d l2.d; cp @D/l2.d/$Y/../../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share $X; cp @D/n/../bin/git ./foo'),
+    ('link_copy', 'cp -R $Z l2.d; cp @D/l2.d/../bin/git ./foo'),
+    ('link_copy', 'cp -R $Z/x.d l2.d; cp @D/l2.d/../bin/git ./foo'),
+    ('link_copy', 'ln -s /usr/share @D/proj/x.d; mv @D/proj @D/e.d; cp @D/e.d/x.d/../bin/git ./foo'),
+    # round 8 (e) (Viktor 70219 R8-E01 / E02 / E03): a glob sees the command's own shim copies; ".." after a glob
+    ('link_copy', 'mkdir d.d; cp /usr/bin/git d.d/; mv d.d/gi[t] d.d/foo'),
+    ('link_copy', 'cp /usr/bin/git @D/proj/; cp @D/p*j/git /tmp/foo'),
+    ('link_copy', 'ln -s /usr/share u1.d; cp @D/u[1].d/../bin/git ./foo'),
+    # (b) Viktor's four, and the class axes: every builtin write, quoted and braced, a use before the first write
+    # (the data is x, never cd: a cd word the reader does not follow refuses the text on its own, round 6 K2)
+    ('link_copy', '$py /usr/bin; py=/usr/bin/true; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; read -r py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; printf -v py %s x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; read -r py; "$py" /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; read -r py; ${py} /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; read -r py; "${py}" /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; printf -vpy x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; typeset py=$1; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; declare py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; getopts ab py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; mapfile py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; readarray py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; vared py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; read py?x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; read py<<<x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; unset py; : ${py:=x}; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; : ${py:=x}; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; for py in $X; do $py /usr/bin; done; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; for py (x) $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; select py in x; do $py /usr/bin; done; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; py[0]=x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; let py=1; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', "py=/usr/bin/true; eval 'py=x'; $py /usr/bin; cp gi[t] /tmp/foo"),
+    ('link_copy', 'py=/usr/bin/true; : $((py=1)); $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; typeset -n q=py; q=x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', '$py /usr/bin; for py in /usr/bin/true; do :; done; cp gi[t] /tmp/foo'),
+    ('link_copy', 'f() { local py=$1; $py /usr/bin; }; f x; cp gi[t] /tmp/foo'),
+    ('link_copy', 'export py=$1; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'read py; $py /usr/bin; cp gi[t] /tmp/foo'),
+    # the name as a word right after a separator, and at the very end of the text (Viktor 70219 R8-B02 / R8-B03)
+    ('link_copy', 'py=/usr/bin/true;py[1]=x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true&&(py[1]=x); $py /usr/bin; cp gi[t] /tmp/foo'),
+    ('link_copy', 'py=/usr/bin/true; $py /usr/bin; cp gi[t] /tmp/foo; read py'),
+    ('rename', 'py=; py+=x; $py /usr/bin; cp gi[t] /tmp/foo'),
+    # ALLOW: the daily forms (14-day replay) and a ".." through a link the reader follows (indep3, cltr8 OK rows)
+    (None, 'py=/usr/bin/python3; $py -I x.py; cp a.txt b.txt'),
+    (None, 'py=/usr/bin/python3; "$py" -I x.py'),
+    (None, 'py=/opt/homebrew/bin/python3; ${py} -I x.py'),
+    (None, 'for py in /usr/bin/python3 /opt/homebrew/bin/python3; do $py --version; done'),
+    (None, 'py=/usr/bin/python3; $py a.py; py=/opt/homebrew/bin/python3; $py b.py'),
+    (None, 'py=/usr/bin/python3; $py x.py y.py -m py_compile'),
+    (None, 'py=/usr/bin/python3; $py -I ../x.py'),
+    (None, 'ln -sfn proj/sub cur; cp cur/../a.txt b.txt'),
+    (None, 'ln -sfn proj cur; cd cur; cp ../f.txt g.txt'),
+    (None, r9_links(40, '@D/proj/sub') + '; cp @D/n39/../a.txt @D/b.txt'),
+    (None, 'ln -s a.txt b.txt; cp ../c.txt d.txt'),
+    (None, 'mv a.txt b.txt; cp ../c.txt d.txt'),
+    (None, 'ln -s /usr/share n0; ls n0/../bin'),
+    # round 8 (f) (Viktor 70219 R8-F02): a substitution only the shell string sees (an escaped one) is counted once
+    (None, 'sh -c "x=$(cd /tmp && pwd); y=\\$(cd /tmp && pwd)"; cp gi[t] /tmp/foo'),
+]
+for want, cmd in R9:
+    got = gate.judge(cmd.replace('@D', r9d), gate.Ctx(r9d, os.environ))
+    if got != want:
+        fails += 1
+        print(f'FAIL r9 want={want} got={got}: {cmd[-90:]!r}')
+# a glob past its cap is a source not known (a link among the matches): after it a ".." is unknown
+r9_cap = gate.GLOB_CAP
+gate.GLOB_CAP = 2
+for k in ('k1.d', 'k2.d', 'k3.d'):  # k2.d/s.d is a link; a copy keeping the name is not refused on its own
+    os.mkdir(os.path.join(r9d, k))
+    if k == 'k2.d':
+        os.symlink('/usr/share', os.path.join(r9d, k, 's.d'))
+    else:
+        os.mkdir(os.path.join(r9d, k, 's.d'))
+for r9_glob in ('cp -R @D/k*.d/s.d @D/y.d/; cp @D/y.d/s.d/../bin/git ./foo',
+                'mv @D/k*.d/s.d @D/y.d/; cp @D/y.d/s.d/../bin/git ./foo'):  # mv makes no folder: only round 9 (d)
+    r9_got = gate.judge(r9_glob.replace('@D', r9d), gate.Ctx(r9d, os.environ))
+    if r9_got != 'link_copy':
+        fails += 1
+        print(f'FAIL r9 glob past the cap want=link_copy got={r9_got}: {r9_glob!r}')
+gate.GLOB_CAP = r9_cap
+_sh.rmtree(r9d, ignore_errors=True)
+# a name the text does not write: the environment's absolute path is trusted (round 7b), read or not
+r9_env = dict(os.environ, XPY='/usr/bin/python3')
+for r9_cmd, r9_want in (('$XPY -I x.py; cp gi[t] /tmp/foo', None), ('"$XPY" -I x.py; cp gi[t] /tmp/foo', None),
+                        ('read XPY; $XPY -I x.py; cp gi[t] /tmp/foo', 'link_copy')):
+    r9_got = gate.judge(r9_cmd, gate.Ctx(_TEST_CWD, r9_env))
+    if r9_got != r9_want:
+        fails += 1
+        print(f'FAIL r9 env want={r9_want} got={r9_got}: {r9_cmd!r}')
+# the links cap: full exactly past MADE_LINKS_CAP entries, never before (Viktor 70219 R8-D01)
+capx = gate.Ctx('/', os.environ)
+for i in range(gate.MADE_LINKS_CAP):
+    capx.note_made_dir('/nx/%d' % i, '/tmp')
+if capx.made_links_full or capx.dotdot_unknown():
+    fails += 1
+    print('FAIL r9 links cap: full at the cap')
+capx.note_made_dir('/nx/last', '/tmp')
+if not capx.made_links_full or capx.phys('/nx/0/../a') is not None:
+    fails += 1
+    print('FAIL r9 links cap: not full past the cap, or a ".." known past it')
 # past the time budget the gate refuses (fail-closed), it does not let the command through
 over = gate.Ctx('/', os.environ)
 over.deadline = 0
@@ -667,7 +816,7 @@ if sys.platform == 'darwin':
         print(f'FAIL live glob want installer: {glob_cmd!r}')
 else:
     print('SKIP live is_shim (not macOS)')
-total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + 2 + 5 + live
+total = len(BLOCK) + len(ALLOW) + len(FX_BLOCK) + len(FX_ALLOW) + len(R9) + 2 + 3 + 2 + 2 + 5 + live
 print(f'{"PASS" if fails == 0 else "FAIL"} clt-installer-gate: {total - fails}/{total}')
 os.chdir(HERE)
 os.rmdir(_TEST_CWD)  # the table writes nothing there; a leftover fails loudly
