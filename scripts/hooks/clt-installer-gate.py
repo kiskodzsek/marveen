@@ -50,22 +50,33 @@ again with every ".." unknown from the start, within the same time budget; plain
 of the text. (a) A word after a [[ ]] / [ ] test is a command word: the zsh short "if / while / until [[ x ]] CMD"
 (SHORT_LOOPS, on by default), also "{ CMD }" after it (the elif short form is OPEN, below); a test with nothing after
 it is data.
-OPEN (NYITOTT, card 3634b8e6, high; Klodel 70380 on Viktor 70378), NOT a known limit. Round 10 went in on decision B
-as a strict improvement (Viktor's fresh probe 3306049a: main 74 fail-open, this head 17, 0 on this head only). All 17
-are ALLOW on main too. (d1) The no-link list goes by the program's NAME, not the program: after "./git status",
-"PATH=.:$PATH git status", zsh "hash git=./mk.sh; git status" or "env -P . git" a ".." stays known. His direction:
-no-link only for the real program (an absolute path or a PATH lookup with no change of PATH, hash, alias, env -P or
-"./" in the command); after any of these every ".." is unknown. (d2) A listed git subcommand runs a configured
-program: "git -c core.sshCommand=./mk.sh fetch", core.hooksPath, filter.*.clean, "GIT_EXTERNAL_DIFF=./mk.sh git diff
---no-index"; direction: with git -c / --config-env / a GIT_* prefix the git subcommand is not no-link. (d3) Forms that
-run later or alongside are left out of the second reading: the text of a trap ("trap 'cp l/../bin/git nx' EXIT;
-./mk.sh"), "|&", zsh =( ), a quoted command substitution in a let / (( )) index; direction: the second-reading marker
-takes every such form (trap, |&, =( ), <( ), >( ), let / (( )), coproc, &, wait). (a) The zsh elif short form ("if [[
--z x ]] { true } elif [[ -n x ]] { ln -s /usr/bin/git ./foo }", also without braces) is not read as a command;
-direction: the word after a [[ ]] / [ ] test is a command position after elif and in the { } form too. (b) A name
-rewritten after its literal writes ("e=/bin/echo; printf -v e %s env; $e ln -s /usr/bin/git ./foo", "read e <<< env",
-unset and then ${e:=env}) is trusted; direction: any write of the name, in any order, makes it unknown unless EVERY
-write is a literal.
+Round 11 (card 3634b8e6, Klodel 70655 decision B on Viktor 70648): the 17 cases round 10 left open (d1, d2, d3, a,
+b) and Viktor's two hint-free forms are closed by a method change, not one form at a time. With a SIGNAL in the text (a
+shim folder or a PATH lookup hint, the installer words, or ".." with a copying word) the text may use only a closed,
+simple grammar, and anything else is refused ("unproven") before the reader looks at it: literal command words (an
+absolute path, or a name without "/"); no prefix assignment, no compound, no function, no substitution as a command
+word, no background "&", no process or arithmetic substitution; no word that changes lookup or defines code (hash,
+alias, trap, eval, source, read, export, printf -v, ...); no git -c / --config-env / --exec-path; with a signal,
+launchctl, tmux, screen, at, batch, crontab and ssh are refused in any form (PLAIN_SIGNAL_BAD). A command of the
+copying class (find -exec, xargs, sh -c, an interpreter, osascript, dd, tee, install, cat / printf / echo into a file)
+does not switch the grammar on; it turns the hint on (an unknown part may be a shim), and an interpreter's copy, link,
+rename or run call takes literal arguments only. Two closed allowances keep the daily forms: a standalone NAME=value of
+a name neither zsh nor bash uses (man zshparam, bash, zshmodules) and not in the environment, without an index; env -i
+with PATH, HOME, LANG, LC_ALL, TMPDIR, USER, TERM only (a PATH of literal absolute folders) and an absolute command
+word. The cost, measured on 14 days of the fleet's Bash calls: 2309 of 118998 unique calls refused, main 107 (Viktor
+70648); the narrowing is backlog, planned / low.
+OPEN (NYITOTT, card d9e5f31f, high; split off 3634b8e6 by Klodel 70665 / 70670 on Viktor 70648), NOT a known limit. Round 11 went in on decision B
+as a strict improvement (Viktor's fresh probe de57707a: main 36 fail-open, this head 6, 0 on this head only); all of
+them are ALLOW on main too. The common class: in interpreter code the rule looks only at a parenthesised, listed call
+name; a call the list does not know, or one that comes without parentheses, a name, or on stdin, is not caught.
+(e1) A byte copy in interpreter code through read + write, outside the call list: python open().read() + write,
+pathlib read_bytes / write_bytes, node fs.readFileSync / writeFileSync, ruby binread / binwrite, perl slurp + print,
+python shutil.which("git") + write + chmod, write + chmod + os.execv in one call. (e2) perl symlink without
+parentheses, perl exec {$p} (block form), "echo ... | tclsh" (code on stdin), osascript "do shell script" with a
+string joined at run time (2 forms), JXA doShellScript. Direction (Viktor 70648): in interpreter code (python, node,
+ruby, perl, tclsh, osascript / JXA, any -c / -e / stdin / heredoc form) EVERY byte-writing call and EVERY running call
+falls under the literal rule, recognised without depending on parentheses, the list or where the code comes from; the
+other way round, interpreter code under the switch is ALLOW only when proven free of such calls.
 
 Round 6 (card e2ee4107, split off fb884720 by Klodel 69981; Viktor 69978: 25 probe cases + 7 of his own), the
 structural plan A with the class list fixed before the probe: K2, the core: when the text holds ANY form that changes
@@ -109,7 +120,9 @@ $(..) inside $((..)) and nested in an expanding heredoc runs; the output of a su
 the command word is code; a decoder (base64 -d, xxd -r, gunzip, tr ..) piped into a shell or interpreter is unproven;
 raw file primitives (io.FileIO, os.open/read/write, File.new, perl open FH / print FH / readline, node fs, cpSync,
 getBuiltinModule, open() with a variable mode) are sinks; os.exec* under an import alias; JXA doShellScript is a shell
-call; PATH lookup by the mode bits (a sandbox that denies exec makes access() lie).
+call; PATH lookup by the mode bits (a sandbox that denies exec makes access() lie). These are caught only in the
+parenthesised, listed call forms; a read + write byte copy (node fs too) and JXA doShellScript in the forms of the
+round-11 OPEN (e1) / (e2) above are not.
 
 What is refused (exit 2):
   link_copy      a shim's bytes or a link to it under ANOTHER file name: ln, cp, ditto, rsync, install, link, mv, and
@@ -172,7 +185,8 @@ skipped (sudo -u X, env -u X / -S str / -Sstr, nice -n N, xargs -I X, arch -arch
 N; exec @ARGV', find -exec; a prefix by its path too). An unknown command word or a script file: each later word that
 could start a command (found on PATH, or a path to an executable file) is judged as one, three runner levels deep (16,
 6, 3 words); xcode-select, softwareupdate and the installer words in code that has a sink must lie in a proven span too.
-Allowed on purpose: quitting the dialog, pgrep/ps/grep of its name, xcode-select -p, launchctl print/kill/disable,
+Allowed on purpose: quitting the dialog, pgrep/ps/grep of its name, xcode-select -p, launchctl print/kill/disable
+(only in a text with no round-11 signal: with a signal, launchctl is refused in any form, PLAIN_SIGNAL_BAD),
 open -R (reveal), reading or hashing a binary, a shim under its own name, a copy of a non-shim (/usr/bin/true,
 /bin/sleep), exec -a of a non-shim.
 Shims measured 2026-12-18 on the mini (macOS 27.0.1, files naming libxcselect.dylib): /usr/bin 107 of 923,
