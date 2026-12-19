@@ -807,7 +807,7 @@ GLUED_CODE_RX = re.compile(r'^-[A-Za-z]*[ceE](?=.)')
 CODE_ARG_RX = re.compile(r'(?:^|[\s;&|(`])(?:(?:-[A-Za-z]*[ceEp](?:\s+--)?|--eval|--print|--command|eval)\s+|'
                          r'-[A-Za-z]*[ceE]|--(?:eval|print|command)=)$')
 INTERP_RX = re.compile(r'^(?:(?:ba|z|da|k|c|tc|fi)?sh|python[\d.]*|node|deno|bun|ruby|perl[\d.]*|php|osascript|swift|'
-                       r'pwsh|tclsh|lua|irb)$')
+                       r'pwsh|tclsh|wish|expect|lua|irb)$')
 SHELL_RX = re.compile(r'^(?:(?:ba|z|da|k)?sh)$')
 OPT_ARG_INTERP = {'-X', '-W', '-m', '-O', '-r', '--require', '-I', '-x', '-l'}
 STDIN_PATHS = ('-', '/dev/stdin', '/dev/fd/0')
@@ -2252,6 +2252,11 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
 
     # interpreters: the code arguments are judged as code; an escaped (unquoted) one too
     if INTERP_RX.match(name):
+        if CLOSED_GRAMMAR and (ctx.hint or ctx.switch) and re.match(r'^(?:tclsh|wish|expect)[\d.]*$', name):
+            # round 12 (D), card d9e5f31f: Tcl code (tclsh, wish, expect: a script file, -c, stdin) is not read by
+            # this reader; its file copy / file link / exec / spawn run anything, so a Tcl run with the hint on is
+            # not proven (Viktor 70690: expect -c 'spawn ..' is the same family)
+            return 'unproven', None
         code_at, glued_at, end = interp_opts(name, args)
         # round 10 (d), card 0bf2f251 (Viktor 70328 / 70346, Klodel 70358): code may rename, move or link a link this
         # reader does not follow (os.rename / os.replace, pathlib, perl rename, FileUtils.mv, a name built at run time,
@@ -2260,23 +2265,35 @@ def judge_simple(toks, ctx, depth, later=(), nested=0):
         # shell, and a mv or ln in them decides as anywhere else.
         if not (SHELL_RX.match(name) and code_at):
             ctx.link_made = True
-        for k2 in code_at:
-            if k2 >= len(args):
-                continue
-            txt = plain(args[k2])
-            if name != 'osascript':
-                r = judge(txt, ctx, depth + 1, shell=name) if SHELL_RX.match(name) else code_judge(txt, ctx, depth)
+        ctx.r12_stdout = bool(outs or later)  # round 12 (B): where this interpreter's stdout goes
+        if not SHELL_RX.match(name):  # round 12 (A): heredoc code languages (a shell's text is read as shell)
+            ctx.r12_langs = getattr(ctx, 'r12_langs', frozenset()) | {name}
+        ctx.r12_lang = name
+        ctx.r12_any_out = bool(getattr(ctx, 'r12_any_out', False) or outs or later)
+        try:
+            for k2 in code_at:
+                if k2 >= len(args):
+                    continue
+                txt = plain(args[k2])
+                if name != 'osascript':
+                    r = judge(txt, ctx, depth + 1, shell=name) if SHELL_RX.match(name) else code_judge(txt, ctx, depth)
+                    if r:
+                        return r, None
+                    if not ctx.r12_stdout and not SHELL_RX.match(name):
+                        # judged with its real stdout: the second reading of the same text (s.code) may use it
+                        ctx.r12_ok = getattr(ctx, 'r12_ok', frozenset()) | {txt}
+                own.add(argi[k2])
+            if name == 'osascript':
+                script = '\n'.join(plain(args[k2]) for k2 in code_at if k2 < len(args))
+                r = code_judge(script, ctx, depth)
                 if r:
                     return r, None
-            own.add(argi[k2])
+        finally:
+            ctx.r12_stdout = True
+            ctx.r12_lang = None
         for k2 in glued_at:
             if not SHELL_RX.match(name):
                 own.add(argi[k2])
-        if name == 'osascript':
-            script = '\n'.join(plain(args[k2]) for k2 in code_at if k2 < len(args))
-            r = code_judge(script, ctx, depth)
-            if r:
-                return r, None
         # options and their values ("sh -c" with no string: end is past the words)
         own |= {argi[k2] for k2 in range(min(end, len(argi))) if k2 not in code_at and k2 not in glued_at}
         codes = [plain(args[k2]) for k2 in code_at if k2 < len(args)] + [plain(args[k2])[2:] for k2 in glued_at]
@@ -3012,12 +3029,13 @@ SINK_RX = re.compile(r'(?:\b|_)(?:system|exec(?:[vl]p?e?|Sync|File(?:Sync)?)?|sp
                      r'globals|locals|methodcaller|attrgetter|eval|child_process|require|import\s*\(|vm|Worker|dlopen|'
                      r'binding|Open3|Process|Kernel|send|public_send|instance_eval|class_eval|FileUtils|Fiddle|'
                      r'syscall|qx|tell|application|activate|launch\w*|doShellScript|ObjC|shell\s+script|run\s+script|'
+                     r'Application|ShellScript|NS[A-Z]\w*|load\s+script|do\s+script|use\s+framework|'  # round 12 (C)
                      r'open\s+location|pipe\w*|binmode|sysread|mmap|asyncio|multiprocessing|os\.(?:posix_)?spawn|'
                      # file primitives (independent probe, round 3): raw descriptors, handles, node fs
                      r'FileIO|(?:os|posix)\.(?:open|read|write|pread|pwrite|fdopen|dup2?|copy_file_range|sendfile)|'
                      r'File\.new|IO\.(?:new|sysopen|copy_stream|binread|read|write)|sysopen|syswrite|readline|'
                      r'fs|cpSync|cp|getBuiltinModule|openSync|writeSync|readSync|writeFile\w*|createWriteStream)\b'
-                     r'|%x|`|<\$?[A-Za-z_]\w*>|\bopen\b[^;\n]*\||\b(?:cp|mv|move|ln|syscopy)\s*[(\s]'
+                     r'|%x|\$\.[A-Za-z_]|`|<\$?[A-Za-z_]\w*>|\bopen\b[^;\n]*\||\b(?:cp|mv|move|ln|syscopy)\s*[(\s]'
                      r'|\bopen\s*\(?\s*(?:my\s+)?(?:\$\w+|[A-Z_][A-Z_0-9]*)\s*,'  # perl open(FH / $fh, ..): a handle
                      r'|\bopen\s*\([^()\n]*,\s*(?:mode\s*=\s*)?[A-Za-z_]\w*\s*[,)]'  # open(p, mode_var): mode unknown
                      r'|\bprint\s+\{?\$?[A-Z_]\w*\}?\s+(?![,;=)])')  # perl print FH ..: writes to a handle
@@ -3059,7 +3077,7 @@ def _code_judge(text, ctx, depth):
     if not code_has_sink(text):
         return None  # nothing in this code can run, link, copy, open anything or read bytes: its strings are data
     if CLOSED_GRAMMAR and (ctx.hint or ctx.switch):
-        r = code_args_check(text, in_str)
+        r = code_args_check(text, in_str) or code_r12_check(text, in_str, ctx)
         if r:
             return r
     for lits, a, b in arg_lists(text):  # ["cmd", "arg", ...] / system "cmd", "arg": a command line
@@ -3260,7 +3278,7 @@ DOTDOT_RX = re.compile(r'(?<![\w.])\.\.(?![\w.])')
 COPY_WORD_RX = re.compile(r'(?<![\w.-])(?:' + '|'.join(sorted(LINKERS)) + r')(?![\w.-])')
 CLASS_RX = re.compile(
     r'(?<![\w.-])(?:xargs|osascript|dd|tee|g?install|python[\d.]*|pypy[\d.]*|perl[\d.]*|ruby|node|nodejs|deno|bun|'
-    r'php|lua|tclsh|swift)(?![\w.-])'
+    r'php|lua|tclsh|wish|expect|swift)(?![\w.-])'
     r'|(?<![\w.-])find(?![\w.-])[^\n;&|]*?\s-(?:exec|execdir|ok|okdir)(?![\w-])'
     r'|(?<![\w.-])(?:ba|z|da|k|c|tc|fi|mk|r)?sh(?![\w.-])[^\n;&|]*?\s-[a-zA-Z]*c(?![\w-])'
     r'|(?<![\w.-])(?:cat|printf|echo|print)(?![\w.-])[^\n;&|]*?(?<![\d&>])>{1,2}\|?(?!&)(?!\s*/dev/null(?![\w/.-]))')
@@ -3424,11 +3442,12 @@ def plain_env_i(args, ctx):
     return plain_cmd(args[k:], ctx)
 
 
-CODE_CALL_RX = re.compile(
-    r'(?<![\w$])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)(symlink(?:Sync|_to)?|hardlink_to|link(?:Sync)?|copy(?:2|file|tree|'
-    r'fileobj|File|FileSync|_file|_entry|_stream)?|cpSync|cp|ln(?:_sf?|_s)?|install|move|rename(?:Sync)?|replace|'
-    r'system|popen|Popen|run|call|check_call|check_output|getoutput|getstatusoutput|exec[lv]?p?e?|execSync|execFile|'
-    r'execFileSync|spawn[lv]?p?e?|spawnSync|posix_spawnp?|fork|syscall|sysopen)\s*\(')
+R12_NAMES = (r'symlink(?:Sync|_to)?|hardlink_to|link(?:Sync)?|copy(?:2|file|tree|'
+             r'fileobj|File|FileSync|_file|_entry|_stream)?|cpSync|cp|ln(?:_sf?|_s)?|install|move|rename(?:Sync)?|replace|'
+             r'system|popen[23]?e?|Popen|run|call|check_call|check_output|getoutput|getstatusoutput|exec[lv]?p?e?|execSync|'
+             r'execFile|execFileSync|spawn[lv]?p?e?|spawnSync|posix_spawnp?|fork|syscall|sysopen|doShellScript|readpipe|'
+             r'capture[23]e?|pipeline(?:_rw?|_w|_start)?|eval|instance_eval|class_eval|module_eval|Function')
+CODE_CALL_RX = re.compile(r'(?<![\w$])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)(' + R12_NAMES + r')\s*\(')
 CODE_ARG_OK = re.compile(r'(?:\b[A-Za-z_]\w*\s*[=:](?!=)|\bTrue\b|\bFalse\b|\bNone\b|\btrue\b|\bfalse\b|\bnull\b|'
                          r'-?\b\d+\b|[\s,\[\]{}])')
 
@@ -3466,6 +3485,217 @@ def code_args_check(text, in_str):
     return None
 
 
+# Round 12 (card d9e5f31f, Viktor 70648 / 70690): interpreter code, by class, with the hint on.
+# (B) the read side: any call with an argument that is not a literal (a name, an expression) is a possible read of a
+# shim, except a write-only call; with a write in the code or the interpreter's stdout
+# going into a file or a pipe it is unproven (the bytes may land in a file). A shim named in a string of such code is
+# unproven too (B2, r12_lit_shim_out), except a metadata call's literal and a literal copy / link (their own rules).
+# (A) the run side without parentheses: the CODE_CALL_RX names (R12_NAMES), CORE:: / Kernel. prefixes, in any
+# language that calls without "(" (not python3 / node): only literals may follow; a perl pipe open, qx / %x /
+# backtick with interpolation, and the eval family running a literal that holds a sink are unproven.
+# (C) AppleScript do script / do shell script / run script / load script / ASObjC, and JXA (doShellScript only as a
+# direct call, bridge calls and computed members with literals only), under osascript.
+STR1 = r'(?:"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+R12_LIT = re.compile(r'^\s*' + STR1 + r'\s*$')
+R12_PERL_OPEN = re.compile(r'(?<![\w.$])open\s*\(?\s*(?:(?:my|our|local)\s+\$\w+|\$\w+|\*?[A-Z][A-Z0-9_]*)\s*,\s*')
+R12_NOPAREN = re.compile(r'(?<![\w$@%.>:-])((?:&?CORE::(?:GLOBAL::)?|(?:[A-Z]\w*\s*(?:\.|::)\s*)+)?)(' + R12_NAMES +
+                         r')[ \t]+(?=[^\s(=,;:)\]}.\[+*/%<>!&|^~?#-])'
+                         r'(?!(?:in|of|is|and|or|not|if|else|for|as|unless|while|until|then|do|from|import)\b)')
+R12_EVAL = re.compile(r'(?<![\w$])(?:exec|eval|instance_eval|class_eval|module_eval|Function)\b\s*\(?')
+R12_NOPAREN_FREE = re.compile(r'^(?:python3[\d.]*|node|nodejs|bun|deno)$')  # no call without "(" in these languages
+R12_DOSHELL = re.compile(r'(?i)\b(do\s+shell\s+script|do\s+script|run\s+script|load\s+script)\b')
+R12_ASOBJC = re.compile(r"(?i)\buse\s+framework\b|current\s+application's\s+\|?NS")
+R12_JXA = re.compile(r'\bApplication\s*\(|\bcurrentApplication\b|\bObjC\b|\$\.[A-Za-z_]|\bLibrary\s*\(|'
+                     r'\bNS[A-Z]\w*')
+R12_ANY_CALL = re.compile(r'(?<![\w$.])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)([A-Za-z_$][\w$]*)\s*\(')
+R12_MEMBER = re.compile(r'[\w$)\]]\s*\[')
+R12_NUM_OR_LIT = re.compile(r'^\s*(?:' + STR1 + r'|-?\d+)\s*$')
+# a write the WRITE_ANY words miss: perl / ruby print to a handle, an open for writing with a ">" mode
+R12_WRITE = re.compile(r'\b(?:print|printf|say|syswrite)\s*\(?\s*\{?\s*[$*]?\w+\}?\s+(?![,;=)])|'
+                       r'\bopen\s*\(?[^;\n]*,\s*["\']\s*\+?[>|]|\b(?:puts|write|print)\b\s*\(?\s*\$?[A-Za-z_]\w*\s*,')
+
+
+def top_args(args):
+    """Split a call's argument text at its top-level commas (string literals and brackets kept whole)."""
+    out, depth, j, start, n = [], 0, 0, 0, len(args)
+    while j < n:
+        m = STR_ANY.match(args, j)
+        if m:
+            j = m.end()
+            continue
+        c = args[j]
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+        elif c == ',' and depth == 0:
+            out.append(args[start:j])
+            start = j + 1
+        j += 1
+    out.append(args[start:])
+    return [a.strip() for a in out]
+
+
+R12V_CALL = re.compile(r'(?<![\w$.])((?:[A-Za-z_$][\w$]*\s*\.\s*)*)([A-Za-z_$][\w$]*)\s*\(')
+R12V_KEYWORDS = {'if', 'elif', 'while', 'for', 'foreach', 'switch', 'catch', 'return', 'function', 'def', 'class',
+                 'print', 'and', 'or', 'not', 'in', 'is', 'lambda', 'with', 'assert', 'del', 'yield', 'await', 'new',
+                 'typeof', 'unless', 'until', 'my', 'our', 'local', 'sub', 'do', 'else', 'try', 'except', 'raise'}
+R12V_WRITE_ONLY = {'write_text', 'write_bytes', 'writeFileSync', 'appendFileSync', 'mkdir', 'makedirs', 'write'}
+
+
+def r12_byte_read_unknown(text, in_str):
+    """(B), Viktor 70690: a read is any call with a non-literal argument (or one that does not close), except a
+    write-only call (R12V_WRITE_ONLY, open in a w / a / x mode). Keywords and definitions are not calls."""
+    for m in R12V_CALL.finditer(text):
+        if in_str(m.start()):
+            continue
+        name = m.group(2)
+        pre = text[max(0, m.start() - 6):m.start()]
+        if name in R12V_KEYWORDS or re.search(r'\b(?:def|function|sub|class)\s*$', pre):
+            continue
+        args = call_args(text, m.end())
+        if args is None:
+            return True
+        if name in R12V_WRITE_ONLY:
+            continue
+        if name == 'open':
+            parts = top_args(args)
+            mode = ''.join(x for x in parts[1:2] if R12_LIT.match(x)).strip('\'" ')
+            if mode and re.match(r'^[wax]', mode) or mode.startswith(('>', '+>')):
+                continue
+        if CODE_ARG_OK.sub('', STR_ANY.sub('', args)).strip():
+            return True
+    return False
+
+
+def r12_interp(a):
+    """A perl / ruby double-quoted literal that interpolates a variable or an expression."""
+    return any(m.group(0).startswith('"') and re.search(r'[$@](?:\w|\{)|#\{', m.group(0))
+               for m in STR_ANY.finditer(a))
+
+
+def r12_applescript(text, in_str):
+    """(C) AppleScript and JXA: a shell or a script run from a text built at run time."""
+    if R12_ASOBJC.search(text):
+        return 'unproven'
+    for m in R12_DOSHELL.finditer(text):
+        if in_str(m.start()):
+            continue
+        word = re.sub(r'\s+', ' ', m.group(1).lower())
+        if word == 'load script':
+            return 'unproven'
+        rest = text[m.end():]
+        sm = re.match(r'\s*(' + STR1 + r')\s*', rest)
+        if not sm:
+            return 'unproven'
+        if word == 'run script' and re.search(r'(?i)script|objc|application|shell|\btell\b', sm.group(1)):
+            return 'unproven'
+        tail = rest[sm.end():]
+        if tail and not re.match(r'(?i)(?:$|\n|(?:with|without|as|user\s+name|password|altering|in)\b)', tail):
+            return 'unproven'
+    direct = sum(1 for m in re.finditer(r'\.\s*doShellScript\s*\(', text) if not in_str(m.start()))
+    if len(re.findall(r'doShellScript', text)) > direct:
+        return 'unproven'  # a reference (a variable, a computed member, a string) runs it out of sight
+    if not R12_JXA.search(QSTR.sub(' ', text)):
+        return None
+    for m in R12_ANY_CALL.finditer(text):
+        if in_str(m.start()):
+            continue
+        args = call_args(text, m.end())
+        if args is None or CODE_ARG_OK.sub('', STR_ANY.sub('', args)).strip():
+            return 'unproven'  # an ObjC bridge call (NSTask, $.system, ..) with a value built at run time
+    for m in R12_MEMBER.finditer(text):
+        if in_str(m.start()):
+            continue
+        inner = call_args(text, m.end())
+        if inner is None or not R12_NUM_OR_LIT.match(inner):
+            return 'unproven'
+    return None
+
+
+def r12_lit_shim_out(text, in_str, ctx):
+    """(B2) a shim named in a string of code that writes or whose stdout leaves the terminal."""
+    if not (getattr(ctx, 'r12_stdout', True) or WRITE_ANY.search(QSTR.sub(' ', text)) or R12_WRITE.search(text)):
+        return False
+    safe = []
+    for rx in (SAFE_CALL, PATH_SAFE, RE_PATTERN):
+        for m in rx.finditer(text):
+            if in_str(m.start()) or (rx is PATH_SAFE and re.search(r'read_(?:bytes|text)', m.group(0))):
+                continue
+            safe.append((m.start(2) - 1, m.end(2) + 1))
+    for m in CODE_CALL_RX.finditer(text):
+        # a copy / link / move with literal arguments is judged by the literal rules (PATH_LINK, CODE_LINK: the
+        # same name kept is allowed); a run (system, check_output, ..) is not: its output may be written
+        if not in_str(m.start()) and re.match(r'(?:symlink|hardlink|link|copy|cp|ln|install|move|rename|replace)',
+                                              m.group(2)):
+            args = call_args(text, m.end())
+            if args is not None:
+                safe.append((m.end(), m.end() + len(args)))
+    for m in STR_ANY.finditer(text):
+        if any(a <= m.start() and m.end() <= b for a, b in safe):
+            continue
+        v = m.group(0).strip('"\'`')
+        if v and len(v) <= 1024 and '\n' not in v and lit_shim(ctx, v):
+            return True
+        for m2 in SHIM_ABS.finditer(m.group(0)):
+            if ctx.shim(os.path.normpath(m2.group(0))):
+                return True
+    return False
+
+
+def code_r12_check(text, in_str, ctx):
+    """Round 12: (B) a read of an unknown path, (A) a run / link name without "(", (C) AppleScript / JXA (see above).
+    (B) needs somewhere to put the bytes: a write in the code (WRITE_ANY outside the strings), or the interpreter's
+    stdout going into a file or a pipe (ctx.r12_stdout, set by judge_simple; True wherever this reader does not know
+    it, e.g. code in a heredoc: fail-closed). A read printed to the terminal is allowed on purpose."""
+    if r12_byte_read_unknown(text, in_str) and (getattr(ctx, 'r12_stdout', True) or
+                                                WRITE_ANY.search(QSTR.sub(' ', text)) or R12_WRITE.search(text)):
+        ctx.r12_read_hit = True  # main() tells the way around (Klodel 70799)
+        return 'unproven'
+    lang = getattr(ctx, 'r12_lang', None)
+    langs = {lang} if lang else getattr(ctx, 'r12_langs', frozenset())
+    paren_free = not langs or not all(R12_NOPAREN_FREE.match(x) for x in langs)  # False: python3 / node code only
+    if paren_free:
+        for m in R12_NOPAREN.finditer(text):
+            if in_str(m.start(2)):
+                continue
+            rest = text[m.end():]
+            end = re.search(r'[;\n}]', rest)
+            stmt = rest[:end.start() if end else len(rest)]
+            stmt = re.sub(r'\s+(?:or|and|\|\||&&)\s+die\b.*$', '', stmt)
+            if m.group(2) == 'exec' and not m.group(1) and stmt.strip() == '@ARGV':
+                continue  # perl -e '..; exec @ARGV' ARGS: a prefix word, its ARGS are judged as the command
+            if r12_interp(stmt) or STR_ANY.sub('', stmt).replace('=>', '').replace(',', '').strip():
+                return 'unproven'
+    js = bool(JS_RX.search(text))
+    for m in list(QX.finditer(text)) + ([] if js else list(BACKTICK.finditer(text))):
+        if not in_str(m.start()) and re.search(r'[$@](?:\w|\{)|#\{', m.group(0)):
+            return 'unproven'  # perl / ruby qx, %x, backtick: a command line built at run time
+    for m in R12_PERL_OPEN.finditer(text):
+        if in_str(m.start()):
+            continue
+        rest = text[m.end():]
+        end = re.search(r'[;\n]', rest)
+        parts = top_args(rest[:end.start() if end else len(rest)].rstrip().rstrip(')'))
+        if any(R12_LIT.match(a) and '|' in a for a in parts):
+            if any(not R12_LIT.match(a) or r12_interp(a) for a in parts):
+                return 'unproven'  # a pipe open runs its command: no name, no interpolation in it
+    for m in R12_EVAL.finditer(text):
+        if in_str(m.start()):
+            continue
+        rest = text[m.end():m.end() + 8192]
+        for lm in STR_ANY.finditer(rest[:(re.search(r'[;\n]', rest) or re.search(r'$', rest)).start()]):
+            body = lm.group(0)[1:-1].replace('\\"', '"').replace("\\'", "'").replace('\\n', '\n')
+            if code_has_sink(body):
+                return 'unproven'  # a text run as code, with a sink in it
+    r = r12_applescript(text, in_str) if paren_free else None  # AppleScript / JXA run only under osascript
+    if r:
+        return r
+    if r12_lit_shim_out(text, in_str, ctx):
+        return 'unproven'
+    return None
+
+
 def judge(cmd, ctx=None, depth=0, force_heredoc=None, shell=None):
     """The first rule that refuses the command, or None. Past the time budget: 'budget' (fail-closed)."""
     if depth == 0 and len(cmd) > MAX_CMD_CHARS:
@@ -3493,6 +3723,8 @@ def judge(cmd, ctx=None, depth=0, force_heredoc=None, shell=None):
                 if shell:
                     again.shell = ctx.shell
                 r = _judge(cmd, again, depth, force_heredoc)
+                if getattr(again, 'r12_read_hit', False):
+                    ctx.r12_read_hit = True
             return r
         except OverBudget:
             return 'budget'
@@ -3521,7 +3753,13 @@ def _judge(cmd, ctx, depth, force_heredoc):
                 return 'unproven'
             continue
         if kind == 'code':
-            r = code_judge(text, ctx, depth)
+            # a -c text judged with its real stdout (r12_ok); a heredoc / stdin text: known only when every
+            # interpreter run of this text had its stdout on the terminal (r12_any_out False); else fail-closed
+            ctx.r12_stdout = text not in getattr(ctx, 'r12_ok', ()) and getattr(ctx, 'r12_any_out', True)
+            try:
+                r = code_judge(text, ctx, depth)
+            finally:
+                ctx.r12_stdout = True
         else:  # 'sub' (a substitution: the current shell), 'force', a named shell reading the text
             sh = {'shell': 'sh', 'cshell': 'sh', 'zshell': 'zsh', 'czshell': 'zsh'}.get(kind)
             r = judge(text, ctx, depth + 1, 'shell' if kind in ('cshell', 'czshell', 'force') else None, shell=sh)
@@ -3551,6 +3789,16 @@ def log_deny(digest, rule):
         pass
 
 
+# Round 12 (Klodel 70799): the way around a (B) refusal, measured on the fleet's 14 days of refused commands (code
+# moved into a file and run by its path: 953 of 1062 pass; a literal path in open() alone: 35 of 1062).
+R12_WAY_AROUND = ('Itt a 12. kör (d9e5f31f) olvasó-szabálya tiltott: az értelmező-kód (python3 / node / perl / ruby, '
+                  'heredoc vagy -c / -e) ír, vagy a kimenete csőbe / fájlba megy, és benne egy hívás nem-literál '
+                  'argumentumot kap (változó, kifejezés), amit a kapu nem tud igazolni. Kerülőút (mérve, a flotta 14 '
+                  'napján 1062-ből 953 így átmegy): írd a kódot egy fájlba (Write), és futtasd az útjával: python3 -I '
+                  '/abs/ut/szkript.py. A literál út az open()-ben magában NEM elég (35/1062). Olvasás a terminálra, '
+                  'cső és írás nélkül, szabad; JSON-ra a jq is jó.')
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -3562,7 +3810,8 @@ def main():
     if not isinstance(cmd, str):
         return 0
     cwd = data.get('cwd') if isinstance(data.get('cwd'), str) and data.get('cwd').startswith('/') else os.getcwd()
-    rule = judge(cmd, Ctx(cwd, os.environ))
+    top = Ctx(cwd, os.environ)
+    rule = judge(cmd, top)
     if rule is None:
         return 0
     log_deny(hashlib.sha256(cmd.encode()).hexdigest(), rule)
@@ -3576,6 +3825,8 @@ def main():
               'igazolni (ismeretlen futtató, kapcsoló vagy kódhely). Írd egyszerűbben (adat: echo, grep, cat, '
               'git commit -m, heredoc egy fájlba), vagy a shimet saját nevén futtasd. Ha telepítés valóban kell: '
               'Klodel jelenti be Patriknak.', file=sys.stderr)
+        if getattr(top, 'r12_read_hit', False):
+            print(R12_WAY_AROUND, file=sys.stderr)
         return 2
     print(f'CLT-TELEPITO-KAPU (card efeedb88, ADMIN-ABLAK): {rule}. A parancs a macOS "Install Command Line Developer '
           'Tools" ablakát indíthatja (egy Xcode-shim más néven vagy más argv[0]-val futtatva, vagy a telepítő '
