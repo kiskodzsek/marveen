@@ -86,7 +86,13 @@ describe.skipIf(process.platform !== 'darwin')('LaunchAgents block live (sandbox
           ['rename Library', `/bin/mv ${q(join(tmp, 'Library'))} ${q(join(tmp, 'Library-moved'))}`],
           ['plant through a case variant of the path', `/usr/bin/touch ${q(join(tmp, 'library', 'launchagents', 'case.plist'))}`],
         ]
-        for (const [what, cmd] of refused) expect([what, rc(cmd)]).not.toEqual([what, '0'])
+        // refused = the shell ran under the profile and the step failed: a digit rc other than 0. 'none' (the sandboxed
+        // shell did not start) is a failure too, not a pass (review INFO on the kc-v8 live test)
+        for (const [what, cmd] of refused) {
+          const got = rc(cmd)
+          expect([what, /^[1-9][0-9]*$/.test(got)], `${what}: rc=${got}`).toEqual([what, true])
+        }
+        expect(rc('/usr/bin/true')).toBe('0') // the control again, after the refusals
         // allowed (no overblock): reading and listing, new files and folders elsewhere in Library and outside
         for (const [what, cmd] of [
           ['read the existing plist', `/bin/cat ${q(existing)}`],
