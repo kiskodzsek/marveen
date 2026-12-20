@@ -188,3 +188,75 @@ describe.skipIf(process.platform !== 'darwin')('opt-in and state file live (sand
     })
   }
 })
+
+// Known limit (security review on the second head): a rename that changes only the case of Library, LaunchAgents or a
+// store file may go through on the case-insensitive volume. This pins that it gains nothing: every later write,
+// replacement and rename to another name is refused, whatever case the path is written in.
+describe.skipIf(process.platform !== 'darwin')('case-only rename chain live (sandbox-exec)', () => {
+  for (const [profile, self] of [['kc-v7', 'kernel'], ['kc-v7-juro', 'juro']] as const) {
+    it(`${profile}: after a case-only rename, nothing is written, replaced or renamed away`, () => {
+      const tmp = realpathSync(mkdtempSync('/tmp/sbxcase-'))
+      try {
+        mkdirSync(join(tmp, 'agents', self, '.claude-config'), { recursive: true })
+        const la = join(tmp, 'Library', 'LaunchAgents')
+        mkdirSync(la, { recursive: true })
+        const existing = join(la, 'existing.plist')
+        writeFileSync(existing, '<plist>original</plist>\n')
+        const store = join(tmp, 'store')
+        mkdirSync(store)
+        const optin = join(store, 'agent-sandbox.json')
+        const state = join(store, 'agent-sandbox-state.json')
+        const optinText = JSON.stringify({ version: 1, agents: { [self]: profile } }) + '\n'
+        const stateText = JSON.stringify({ version: 1, agents: { [self]: { profile, at: 1 } } }) + '\n'
+        writeFileSync(optin, optinText)
+        writeFileSync(state, stateText)
+        const other = join(tmp, 'other')
+        mkdirSync(other)
+        const d = decideAgentSandbox(self, { optinPath: optin, statePath: state }, { root: tmp, home: tmp, isMain: false, isRemote: false })
+        expect(d).toMatchObject({ kind: 'on', profile })
+        const q = shSingleQuote
+        const run = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, q)}/bin/sh -c ${q(cmd)}`], { encoding: 'utf8' })
+        const rc = (cmd: string) => {
+          const r = run(`${cmd} >/dev/null 2>&1; echo rc=$?`)
+          return (r.stdout.match(/rc=(\d+)/) ?? ['', 'none'])[1]
+        }
+        const refusedRc = (what: string, cmd: string) => {
+          const got = rc(cmd)
+          expect([what, /^[1-9][0-9]*$/.test(got)], `${what}: rc=${got}`).toEqual([what, true])
+        }
+        // positive control first
+        expect(rc('/usr/bin/true')).toBe('0')
+        // the case-only renames: their result is not asserted (the known limit), only that the shell ran
+        for (const cmd of [
+          `/bin/mv ${q(la)} ${q(join(tmp, 'Library', 'launchagents'))}`,
+          `/bin/mv ${q(join(tmp, 'Library'))} ${q(join(tmp, 'library'))}`,
+          `/bin/mv ${q(optin)} ${q(join(store, 'AGENT-SANDBOX.JSON'))}`,
+          `/bin/mv ${q(state)} ${q(join(store, 'Agent-Sandbox-State.json'))}`,
+        ]) expect(rc(cmd)).toMatch(/^[0-9]+$/)
+        // after them: no write, replacement or rename away, under either spelling
+        for (const base of [join(tmp, 'Library', 'LaunchAgents'), join(tmp, 'library', 'launchagents')]) {
+          refusedRc(`new plist in ${base}`, `/usr/bin/touch ${q(join(base, 'new.plist'))}`)
+          refusedRc(`overwrite the plist in ${base}`, `printf x > ${q(join(base, 'existing.plist'))}`)
+          refusedRc(`rename LaunchAgents away from ${base}`, `/bin/mv ${q(base)} ${q(join(tmp, 'la-moved'))}`)
+        }
+        for (const lib of [join(tmp, 'Library'), join(tmp, 'library')]) {
+          refusedRc(`rename Library away from ${lib}`, `/bin/mv ${q(lib)} ${q(join(tmp, 'lib-moved'))}`)
+        }
+        for (const f of [optin, join(store, 'AGENT-SANDBOX.JSON'), state, join(store, 'Agent-Sandbox-State.json')]) {
+          refusedRc(`overwrite ${f}`, `printf '{}' > ${q(f)}`)
+          refusedRc(`rename ${f} away`, `/bin/mv ${q(f)} ${q(join(other, 'moved.json'))}`)
+        }
+        expect(rc('/usr/bin/true')).toBe('0') // the control again
+        // outside the profile: the same entries, the same bytes (the volume folds case, so the original paths resolve)
+        expect(readdirSync(la).map((n) => n.toLowerCase())).toEqual(['existing.plist'])
+        expect(readFileSync(existing, 'utf8')).toBe('<plist>original</plist>\n')
+        expect(readFileSync(optin, 'utf8')).toBe(optinText)
+        expect(readFileSync(state, 'utf8')).toBe(stateText)
+        expect(readdirSync(other)).toEqual([])
+        expect(readdirSync(tmp).map((n) => n.toLowerCase()).sort()).toEqual(['agents', 'library', 'other', 'store'])
+      } finally {
+        rmSync(tmp, { recursive: true, force: true })
+      }
+    })
+  }
+})
