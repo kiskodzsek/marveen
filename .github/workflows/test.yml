@@ -253,5 +253,8 @@ jobs:
       # UPDATESAFE1113 (Klodel 39777, card 840231cf): update.sh wrapper that parks carried-over files, merges the
       # local settings.json difference back and stops before a drop. Hermetic: throw-away git repos, fake update.sh.
       - run: python3 -I scripts/__tests__/marveen-update-safe.test.py
+      # GITREADNOEXEC1220 (card 97b761d9): the updaters' git calls run no fsmonitor or hook program, and a local
+      # config key outside the allowlist stops them, whatever the locale. Hermetic: throw-away repos under TMPDIR.
+      - run: bash scripts/__tests__/update-git-safe.test.sh
       - run: python3 -I scripts/__tests__/seo-copy-gate.test.py
       - run: python3 -I scripts/__tests__/mcp-pin-run.test.py

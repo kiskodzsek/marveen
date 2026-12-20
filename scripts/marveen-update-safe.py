@@ -50,6 +50,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -60,8 +61,46 @@ SKIP = {'HEARTBEAT.md'}  # rewritten every heartbeat tick; update.sh ignores it 
 MISSING = object()
 
 
+# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, and many config
+# keys name a program git runs (core.fsmonitor, hook.*, filter.*, core.sshCommand, credential.helper, gpg.program,
+# remote.*.uploadpack, ...). So every git call here turns off fsmonitor, the hooks folder and the index refresh, and
+# the first git call for a repository runs config_gate: if the repository's LOCAL config (includes followed) holds a
+# key outside CONFIG_ALLOW_ERE (keys that name no program themselves), the run stops before any other git call. Keys in
+# the global or system config are the owner's and are not checked; so is PATH (a remote url of the
+# "<transport>::<address>" form starts git-remote-<transport> from PATH). CONFIG_ALLOW_ERE is the same text as the allowlist
+# in update.sh's git_config_gate (a test compares them).
+GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '--no-optional-locks']
+CONFIG_ALLOW_ERE = r'^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'
+CONFIG_GATE_EXIT = 1
+_CONFIG_OK = set()
+
+
+def config_problems(root):
+    """Return the local config keys outside the allowlist (or the failure), [] when every key is allowed."""
+    p = subprocess.run(['git', *GIT_SAFE, '-C', root, 'config', '--local', '--list', '--name-only', '--includes', '-z'],
+                       capture_output=True)
+    if p.returncode != 0:
+        return [f'(git config --local --list failed, rc {p.returncode})']
+    keys = [k for k in p.stdout.decode('utf-8', 'replace').split('\0') if k]
+    return sorted({k for k in keys if not re.fullmatch(CONFIG_ALLOW_ERE, k)})
+
+
+def config_gate(root):
+    if root in _CONFIG_OK:
+        return
+    bad = config_problems(root)
+    if bad:
+        print(f'STOP     the local git config of {root} holds keys outside the allowlist (such a key can name a program '
+              'git runs); no further git call. Remove them, or move them to the global config:')
+        for k in bad:
+            print(f'  {k}')
+        sys.exit(CONFIG_GATE_EXIT)
+    _CONFIG_OK.add(root)
+
+
 def git(root, *args, text=True):
-    p = subprocess.run(['git', '-C', root, *args], capture_output=True, text=text)
+    config_gate(root)
+    p = subprocess.run(['git', *GIT_SAFE, '-C', root, *args], capture_output=True, text=text)
     return p.returncode, (p.stdout.strip() if text else p.stdout)
 
 
@@ -89,10 +128,11 @@ def tree(root, ref):
 
 def hash_files(root, paths):
     """{path: blob sha} for the regular files among paths (one git call)."""
-    files = [p for p in paths if os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))]
+    config_gate(root)  # it calls git without git(); the gate must not depend on which caller ran first
+    files =[p for p in paths if os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))]
     if not files:
         return {}
-    p = subprocess.run(['git', '-C', root, 'hash-object', '--stdin-paths'], input='\n'.join(files) + '\n',
+    p = subprocess.run(['git', *GIT_SAFE, '-C', root, 'hash-object', '--stdin-paths'], input='\n'.join(files) + '\n',
                        capture_output=True, text=True)
     shas = p.stdout.split()
     return dict(zip(files, shas)) if p.returncode == 0 and len(shas) == len(files) else {}
