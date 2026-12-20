@@ -251,7 +251,12 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // agents/pulzus/work/core-health-557a2537 (no SHA256SUMS at pin time). The a3dd6ecb54f4 tree's hash (e9bffc37,
   // on the host until this window) STAYS approved as the package's rollback; the da5f32731e43 tree's hash (ed6df579, PR 512)
   // is no longer approved (at most two, Viktor 70765).
-  'local.bubek': new Set(['16bad0d56921a2388d7de74a4f6e8a21a881b0f9404997b7ddcc7f6b1716c87e', 'e9bffc379f91128cfa3d8bab997b676ca5238a4af10e6e90343acbf218c2a74d']),
+  // Re-pinned 2026-12-20 (Pulzus 72564, Klodel 72553, card e87fea66): the core plist of the app tree
+  // e0a66d769322, byte-identical to local.bubek.plist.new of Pulzus's package
+  // agents/pulzus/work/core-health-4b4b1fc0 (SHA256SUMS f2f8c36f at pin time). The 3b07100e3378 tree's hash (16bad0d5,
+  // on the host until this window) STAYS approved as the package's rollback; the a3dd6ecb54f4 tree's hash (e9bffc37, PR 530)
+  // is no longer approved (at most two, Viktor 70765).
+  'local.bubek': new Set(['42cf04c342e46438bb3395b13c24c3b12b515407b43a2b2c4671471493314bf6', '16bad0d56921a2388d7de74a4f6e8a21a881b0f9404997b7ddcc7f6b1716c87e']),
   // Card 46c66de0 (V1 M4/E5c; Klodel 63114 decision (b), Dave 63116): the core's health watcher, the LaunchAgent that
   // ops/health-watch/health-watch.ts --print-plist writes (README "Install") for the installed app app-6f5458116767
   // (tree 6f545811, Node.js 22.23.5 darwin-arm64, user klodel, port 8460, core plist sha256 f683e4bf). StartInterval
@@ -291,7 +296,11 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // 3b07100e3378, pinning the core plist 16bad0d5 (local.bubek.health.plist.new). The a3dd6ecb watcher (ecc78d1d,
   // on the host until this window) STAYS approved as the package's rollback; the da5f3273 watcher (7690187e, PR 512) is
   // no longer approved.
-  'local.bubek.health': new Set(['30c4f3bdad7630f74a82ebafbe731d1de2eea9604c9365d64eda575714dbefba', 'ecc78d1d2f4c6d257ff6300348b8ef239c36bca7ba8c74b8021af1edb391f493']),
+  // Re-pinned 2026-12-20 (Pulzus 72564, Klodel 72553), the same package as local.bubek above: the watcher of the app tree
+  // e0a66d769322, pinning the core plist 42cf04c3 (local.bubek.health.plist.new). The 3b07100e watcher (30c4f3bd,
+  // on the host until this window) STAYS approved as the package's rollback; the a3dd6ecb watcher (ecc78d1d, PR 530) is
+  // no longer approved.
+  'local.bubek.health': new Set(['8d1dc5b48d8cef1f1e678d6240420a0ee63aed2f819b3c632c4818bc3463dd83', '30c4f3bdad7630f74a82ebafbe731d1de2eea9604c9365d64eda575714dbefba']),
   // Card 46c66de0 (Klodel 67269; Pulzus 67210/67252: every engine restart waited on Klodel by hand): the BubekAI
   // engine, the LaunchAgent placed 2026-12-15 18:35 (mode 0444) by Klodel's INSTALL STEP 1-7 run from Pulzus's package
   // engine-2c-1e1926d8, SHA256SUMS 6a240552 (Viktor MEHET + HASH-OK 67043, card comment 33334; Pulzus post-check PASS,
@@ -391,7 +400,13 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // (SHA256SUMS d2fef55e at pin time). The 557a2537 run tree's hash (e0f7bd67, on the host until this window) STAYS
   // approved as the package's rollback; the 866eff9e one (83004ea8, the rollback kept by PR 531) is no longer
   // approved (Viktor 70764: the set holds at most two).
-  'local.bubek.engine': new Set(['ea0771e20893318d0db4aa3c9f6acd5ba0d60e8991c1e11c177596995ced0ff1', 'e0f7bd6748a2f5c8630cbb45301c45b931cc08d8249c79810e843d317c77f084']),
+  // Re-pinned 2026-12-20 (Pulzus 72564, Klodel 72553 as Pulzus quotes it; the install itself waits for the window
+  // go-ahead, card e87fea66): the engine plist of the run tree engine-run-4b4b1fc0 (bubek main 4b4b1fc0, PR 312,
+  // migration 32 and api.mediator), byte-identical to local.bubek.engine.plist.new of Pulzus's package
+  // agents/pulzus/work/engine-2c-4b4b1fc0 (SHA256SUMS 92c53035 at pin time). The 7734e543 run tree's hash (ea0771e2,
+  // on the host until this window) STAYS approved as the package's rollback; the 557a2537 one (e0f7bd67, the rollback
+  // kept by PR 533) is no longer approved (Viktor 70764: the set holds at most two).
+  'local.bubek.engine': new Set(['0c91ca43cab5e537d947e13039c0035df60e0d2abbeba3b1d20059751b4e96a9', 'ea0771e20893318d0db4aa3c9f6acd5ba0d60e8991c1e11c177596995ced0ff1']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
