@@ -8,10 +8,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSy
 import { join } from 'node:path'
 import { spawnSync, execFileSync } from 'node:child_process'
 import {
-  SANDBOX_PROFILES, SANDBOX_TMP_DIRNAME, SandboxRenderError, renderSandboxProfile, claudeProjectName, prepareSandboxTmpDir,
+  SANDBOX_PROFILES, SANDBOX_TMP_DIRNAME, SandboxRenderError, renderSandboxProfile, kcProfileTail, claudeProjectName, prepareSandboxTmpDir,
   decideAgentSandbox, sandboxLaunchPrefix, type SandboxDecision,
 } from '../web/agent-sandbox.js'
-import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
 import { shSingleQuote } from '../web/agent-process.js'
 import { KC_V5_TEMPLATE } from '../web/sandbox/kc-v5-template.js'
 import { KC_V5_JURO_TEMPLATE } from '../web/sandbox/kc-v5-juro-template.js'
@@ -66,7 +65,7 @@ describe('kc-v6: the profile text', () => {
     expect(t).toContain(String.raw`(require-not (regex #"^/Users/klodel/marveen/agents/kernel/\.sbx-tmp(/|$)"))))`)
     expect(strip(t)).not.toContain('@')
     // kc-v5 renders as before for the same input (the new placeholder changes nothing there)
-    expect(sha(renderSandboxProfile('kc-v5', { ...FIXED, self: 'kernel' }).slice(0, -KC_LAUNCHAGENTS_BLOCK.split('@ROOT@').join(FIXED.root).split('@HOME@').join(FIXED.home).length))).toBe('cf6dfd911f61b0bd5ced13d8bffd857a91f59df093846a0c611f8cf65ae23d3c')
+    expect(sha(renderSandboxProfile('kc-v5', { ...FIXED, self: 'kernel' }).slice(0, -kcProfileTail('kc-v5').split('@ROOT@').join(FIXED.root).split('@HOME@').join(FIXED.home).length))).toBe('cf6dfd911f61b0bd5ced13d8bffd857a91f59df093846a0c611f8cf65ae23d3c')
   })
 
   it('kc-v6-juro renders for juro only', () => {

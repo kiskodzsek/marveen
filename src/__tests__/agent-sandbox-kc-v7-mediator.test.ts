@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { connect as netConnect } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { SANDBOX_PROFILES, renderSandboxProfile } from '../web/agent-sandbox.js'
+import { SANDBOX_PROFILES, renderSandboxProfile, kcProfileTail } from '../web/agent-sandbox.js'
 import { KC_V7_TEMPLATE } from '../web/sandbox/kc-v7-template.js'
 import { KC_V7_MEDIATOR_BLOCK, KC_V7_MEDIATOR_TEMPLATE } from '../web/sandbox/kc-v7-mediator-template.js'
 import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
@@ -51,7 +51,8 @@ describe('kc-v7-mediator: the text', () => {
   it('renders with block (M) after kc-v7 and the LaunchAgents/opt-in block last (no later rule can reopen it)', () => {
     const out = renderSandboxProfile('kc-v7-mediator', { ...FIXED, self: 'bubek-mediator' })
     const fill = (t: string) => t.split('@ROOT@').join(FIXED.root).split('@SELF@').join('bubek-mediator').split('@HOME@').join(FIXED.home)
-    expect(out.endsWith(fill(KC_V7_MEDIATOR_BLOCK) + fill(KC_LAUNCHAGENTS_BLOCK))).toBe(true)
+    expect(out.endsWith(fill(KC_LAUNCHAGENTS_BLOCK))).toBe(true)
+    expect(out.endsWith(fill(KC_V7_MEDIATOR_BLOCK) + fill(kcProfileTail('kc-v7-mediator')))).toBe(true)
     expect(out).toContain('(subpath "/Users/klodel/marveen/agents/bubek-mediator/run")')
     expect(out).toContain('(regex #"^/Users/klodel/Library/Application Support/bubek/runtime/node-[^/]+/bin/node$")')
     expect(out).toContain('(allow file-read* (subpath "/Users/klodel/Library/Application Support/bubek/engine/mediator"))')
