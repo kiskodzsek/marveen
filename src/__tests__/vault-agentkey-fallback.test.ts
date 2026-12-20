@@ -12,12 +12,15 @@ import { execFile, execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync, realpathSync, linkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { SERVICE_KEY_AGENTS } from '../web/service-keys.js'
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'vault-agentkey-test-')))
 const VALUE = 'sv-9a1c-not-a-real-secret-value'
 const KEY = 'mvag_' + 'A'.repeat(43)
 const LOG = join(ROOT, 'fetch.log')
 const AGENT = join(ROOT, 'agents', 'radar')
+const HOLDER = join(ROOT, 'agents', 'bubek-mediator')
+const GS_LOG = join(ROOT, 'getsecret.log')
 
 function run(script: string, args: string[], stdin: string, cwd: string, env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -57,7 +60,7 @@ beforeAll(() => {
   // stored entries: LOCKED-* (decrypting needs the master key: out of reach -> throws), OPEN (resolves locally),
   // anything else: no entry (null, no master key needed) -- the real getSecret's order
   writeFileSync(join(ROOT, 'dist', 'web', 'vault.js'),
-    `export function getSecret(id) { if (id.startsWith('LOCKED')) throw new Error('master key out of reach'); return id === 'OPEN' ? 'local-${VALUE}' : null }\n`)
+    `import { appendFileSync } from 'node:fs'\nexport function getSecret(id) { if (process.env.GS_LOG) appendFileSync(process.env.GS_LOG, id + '\\n'); if (id.startsWith('LOCKED')) throw new Error('master key out of reach'); return id === 'OPEN' ? 'local-${VALUE}' : null }\n`)
   writeFileSync(join(ROOT, 'fetch-stub.mjs'), `
 import { appendFileSync } from 'node:fs'
 globalThis.fetch = async (url, init) => {
@@ -70,6 +73,7 @@ globalThis.fetch = async (url, init) => {
 `)
   mkdirSync(join(AGENT, '.claude-config'), { recursive: true })
   mkdirSync(join(ROOT, 'agents', 'mira', '.claude-config'), { recursive: true })
+  mkdirSync(join(HOLDER, '.claude-config'), { recursive: true })
   if (canFake) writeFileSync(join(AGENT, '.claude-config', 'agent-api-key'), KEY + '\n')
 })
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }))
@@ -269,4 +273,67 @@ describe('one own-key reader rule, both scripts', () => {
     })
   }
   afterAll(() => rmSync(ROOT + '-outside', { recursive: true, force: true }))
+})
+
+// Card e87fea66, security decision (2): in a service key holder's folder neither script ever calls getSecret (the stub
+// logs every call to GS_LOG); the positive control is an agent folder, where it is called. The first group needs no
+// key file, so it runs under the sandbox profile too; the full dashboard path with the holder's own key is in it2.
+describe('service key holder folder: never the master key, only the dashboard', () => {
+  const gsCalls = (): string[] => (existsSync(GS_LOG) ? readFileSync(GS_LOG, 'utf8').split('\n').filter(Boolean) : [])
+  const fresh = () => { writeFileSync(GS_LOG, ''); writeFileSync(LOG, '') }
+
+  it('the scripts carry the same SERVICE_KEY_AGENTS list as src/web/service-keys.ts', () => {
+    for (const f of ['vault-headers-helper.mjs', 'vault-resolve.mjs']) {
+      const m = /^const SERVICE_KEY_AGENTS = Object\.freeze\((\[[^\]]*\])\)$/m.exec(readFileSync(join(process.cwd(), 'scripts', f), 'utf8'))
+      expect(m, f).not.toBeNull()
+      expect(JSON.parse(m![1].replace(/'/g, '"')), f).toEqual([...SERVICE_KEY_AGENTS])
+    }
+  })
+  it('positive control: in an agent folder an open entry is decrypted locally (getSecret called, dashboard not asked)', async () => {
+    fresh()
+    const h = await run('vault-headers-helper.mjs', ['Authorization=Bearer:::OPEN'], '', AGENT, { GS_LOG })
+    expect(JSON.parse(h.stdout)).toEqual({ Authorization: `Bearer local-${VALUE}` })
+    const r = await run('vault-resolve.mjs', [], 'A=OPEN\n', AGENT, { GS_LOG })
+    expect(r.stdout).toBe(`A=local-${VALUE}\n`)
+    expect(gsCalls()).toEqual(['OPEN', 'OPEN'])
+    expect(requests()).toEqual([])
+  })
+  it('holder folder without a key file: getSecret never called, no header, nothing asked, the reason named', async () => {
+    fresh()
+    const h = await run('vault-headers-helper.mjs', ['Authorization=Bearer:::OPEN'], '', HOLDER, { GS_LOG })
+    expect(JSON.parse(h.stdout)).toEqual({})
+    expect(h.stderr).toContain('a service key holder never uses the vault master key')
+    const r = await run('vault-resolve.mjs', [], 'A=OPEN\n', join(HOLDER, '.claude-config'), { GS_LOG })
+    expect(r.code).toBe(5)
+    expect(r.stdout).toBe('')
+    expect(gsCalls()).toEqual([])
+    expect(requests()).toEqual([])
+  })
+  it('a case variant of the holder folder is a holder too: getSecret never called', async () => {
+    const variant = join(ROOT, 'agents', 'Bubek-Mediator')
+    mkdirSync(variant, { recursive: true })  // the same folder on a case-insensitive volume, its own folder elsewhere
+    fresh()
+    const h = await run('vault-headers-helper.mjs', ['Authorization=Bearer:::OPEN'], '', variant, { GS_LOG })
+    expect(JSON.parse(h.stdout)).toEqual({})
+    const r = await run('vault-resolve.mjs', [], 'A=OPEN\n', variant, { GS_LOG })
+    expect(r.stdout).toBe('')
+    expect(gsCalls()).toEqual([])
+  })
+  it2('holder folder with its own key: the value only through the dashboard with that key, getSecret never called', async () => {
+    writeFileSync(join(HOLDER, '.claude-config', 'agent-api-key'), KEY + '\n')
+    try {
+      fresh()
+      const h = await run('vault-headers-helper.mjs', ['Authorization=Bearer:::OPEN'], '', HOLDER, { GS_LOG })
+      expect(JSON.parse(h.stdout)).toEqual({ Authorization: `Bearer ${VALUE}` })
+      const r = await run('vault-resolve.mjs', [], 'A=OPEN\n', HOLDER, { GS_LOG })
+      expect(r.stdout).toBe(`A=${VALUE}\n`)
+      expect(gsCalls()).toEqual([])
+      expect(requests()).toEqual([
+        { url: 'http://127.0.0.1:3420/api/vault/OPEN', auth: `Bearer ${KEY}` },
+        { url: 'http://127.0.0.1:3420/api/vault/OPEN', auth: `Bearer ${KEY}` },
+      ])
+    } finally {
+      rmSync(join(HOLDER, '.claude-config', 'agent-api-key'), { force: true })
+    }
+  })
 })

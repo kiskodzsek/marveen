@@ -145,7 +145,25 @@ async function viaDashboard(key, id) {
 
 // The master key: unknown until the first stored entry is decrypted; once getSecret() throws, every later id goes to
 // the dashboard (one failed Keychain attempt per run, not one per id).
-let masterKeyOutOfReach = false
+// Card e87fea66 (security review, decision (2)): in a service key holder's folder (service-keys.ts: no agent, a
+// separate process such as the BubekAI mediator) the master key is never tried, not even once: the value comes only
+// through the dashboard, where the holder's narrow VAULT_IDS_BY_AGENT list and the logVaultRead audit row apply, however
+// the process was installed. A copy of SERVICE_KEY_AGENTS (src/web/service-keys.ts); vault-agentkey-fallback.test.ts
+// pins the two equal. The folder test is case-insensitive (agents/Bubek-Mediator is the same folder on the default
+// macOS volume), and a working folder that cannot be resolved counts as a holder's (fail closed: no Keychain attempt).
+// This narrows the helper only; the process itself is held by its sandbox profile (decision (1)).
+const SERVICE_KEY_AGENTS = Object.freeze(['bubek-mediator'])
+function inServiceKeyFolder() {
+  try {
+    const base = (realpathSync(projectRoot) + sep + 'agents' + sep).toLowerCase()
+    const cwd = realpathSync(process.cwd()).toLowerCase()
+    return cwd.startsWith(base) && SERVICE_KEY_AGENTS.includes(cwd.slice(base.length).split(sep)[0])
+  } catch {
+    return true
+  }
+}
+const SERVICE_HOLDER = inServiceKeyFolder()
+let masterKeyOutOfReach = SERVICE_HOLDER
 let ownKey = null
 /** {value} | {missing} | {refused} | {why}: the vault value, through the master key or, out of its reach, the dashboard. */
 async function resolveSecret(id) {
@@ -158,7 +176,7 @@ async function resolveSecret(id) {
     }
   }
   ownKey ??= ownAgentKey()
-  if (!ownKey.key) return { why: `the vault master key is out of reach and ${ownKey.why}` }
+  if (!ownKey.key) return { why: `${SERVICE_HOLDER ? 'a service key holder never uses the vault master key' : 'the vault master key is out of reach'} and ${ownKey.why}` }
   return viaDashboard(ownKey.key, id)
 }
 
