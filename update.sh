@@ -3,11 +3,27 @@
 
 set -e
 
-# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, so no git call in
-# this script runs a program that config names for fsmonitor or a hook, and no read refreshes the index. A filter's
-# clean command still runs; closing that is the kc-v9 write allowlist, not these options.
+# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, and many config
+# keys name a program git runs (core.fsmonitor, hook.*, filter.*, core.sshCommand, credential.helper, gpg.program,
+# remote.*.uploadpack, ...). Closing them one option at a time always leaves another key, so: every git call here
+# turns off fsmonitor, the hooks folder and the index refresh, and before the first git call (and before the
+# finalizer's rollback reset) git_config_gate stops the update if the install's LOCAL config (includes followed)
+# holds any key outside a short allowlist of keys that name no program. Keys in the global or system config are
+# the owner's and are not checked here. The finalizer below carries a byte-identical copy of this block.
 # BEGIN git-safe
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks "$@"; }
+git_config_gate() { # $1 = the repository; rc 0 only if every local config key is on the allowlist
+  local keys bad rc
+  keys=$(git -C "$1" config --local --list --name-only --includes) || {
+    echo "STOP: git config --local --list failed in $1; no further git call."; return 1; }
+  bad=$(printf '%s\n' "$keys" | sed '/^$/d' | grep -Ev '^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'); rc=$?
+  # grep: rc 1 = every key is on the allowlist, rc 0 = some key is not, anything else = the check failed (closed)
+  [ "$rc" -eq 1 ] && return 0
+  [ "$rc" -ne 0 ] && { echo "STOP: the allowlist check failed in $1 (grep rc $rc); no further git call."; return 1; }
+  echo "STOP: the local git config of $1 holds keys outside the allowlist (such a key can name a program git runs); no further git call. Remove them, or move them to the global config:"
+  printf '%s\n' "$bad" | sed 's/^/  /'
+  return 1
+}
 # END git-safe
 
 BOLD='\033[1m'
@@ -270,6 +286,13 @@ echo ""
 # list), so the guards exit with a readable message. The same detached-HEAD
 # pre-check also exists server-side in /api/updates/apply as a 409;
 # this is defense-in-depth for manual invocations.
+# Guard 0 (GITREADNOEXEC1220): the local config allowlist, before the first git call of the update.
+if ! GATE_OUT=$(git_config_gate "$INSTALL_DIR"); then
+  echo "$GATE_OUT"
+  RESULT_PHASE="git-config"
+  RESULT_MSG="$GATE_OUT"
+  exit 1
+fi
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 if [ "$CURRENT_BRANCH" = "HEAD" ] || [ -z "$CURRENT_BRANCH" ]; then
   if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
@@ -1642,6 +1665,22 @@ INSTALL_DIR="$1"; OLD_FULL="$2"; OLD_SHORT="$3"; PORT="$4"
 RESULT_FILE="$5"; BUILT="$6"; NEW_SHORT="$7"; NODE_PIN_DIR="$8"; NOTIFY="${9:-0}"
 [ -n "$NODE_PIN_DIR" ] && export PATH="$NODE_PIN_DIR:$PATH"
 cd "$INSTALL_DIR" 2>/dev/null || true
+# A copy of the git-safe block at the top of update.sh (byte-identical; a test compares them).
+# BEGIN git-safe
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks "$@"; }
+git_config_gate() { # $1 = the repository; rc 0 only if every local config key is on the allowlist
+  local keys bad rc
+  keys=$(git -C "$1" config --local --list --name-only --includes) || {
+    echo "STOP: git config --local --list failed in $1; no further git call."; return 1; }
+  bad=$(printf '%s\n' "$keys" | sed '/^$/d' | grep -Ev '^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'); rc=$?
+  # grep: rc 1 = every key is on the allowlist, rc 0 = some key is not, anything else = the check failed (closed)
+  [ "$rc" -eq 1 ] && return 0
+  [ "$rc" -ne 0 ] && { echo "STOP: the allowlist check failed in $1 (grep rc $rc); no further git call."; return 1; }
+  echo "STOP: the local git config of $1 holds keys outside the allowlist (such a key can name a program git runs); no further git call. Remove them, or move them to the global config:"
+  printf '%s\n' "$bad" | sed 's/^/  /'
+  return 1
+}
+# END git-safe
 
 _esc() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' 2>/dev/null || printf '"%s"' "$1"; }
 _write() { # status phase code message
@@ -1715,6 +1754,10 @@ fi
 # commit (safe: ff-only ancestor, no force-push, no local-change discard) and
 # restart that, so the box ends on a WORKING old version.
 if [ -n "$OLD_FULL" ]; then
+  if ! GATE_OUT=$(git_config_gate "$INSTALL_DIR"); then
+    echo "$GATE_OUT" >&2
+    _finish failed rollback 1 "A dashboard a frissites utan nem indult el, es a visszaallitas elmaradt: a helyi git config engedolistan kivuli kulcsot tartalmaz, git nem futott. Kezi beavatkozas szukseges."
+  fi
   git reset --hard "$OLD_FULL" >/dev/null 2>&1 || true
   # --include=dev: same reason as the main npm ci (AUTOUPDNODEENV905) -- under
   # NODE_ENV=production a plain ci prunes the compiler and the rebuild below

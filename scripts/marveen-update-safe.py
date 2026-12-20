@@ -50,6 +50,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -60,13 +61,44 @@ SKIP = {'HEARTBEAT.md'}  # rewritten every heartbeat tick; update.sh ignores it 
 MISSING = object()
 
 
-# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, so no git call here
-# runs a program that config names for fsmonitor or a hook, and no read refreshes the index. A filter's clean command
-# still runs (hash-object, status); closing that is the kc-v9 write allowlist, not these options.
+# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, and many config
+# keys name a program git runs (core.fsmonitor, hook.*, filter.*, core.sshCommand, credential.helper, gpg.program,
+# remote.*.uploadpack, ...). So every git call here turns off fsmonitor, the hooks folder and the index refresh, and
+# the first git call for a repository runs config_gate: if the repository's LOCAL config (includes followed) holds a
+# key outside CONFIG_ALLOW_ERE (keys that name no program), the run stops before any other git call. Keys in the
+# global or system config are the owner's and are not checked. CONFIG_ALLOW_ERE is the same text as the allowlist
+# in update.sh's git_config_gate (a test compares them).
 GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '--no-optional-locks']
+CONFIG_ALLOW_ERE = r'^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'
+CONFIG_GATE_EXIT = 1
+_CONFIG_OK = set()
+
+
+def config_problems(root):
+    """Return the local config keys outside the allowlist (or the failure), [] when every key is allowed."""
+    p = subprocess.run(['git', *GIT_SAFE, '-C', root, 'config', '--local', '--list', '--name-only', '--includes', '-z'],
+                       capture_output=True)
+    if p.returncode != 0:
+        return [f'(git config --local --list failed, rc {p.returncode})']
+    keys = [k for k in p.stdout.decode('utf-8', 'replace').split('\0') if k]
+    return sorted({k for k in keys if not re.fullmatch(CONFIG_ALLOW_ERE, k)})
+
+
+def config_gate(root):
+    if root in _CONFIG_OK:
+        return
+    bad = config_problems(root)
+    if bad:
+        print(f'STOP     the local git config of {root} holds keys outside the allowlist (such a key can name a program '
+              'git runs); no further git call. Remove them, or move them to the global config:')
+        for k in bad:
+            print(f'  {k}')
+        sys.exit(CONFIG_GATE_EXIT)
+    _CONFIG_OK.add(root)
 
 
 def git(root, *args, text=True):
+    config_gate(root)
     p = subprocess.run(['git', *GIT_SAFE, '-C', root, *args], capture_output=True, text=text)
     return p.returncode, (p.stdout.strip() if text else p.stdout)
 
