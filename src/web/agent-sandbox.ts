@@ -11,6 +11,7 @@ import { KC_V6_TEMPLATE } from './sandbox/kc-v6-template.js'
 import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
 import { KC_V7_TEMPLATE } from './sandbox/kc-v7-template.js'
 import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
+import { KC_V7_MEDIATOR_TEMPLATE } from './sandbox/kc-v7-mediator-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -44,6 +45,9 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // installer app and the debuggers not started (cards efeedb88, 0031d482). kc-v7-juro: the same block on kc-v6-juro.
   'kc-v7': { template: KC_V7_TEMPLATE, sha256: 'c3227ea51232466bea91d5a7d464df3b018a83c0aae791197cdf854b2b3fb4ab' },
   'kc-v7-juro': { template: KC_V7_JURO_TEMPLATE, sha256: '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f', onlyFor: 'juro' },
+  // kc-v7 + block (M): the BubekAI mediator, a LaunchAgent that is no agent (card e87fea66). Network only to 3420, 8470
+  // and 47812 on localhost, only the bundled node runs, no write outside its own run and logs folders.
+  'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f', onlyFor: 'bubek-mediator' },
 })
 
 // Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its
