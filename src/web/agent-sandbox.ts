@@ -13,6 +13,8 @@ import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
 import { KC_V7_TEMPLATE } from './sandbox/kc-v7-template.js'
 import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
 import { KC_V7_MEDIATOR_TEMPLATE } from './sandbox/kc-v7-mediator-template.js'
+import { KC_V9_TEMPLATE } from './sandbox/kc-v9-template.js'
+import { KC_V9_JURO_TEMPLATE } from './sandbox/kc-v9-juro-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -49,6 +51,11 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // kc-v7 + block (M): the BubekAI mediator, a LaunchAgent that is no agent (card e87fea66). Network only to 3420, 8470
   // and 47812 on localhost, only the bundled node runs, no write outside its own run and logs folders.
   'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f', onlyFor: 'bubek-mediator' },
+  // kc-v7 + blocks (20)-(22): the write allowlist (card cd62fff1): no write below the install root or the home folder
+  // except the own folder (minus the files unsandboxed processes read), new git objects, the own branch prefix and the own
+  // worktrees. kc-v9-juro: the same block on kc-v7-juro. Deny only; the LaunchAgents block stays last.
+  'kc-v9': { template: KC_V9_TEMPLATE, sha256: 'ab8c32d4b894504e3602250f43818e9eaad65f64b2d34cd175f65209a330376b' },
+  'kc-v9-juro': { template: KC_V9_JURO_TEMPLATE, sha256: '9febd2f839178683c7fa37fdadcec8f9486a1cdf266144c572cbd9358051c372', onlyFor: 'juro' },
 })
 
 // Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its

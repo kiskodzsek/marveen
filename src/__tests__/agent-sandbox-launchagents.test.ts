@@ -39,6 +39,8 @@ describe('LaunchAgents block: the text', () => {
       'kc-v7': 'c3227ea51232466bea91d5a7d464df3b018a83c0aae791197cdf854b2b3fb4ab',
       'kc-v7-juro': '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f',
       'kc-v7-mediator': '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f',
+      'kc-v9': 'ab8c32d4b894504e3602250f43818e9eaad65f64b2d34cd175f65209a330376b',
+      'kc-v9-juro': '9febd2f839178683c7fa37fdadcec8f9486a1cdf266144c572cbd9358051c372',
     }
     expect(Object.keys(SANDBOX_PROFILES).sort()).toEqual(Object.keys(pinned).sort())
     const tail = fill(KC_LAUNCHAGENTS_BLOCK)
