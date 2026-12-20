@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { STORE_DIR } from '../config.js'
 import { readRegularFileSync } from './safe-read.js'
 import { KC_V4_TEMPLATE } from './sandbox/kc-v4-template.js'
+import { KC_LAUNCHAGENTS_BLOCK } from './sandbox/kc-launchagents-block.js'
 import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 import { KC_V5_JURO_TEMPLATE } from './sandbox/kc-v5-juro-template.js'
 import { KC_V6_TEMPLATE } from './sandbox/kc-v6-template.js'
@@ -42,6 +43,11 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   'kc-v7': { template: KC_V7_TEMPLATE, sha256: 'c3227ea51232466bea91d5a7d464df3b018a83c0aae791197cdf854b2b3fb4ab' },
   'kc-v7-juro': { template: KC_V7_JURO_TEMPLATE, sha256: '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f', onlyFor: 'juro' },
 })
+
+// Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its
+// name (the opt-in file can name an older profile): the user's LaunchAgents folder is not written, and it and Library
+// cannot be renamed or replaced. The templates above and their hashes are unchanged; the block is pinned here.
+export const KC_LAUNCHAGENTS_SHA256 = '444e6245e34d807b4c539cce4e26cbe975d87b255c41ce1cc99dacbf88909c25'
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the
 // dashboard's user), whatever its profile; kc-v6 and later refuse the shared one. The launcher sets it right before
@@ -94,6 +100,7 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
   const p = Object.hasOwn(SANDBOX_PROFILES, profile) ? SANDBOX_PROFILES[profile] : undefined
   if (p === undefined) throw new SandboxRenderError('unknown profile')
   if (sha256(p.template) !== p.sha256) throw new SandboxRenderError('template hash mismatch')
+  if (sha256(KC_LAUNCHAGENTS_BLOCK) !== KC_LAUNCHAGENTS_SHA256) throw new SandboxRenderError('launchagents block hash mismatch')
   for (const [k, x] of [['root', v.root], ['home', v.home]] as const) {
     if (typeof x !== 'string' || !PATH_RX.test(x) || x.endsWith('/') || x.includes('//')) throw new SandboxRenderError(`unsafe ${k} path`)
   }
@@ -101,7 +108,7 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
   // A one-agent profile for anyone else is refused (the opt-in file is writable by every agent).
   if (p.onlyFor !== undefined && v.self !== p.onlyFor) throw new SandboxRenderError('profile is not for this agent')
   const ownProj = claudeProjectName(`${v.root}/agents/${v.self}`)
-  const out = p.template.split('@OWNPROJ@').join(ownProj).split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
+  const out = (p.template + KC_LAUNCHAGENTS_BLOCK).split('@OWNPROJ@').join(ownProj).split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
   if (out.replace(/;;[^\n]*/g, '').includes('@')) throw new SandboxRenderError('placeholder left')
   return out
 }

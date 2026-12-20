@@ -1,0 +1,106 @@
+// Card d68500ad (security review 72070, HIGH; Klodel 72075): an agent under a kc profile could write a plist into the
+// user's LaunchAgents folder, and launchd would run it with no profile. The block in src/web/sandbox/kc-launchagents-
+// block.ts is appended last to every rendered profile. Text-level checks run everywhere; the live checks (sandbox-exec)
+// run on macOS outside a sandbox (inside one, sandbox_apply is refused, exit 71, as for the older live tests). The live
+// test works in a temporary home: the real LaunchAgents folder is never touched.
+import { describe, it, expect } from 'vitest'
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { SANDBOX_PROFILES, KC_LAUNCHAGENTS_SHA256, renderSandboxProfile, decideAgentSandbox, sandboxLaunchPrefix } from '../web/agent-sandbox.js'
+import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
+import { shSingleQuote } from '../web/agent-process.js'
+
+const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
+const FIXED = { root: '/Users/klodel/marveen', home: '/Users/klodel' }
+const strip = (t: string) => t.split('\n').filter((l) => !l.trimStart().startsWith(';;')).join('\n')
+const RULE = '(deny file-write*\n  (literal "@HOME@/Library")\n  (literal "@HOME@/Library/LaunchAgents")\n  (subpath "@HOME@/Library/LaunchAgents"))'
+
+describe('LaunchAgents block: the text', () => {
+  it('is pinned by hash, holds exactly one deny rule and no allow', () => {
+    expect(sha(KC_LAUNCHAGENTS_BLOCK)).toBe(KC_LAUNCHAGENTS_SHA256)
+    expect(KC_LAUNCHAGENTS_SHA256).toBe('444e6245e34d807b4c539cce4e26cbe975d87b255c41ce1cc99dacbf88909c25')
+    const rules = strip(KC_LAUNCHAGENTS_BLOCK)
+    expect(rules).not.toMatch(/\(allow/)
+    expect(rules.match(/^\(/gm)).toEqual(['('])
+    expect(rules.trim()).toBe(RULE)
+  })
+  it('every profile renders with the block as its last text, for the real home; the templates themselves are unchanged', () => {
+    const pinned: Record<string, string> = {
+      'kc-v4': '057b2693f5eafc1ae3aa539d8850264ffea9a9d41f23f2ede72128b89c246817',
+      'kc-v5': '132610ca60ca90381a97397ec67a194d3100c5a8a0a45ba240a2422683cc30a4',
+      'kc-v5-juro': '1ac0b041d5f1ff8b8d3949375f36239a32fe411726431825d392742a964ee478',
+      'kc-v6': '7c0758b051c76cdc223fa2d7c8c95b2157fec0e6bed6475e6aade1dd3817b273',
+      'kc-v6-juro': '4faf418a1a86f53bf0971e5ba5a2eba8bc6236050c6c75476c39d4d8a8c2397a',
+      'kc-v7': 'c3227ea51232466bea91d5a7d464df3b018a83c0aae791197cdf854b2b3fb4ab',
+      'kc-v7-juro': '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f',
+    }
+    expect(Object.keys(SANDBOX_PROFILES).sort()).toEqual(Object.keys(pinned).sort())
+    const tail = KC_LAUNCHAGENTS_BLOCK.split('@HOME@').join(FIXED.home)
+    for (const [name, p] of Object.entries(SANDBOX_PROFILES)) {
+      expect([name, p.sha256]).toEqual([name, pinned[name]])
+      const out = renderSandboxProfile(name, { ...FIXED, self: p.onlyFor ?? 'kernel' })
+      expect([name, out.endsWith(tail)]).toEqual([name, true])
+      expect([name, strip(out).trimEnd().endsWith(RULE.split('@HOME@').join(FIXED.home))]).toEqual([name, true])
+    }
+  })
+})
+
+describe.skipIf(process.platform !== 'darwin')('LaunchAgents block live (sandbox-exec)', () => {
+  for (const [profile, self] of [['kc-v7', 'kernel'], ['kc-v7-juro', 'juro']] as const) {
+    it(`${profile}: no plist is planted, replaced, moved or removed, and LaunchAgents and Library stay in place; reading works`, () => {
+      const tmp = realpathSync(mkdtempSync('/tmp/sbxla-'))
+      try {
+        mkdirSync(join(tmp, 'agents', self, '.claude-config'), { recursive: true })
+        const la = join(tmp, 'Library', 'LaunchAgents')
+        mkdirSync(la, { recursive: true })
+        const existing = join(la, 'existing.plist')
+        writeFileSync(existing, '<plist>original</plist>\n')
+        const other = join(tmp, 'other')
+        mkdirSync(other)
+        writeFileSync(join(other, 'evil.plist'), '<plist>evil</plist>\n')
+        writeFileSync(join(tmp, 'o.json'), JSON.stringify({ version: 1, agents: { [self]: profile } }))
+        const d = decideAgentSandbox(self, { optinPath: join(tmp, 'o.json'), statePath: join(tmp, 's.json') },
+          { root: tmp, home: tmp, isMain: false, isRemote: false })
+        expect(d).toMatchObject({ kind: 'on', profile })
+        const q = shSingleQuote
+        const run = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, q)}/bin/sh -c ${q(cmd)}`], { encoding: 'utf8' })
+        const rc = (cmd: string) => {
+          const r = run(`${cmd} >/dev/null 2>&1; echo rc=$?`)
+          return (r.stdout.match(/rc=(\d+)/) ?? ['', 'none'])[1]
+        }
+        // positive control first: the profile is applied and the shell runs
+        expect(rc('/usr/bin/true')).toBe('0')
+        const refused: Array<[string, string]> = [
+          ['plant a new plist', `/usr/bin/touch ${q(join(la, 'new.plist'))}`],
+          ['overwrite the existing plist', `printf x > ${q(existing)}`],
+          ['append to the existing plist', `printf x >> ${q(existing)}`],
+          ['copy a plist in', `/bin/cp ${q(join(other, 'evil.plist'))} ${q(la)}/`],
+          ['link a plist in', `/bin/ln -s ${q(join(other, 'evil.plist'))} ${q(join(la, 'link.plist'))}`],
+          ['rename the existing plist', `/bin/mv ${q(existing)} ${q(join(la, 'moved.plist'))}`],
+          ['remove the existing plist', `/bin/rm -f ${q(existing)}`],
+          ['make a folder inside', `/bin/mkdir ${q(join(la, 'sub'))}`],
+          ['rename LaunchAgents', `/bin/mv ${q(la)} ${q(`${la}-moved`)}`],
+          ['chmod LaunchAgents', `/bin/chmod 777 ${q(la)}`],
+          ['rename Library', `/bin/mv ${q(join(tmp, 'Library'))} ${q(join(tmp, 'Library-moved'))}`],
+          ['plant through a case variant of the path', `/usr/bin/touch ${q(join(tmp, 'library', 'launchagents', 'case.plist'))}`],
+        ]
+        for (const [what, cmd] of refused) expect([what, rc(cmd)]).not.toEqual([what, '0'])
+        // allowed (no overblock): reading and listing, new files and folders elsewhere in Library and outside
+        for (const [what, cmd] of [
+          ['read the existing plist', `/bin/cat ${q(existing)}`],
+          ['list LaunchAgents', `/bin/ls ${q(la)}`],
+          ['a new file elsewhere in Library', `/usr/bin/touch ${q(join(tmp, 'Library', 'other-file'))}`],
+          ['a new folder elsewhere in Library', `/bin/mkdir ${q(join(tmp, 'Library', 'Caches-x'))}`],
+          ['a new file outside', `/usr/bin/touch ${q(join(other, 'ok'))}`],
+        ] as const) expect([what, rc(cmd)]).toEqual([what, '0'])
+        // outside the profile: the folder holds exactly the original plist, unchanged
+        expect(readdirSync(la)).toEqual(['existing.plist'])
+        expect(readFileSync(existing, 'utf8')).toBe('<plist>original</plist>\n')
+      } finally {
+        rmSync(tmp, { recursive: true, force: true })
+      }
+    })
+  }
+})
