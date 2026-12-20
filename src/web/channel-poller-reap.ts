@@ -116,11 +116,13 @@ function listPollerPidsByStateDir(envVar: string, chanDir: string): number[] {
 // dropped (logged), and a failed ps scan confirms nothing (fail-safe: an un-reaped orphan costs one 409-racing sweep).
 // Exported for testability -- no ps, no fs.
 export function confirmBotPid(botPid: number | null, psOutput: string | null, envVar: string, chanDir: string): number | null {
-  if (botPid === null || psOutput === null) return null
+  // Only a safe integer above 1 (0 would be process.kill's own process group, a float pid could equal another row's
+  // number), and the row's pid must be that number's exact text ("0123" is not 123).
+  if (botPid === null || psOutput === null || !Number.isSafeInteger(botPid) || botPid <= 1) return null
   const needle = `${envVar}=${chanDir}`
   for (const line of psOutput.split('\n')) {
     const m = line.match(/^\s*(\d+)\s/)
-    if (!m || parseInt(m[1]!, 10) !== botPid) continue
+    if (!m || m[1] !== String(botPid)) continue
     const fields = line.split(/\s+/)
     return fields.includes(needle) ? botPid : null
   }

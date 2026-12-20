@@ -44,7 +44,7 @@ afterAll(() => {
 
 describe('confirmBotPid (pure)', () => {
   const V = 'TELEGRAM_STATE_DIR'
-  const row = (pid: number, env: string) => `${pid} ??  S  0:00.01 node server.ts HOME=/h ${env} PATH=/usr/bin`
+  const row = (pid: number | string, env: string) => `${pid} ??  S  0:00.01 node server.ts HOME=/h ${env} PATH=/usr/bin`
   it('keeps the pid when its own row carries the exact state-dir token', () => {
     expect(confirmBotPid(70, row(70, `${V}=/a/chan`), V, '/a/chan')).toBe(70)
     expect(confirmBotPid(70, `${row(70, '')}\n70 ?? S 0:00 x ${V}=/a/chan`, V, '/a/chan')).toBe(null) // first row of the pid decides
@@ -58,6 +58,14 @@ describe('confirmBotPid (pure)', () => {
     expect(confirmBotPid(70, row(71, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // another pid carries it
     expect(confirmBotPid(70, row(170, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // pid prefix is not the pid
     expect(confirmBotPid(70, null, V, '/a/chan')).toBe(null) // ps failed: nothing confirmed
+    // the pid is matched as text, and only a safe integer above 1 is taken
+    expect(confirmBotPid(123, row('0123', `${V}=/a/chan`), V, '/a/chan')).toBe(null) // leading zero
+    expect(confirmBotPid(123, row('000123', `${V}=/a/chan`), V, '/a/chan')).toBe(null) // padded
+    expect(confirmBotPid(2 ** 53 + 1, row('9007199254740992', `${V}=/a/chan`), V, '/a/chan')).toBe(null) // unsafe integer
+    expect(confirmBotPid(0, row(0, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // pid 0: the caller's process group
+    expect(confirmBotPid(0, row('00000', `${V}=/a/chan`), V, '/a/chan')).toBe(null)
+    expect(confirmBotPid(1, row(1, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // launchd
+    expect(confirmBotPid(70.5, row(70, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // not an integer
     expect(confirmBotPid(null, row(70, `${V}=/a/chan`), V, '/a/chan')).toBe(null)
   })
 })
