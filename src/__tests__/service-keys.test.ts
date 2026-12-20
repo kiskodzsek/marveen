@@ -22,7 +22,7 @@ import { issueAgentKey, resolveAgentKey } from '../web/auth-agent-keys.js'
 import { agentKeyGateDecision, vaultIdsFor, type AgentGateDeps } from '../web/agent-key-gate.js'
 import { SERVICE_KEY_AGENTS, isServiceKeyAgent } from '../web/service-keys.js'
 import { provisionServiceKeys } from '../web/service-key-provision.js'
-import { AGENTS_BASE_DIR, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
+import { AGENTS_BASE_DIR, agentConfigRefusal, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
 import { guardSweepAgentNames } from '../web/context-guard-runner.js'
 import { isRegisteredLockOwner } from '../web/routes/desktop-lock.js'
 import { startAgentProcess, stopAgentProcess, restartAgentProcess, SERVICE_KEY_HOLDER_REFUSAL } from '../web/agent-process.js'
@@ -189,6 +189,25 @@ describe('(e) the name is no agent', () => {
     }
     expect(liveRows(SVC)).toEqual(before)
     expect(isConfigStartRefusal(SERVICE_KEY_HOLDER_REFUSAL)).toBe(true)
+  })
+  // Review 72066 V13: restart has its own guard; without it the restart still ended in the start guard, so nothing
+  // pinned that the refusal comes BEFORE the config check, the restart slot and the stop. A sentinel: an unsafe
+  // agent-config.json (a folder in its place) that the config check refuses first when the guard is gone.
+  it('restart refuses on its own guard, before the config check and any stop (an unsafe agent-config.json sentinel)', async () => {
+    const made = !existsSync(AGENTS_BASE_DIR)
+    const dir = join(AGENTS_BASE_DIR, SVC)
+    const hadDir = existsSync(dir)
+    mkdirSync(join(dir, 'agent-config.json'), { recursive: true })
+    try {
+      expect(agentConfigRefusal(SVC)).not.toBeNull() // the control: the sentinel is seen by the config check
+      for (const r of [await restartAgentProcess(SVC), await restartAgentProcess(SVC, { fresh: true }), await restartAgentProcess('Bubek-Mediator')]) {
+        expect(r).toEqual({ ok: false, error: SERVICE_KEY_HOLDER_REFUSAL })
+      }
+    } finally {
+      if (hadDir) rmSync(join(dir, 'agent-config.json'), { recursive: true, force: true })
+      else rmSync(dir, { recursive: true, force: true })
+      if (made) rmSync(AGENTS_BASE_DIR, { recursive: true, force: true })
+    }
   })
   it('every /api/agents/<name> route answers 404, and the name cannot be created', async () => {
     const call = async (method: string, path: string, body?: unknown) => {
