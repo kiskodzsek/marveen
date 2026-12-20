@@ -51,11 +51,11 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // kc-v7 + block (M): the BubekAI mediator, a LaunchAgent that is no agent (card e87fea66). Network only to 3420, 8470
   // and 47812 on localhost, only the bundled node runs, no write outside its own run and logs folders.
   'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f', onlyFor: 'bubek-mediator' },
-  // kc-v7 + blocks (20)-(22): the write allowlist (card cd62fff1): no write below the install root or the home folder
+  // kc-v7 + blocks (20)-(22) with (21a): the write allowlist (card cd62fff1): no write below the install root or the home folder
   // except the own folder (minus the files unsandboxed processes read), new git objects, the own branch prefix and the own
   // worktrees. kc-v9-juro: the same block on kc-v7-juro. Deny only; the LaunchAgents block stays last.
-  'kc-v9': { template: KC_V9_TEMPLATE, sha256: 'ab8c32d4b894504e3602250f43818e9eaad65f64b2d34cd175f65209a330376b' },
-  'kc-v9-juro': { template: KC_V9_JURO_TEMPLATE, sha256: '9febd2f839178683c7fa37fdadcec8f9486a1cdf266144c572cbd9358051c372', onlyFor: 'juro' },
+  'kc-v9': { template: KC_V9_TEMPLATE, sha256: 'a07e22e5716d814fc4143b39618f03b2e61987337c79b10011c3fb3b4d54f70b' },
+  'kc-v9-juro': { template: KC_V9_JURO_TEMPLATE, sha256: 'da3bddffc0e14a51d819592732d2f4d9cf27f5738afc569756819714ed86106b', onlyFor: 'juro' },
 })
 
 // Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its

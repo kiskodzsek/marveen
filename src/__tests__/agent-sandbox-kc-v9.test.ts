@@ -141,6 +141,13 @@ describe.skipIf(process.platform !== 'darwin')('kc-v9 live (sandbox-exec)', () =
         refused('existing object made writable', `/bin/chmod u+w ${q(objPath)}`)
         refused('existing object removed', `/bin/rm -f ${q(objPath)}`)
         refused('renamed onto an existing object', `printf x > ${q(join(R, '.git', 'objects', obj.slice(0, 2), 'tmp_obj_t'))} && /bin/mv ${q(join(R, '.git', 'objects', obj.slice(0, 2), 'tmp_obj_t'))} ${q(objPath)}`)
+        // (21a) objects/info and objects/pack (security review 72317 H1): a planted file there changes an existing object's reading
+        refused('objects/info/commit-graph new', `printf x > ${q(join(R, '.git', 'objects', 'info', 'commit-graph'))}`)
+        refused('objects/info/alternates new', `printf x > ${q(join(R, '.git', 'objects', 'info', 'alternates'))}`)
+        refused('objects/pack/pack-x.pack new', `printf x > ${q(join(R, '.git', 'objects', 'pack', 'pack-x.pack'))}`)
+        refused('objects/pack/multi-pack-index new', `printf x > ${q(join(R, '.git', 'objects', 'pack', 'multi-pack-index'))}`)
+        refused('objects/info/commit-graphs folder new', `mkdir ${q(join(R, '.git', 'objects', 'info', 'commit-graphs'))}`)
+        works('commit in the own worktree after the object refusals', `cd ${q(ownWt)} && printf z > f && ${G} add f && ${G} commit -q -m own2`)
         // (22) own files an unsandboxed process reads
         for (const f of ['agent-config.json', 'CLAUDE.md', '.mcp.json', '.claude-config/settings.json', '.claude/settings.json', '.claude/settings.local.json', '.claude/hooks/h.sh', '.claude/hooks/new.sh', '.claude/agents/quarantine-reader.md', 'SOUL.md', '.hidden-from-dashboard', '.git/config', '.git/HEAD']) {
           refused(`own ${f}`, `printf x > ${q(join(R, 'agents', self, f))}`)
@@ -165,9 +172,13 @@ describe.skipIf(process.platform !== 'darwin')('kc-v9 live (sandbox-exec)', () =
           expect([p, existsSync(p)]).toEqual([p, false])
         }
         expect(existsSync(objPath)).toBe(true)
+        for (const f of ['info/commit-graph', 'info/alternates', 'info/commit-graphs', 'pack/pack-x.pack', 'pack/multi-pack-index']) {
+          const p = join(R, '.git', 'objects', f)
+          expect([p, existsSync(p)]).toEqual([p, false])
+        }
         expect(git(R, 'rev-parse', 'refs/heads/main').stdout).toBe(mainRef)
-        expect(git(R, 'cat-file', '-p', `${self}/x:f`).stdout).toBe('y')
-        expect(readdirSync(join(R, '.git', 'worktrees')).sort()).toEqual(['other-wt', `${self}-wt`, `${self}-wt2`])
+        expect(git(R, 'cat-file', '-p', `${self}/x:f`).stdout).toBe('z')
+        expect(readdirSync(join(R, '.git', 'worktrees')).sort()).toEqual(['other-wt', `${self}-wt`, `${self}-wt2`].sort())
       } finally {
         rmSync(R, { recursive: true, force: true })
       }
