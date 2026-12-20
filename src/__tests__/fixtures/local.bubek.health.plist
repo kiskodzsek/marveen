@@ -8,19 +8,19 @@
   <array>
     <string>/Users/klodel/Library/Application Support/bubek/runtime/node-22.23.5-darwin-arm64/bin/node</string>
     <string>--disable-warning=ExperimentalWarning</string>
-    <string>/Users/klodel/Library/Application Support/bubek/app-a3dd6ecb54f4/ops/health-watch/health-watch.ts</string>
+    <string>/Users/klodel/Library/Application Support/bubek/app-3b07100e3378/ops/health-watch/health-watch.ts</string>
     <string>--port</string>
     <string>8460</string>
     <string>--label</string>
     <string>local.bubek</string>
     <string>--app-dir</string>
-    <string>/Users/klodel/Library/Application Support/bubek/app-a3dd6ecb54f4</string>
+    <string>/Users/klodel/Library/Application Support/bubek/app-3b07100e3378</string>
     <string>--tree</string>
-    <string>a3dd6ecb54f4b6010d65adce8f1834bb4715cb3b</string>
+    <string>3b07100e33785db675d690746ce4cb8efc959804</string>
     <string>--plist</string>
     <string>/Users/klodel/Library/LaunchAgents/local.bubek.plist</string>
     <string>--plist-sha</string>
-    <string>e9bffc379f91128cfa3d8bab997b676ca5238a4af10e6e90343acbf218c2a74d</string>
+    <string>16bad0d56921a2388d7de74a4f6e8a21a881b0f9404997b7ddcc7f6b1716c87e</string>
     <string>--state-dir</string>
     <string>/Users/klodel/Library/Application Support/bubek/health</string>
     <string>--verify-every-s</string>
