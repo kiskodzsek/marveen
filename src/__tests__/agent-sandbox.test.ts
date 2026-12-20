@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
-  SANDBOX_PROFILES, SandboxRenderError, renderSandboxProfile, canonicalPath, readSandboxOptIn, readSandboxState,
+  SANDBOX_PROFILES, SandboxRenderError, renderSandboxProfile, kcProfileTail, canonicalPath, readSandboxOptIn, readSandboxState,
   decideAgentSandbox, sandboxLaunchPrefix, recordSandboxStart, type SandboxPaths, type SandboxDecision,
 } from '../web/agent-sandbox.js'
 import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
@@ -21,9 +21,11 @@ const ROOT_SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 // The kernel instance that review 53372 approved (MEHET + HASH-OK): kc-deny-v4-kernel.sb, rendered by render.py from
 // the v4 template with root /Users/klodel/marveen, self kernel, home /Users/klodel.
-// Card d68500ad: every render ends with the LaunchAgents block; the approved instance is the render without it.
+// Card d68500ad: every render ends with the LaunchAgents block; card 1315492b: the BubekAI engine block before it. The
+// approved instance is the render without that tail.
 const noLA = (r: string, v: { root: string; home: string }): string => {
-  const tail = KC_LAUNCHAGENTS_BLOCK.split('@ROOT@').join(v.root).split('@HOME@').join(v.home)
+  expect(r.endsWith(KC_LAUNCHAGENTS_BLOCK.split('@ROOT@').join(v.root).split('@HOME@').join(v.home))).toBe(true)
+  const tail = kcProfileTail('kc-v4').split('@ROOT@').join(v.root).split('@HOME@').join(v.home)
   expect(r.endsWith(tail)).toBe(true)
   return r.slice(0, r.length - tail.length)
 }

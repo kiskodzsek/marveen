@@ -5,6 +5,7 @@ import { STORE_DIR } from '../config.js'
 import { readRegularFileSync } from './safe-read.js'
 import { KC_V4_TEMPLATE } from './sandbox/kc-v4-template.js'
 import { KC_LAUNCHAGENTS_BLOCK } from './sandbox/kc-launchagents-block.js'
+import { KC_BUBEK_ENGINE_BLOCK, KC_BUBEK_MEDIATOR_REOPEN } from './sandbox/kc-bubek-engine-block.js'
 import { KC_V5_TEMPLATE } from './sandbox/kc-v5-template.js'
 import { KC_V5_JURO_TEMPLATE } from './sandbox/kc-v5-juro-template.js'
 import { KC_V6_TEMPLATE } from './sandbox/kc-v6-template.js'
@@ -54,6 +55,17 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
 // name (the opt-in file can name an older profile): the user's LaunchAgents folder is not written, and it and Library
 // cannot be renamed or replaced. The templates above and their hashes are unchanged; the block is pinned here.
 export const KC_LAUNCHAGENTS_SHA256 = '8de3b2754758546c8ece4201901f59a4d1e53fdf3867f2794e9fbee602c07eca'
+
+// Card 1315492b (a condition before the mediator's live key): appended to EVERY rendered profile after its template and
+// before the LaunchAgents block: the BubekAI engine data folder is neither read nor written, the engine run trees are
+// not written, and their parent folders are not renamed. For kc-v7-mediator only, its token folder is read again right
+// after. Pinned over the block and the reopen together.
+export const KC_BUBEK_ENGINE_SHA256 = 'bb49902fbbdaf236a1c376b58fdbe275564f6c669b9d297f20ecef983f49d737'
+
+// The text every render appends to the template, in order (the LaunchAgents block last).
+export function kcProfileTail(profile: string): string {
+  return KC_BUBEK_ENGINE_BLOCK + (profile === 'kc-v7-mediator' ? KC_BUBEK_MEDIATOR_REOPEN : '') + KC_LAUNCHAGENTS_BLOCK
+}
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the
 // dashboard's user), whatever its profile; kc-v6 and later refuse the shared one. The launcher sets it right before
@@ -107,6 +119,7 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
   if (p === undefined) throw new SandboxRenderError('unknown profile')
   if (sha256(p.template) !== p.sha256) throw new SandboxRenderError('template hash mismatch')
   if (sha256(KC_LAUNCHAGENTS_BLOCK) !== KC_LAUNCHAGENTS_SHA256) throw new SandboxRenderError('launchagents block hash mismatch')
+  if (sha256(KC_BUBEK_ENGINE_BLOCK + KC_BUBEK_MEDIATOR_REOPEN) !== KC_BUBEK_ENGINE_SHA256) throw new SandboxRenderError('bubek engine block hash mismatch')
   for (const [k, x] of [['root', v.root], ['home', v.home]] as const) {
     if (typeof x !== 'string' || !PATH_RX.test(x) || x.endsWith('/') || x.includes('//')) throw new SandboxRenderError(`unsafe ${k} path`)
   }
@@ -114,7 +127,7 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
   // A one-agent profile for anyone else is refused (the opt-in file is writable by an agent without a profile).
   if (p.onlyFor !== undefined && v.self !== p.onlyFor) throw new SandboxRenderError('profile is not for this agent')
   const ownProj = claudeProjectName(`${v.root}/agents/${v.self}`)
-  const out = (p.template + KC_LAUNCHAGENTS_BLOCK).split('@OWNPROJ@').join(ownProj).split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
+  const out = (p.template + kcProfileTail(profile)).split('@OWNPROJ@').join(ownProj).split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
   if (out.replace(/;;[^\n]*/g, '').includes('@')) throw new SandboxRenderError('placeholder left')
   return out
 }
