@@ -73,6 +73,25 @@ export function kcProfileTail(profile: string): string {
 export const SANDBOX_TMP_DIRNAME = '.sbx-tmp'
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+
+// Card cd62fff1 (prerequisite of the write allowlist): under these profiles the agent's isolated Claude Code config
+// folder keeps its OWN copy of every entry Claude Code writes, instead of the symlink into the user-level ~/.claude
+// that the unsandboxed main agent shares (kc-v9 refuses writes there). The rest of the symlinks stay, read only by
+// the profile. Measured 2026-12-20 on kernel's config folder: the targets with fresh writes or Claude Code's write
+// pattern. The npm cache moves to the own temporary folder (npx runs code from it), and git's automatic gc is off (it
+// would rewrite packed-refs and remove objects, both refused).
+export const OWN_CLAUDE_STATE_PROFILES: ReadonlySet<string> = new Set(['kc-v9', 'kc-v9-juro'])
+export const OWN_CLAUDE_STATE_FOLDERS: ReadonlySet<string> = new Set([
+  'shell-snapshots', 'session-env', 'sessions', 'file-history', 'logs', 'cache', 'backups', 'tmp', 'telemetry', 'state',
+  'spares', 'bridge-spawn',
+])
+export const OWN_CLAUDE_STATE_FILES: ReadonlySet<string> = new Set([
+  '.last-cleanup', '.oauth_refresh.lock.owner', '.tmp-check', 'mcp-needs-auth-cache.json',
+])
+export const OWN_CLAUDE_STATE_ENTRIES: ReadonlySet<string> = new Set([...OWN_CLAUDE_STATE_FOLDERS, ...OWN_CLAUDE_STATE_FILES])
+export function needsOwnClaudeState(d: SandboxDecision): boolean {
+  return d.kind === 'on' && OWN_CLAUDE_STATE_PROFILES.has(d.profile)
+}
 export const SANDBOX_OPTIN_MAX_BYTES = 64 * 1024
 
 export interface SandboxPaths {
@@ -262,7 +281,11 @@ export function decideAgentSandbox(
 // single-quoted argument. The assignment stands right before sandbox-exec, so it holds for that command and everything
 // it starts, and nothing else in the launch line.
 export function sandboxLaunchPrefix(d: SandboxDecision, quote: (s: string) => string): string {
-  return d.kind === 'on' ? `TMPDIR=${quote(`${d.tmpDir}/`)} ${SANDBOX_EXEC} -p ${quote(d.text)} ` : ''
+  if (d.kind !== 'on') return ''
+  const own = needsOwnClaudeState(d)
+    ? `npm_config_cache=${quote(`${d.tmpDir}/npm-cache`)} GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 `
+    : ''
+  return `TMPDIR=${quote(`${d.tmpDir}/`)} ${own}${SANDBOX_EXEC} -p ${quote(d.text)} `
 }
 
 // Records the mode of this start (atomic: temp file + rename). A failure is reported to the caller, never thrown.
