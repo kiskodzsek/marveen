@@ -13,7 +13,9 @@
 #   2. hook      - git checkout -b (post-checkout)
 #   3. index     - git status after a tracked file's mtime changed: plain git rewrites .git/index, the wrapper not
 # Static: every git subprocess in marveen-update-safe.py carries GIT_SAFE, and update.sh calls git by no other route.
-# A filter's clean command is not covered on purpose (it still runs; the kc-v9 write allowlist closes it).
+# The config gate (both scripts): a local config key outside the allowlist stops the run before any other git call;
+# so does a failing config list or a failing member of the check's pipe. An empty config passes, and the answer is
+# the same under the C, en_US.UTF-8 and hu_HU.UTF-8 locales (a subsection name with invalid UTF-8 bytes).
 #
 # Run:  bash scripts/__tests__/update-git-safe.test.sh
 set -uo pipefail
@@ -28,7 +30,9 @@ check() {  # check <name> <0=ok>
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
-T="$(mktemp -d)"
+TD="${TMPDIR:-/tmp}"
+T="$(mktemp -d "${TD%/}/ugs.XXXXXX")"
+[ -n "$T" ] && [ -d "$T" ] || { echo "FAIL mktemp under $TD"; exit 1; }
 trap 'rm -rf "${T:?}"' EXIT
 R="$T/repo"
 M="$T/marker"
@@ -131,15 +135,26 @@ rc, _ = mus.git(sys.argv[2], *sys.argv[3:])
 sys.exit(100 + rc)
 PY
 }
-git_config_gate "$G" >/dev/null; check "gate update.sh: an allowlisted local config passes" $?
+# update.sh's gate in a fresh /bin/bash with update.sh's own options (set -e, no pipefail) and its own call form
+# (if ! GATE_OUT=$(...)): the eval'd function in this shell would inherit this test's pipefail and hide a gate that
+# no longer sets it itself.
+sh_gate() { /bin/bash -c 'set -e; eval "$1"; if ! GATE_OUT=$(git_config_gate "$2"); then echo "$GATE_OUT"; exit 1; fi; echo "$GATE_OUT"' _ "$BLOCK" "$1"; }
+sh_gate "$G" >/dev/null; check "gate update.sh: an allowlisted local config passes" $?
 py_gate "$G" rev-parse -q --verify HEAD >/dev/null; rc=$?
 [ "$rc" -eq 100 ]; check "gate marveen-update-safe.py: an allowlisted local config passes (rc $rc)" $?
 
-# Control: on this git a config-defined hook runs through plain git AND through the option wrapper alone.
+# Control: on this git a config-defined hook runs through plain git AND through the option wrapper alone. An older
+# git (the CI runner's may be one) has no config-defined hooks: then the control is skipped, loudly; the gate cases
+# below stop on the key either way.
 command git -C "$G" config hook.x.command "$T/prog"
 command git -C "$G" config hook.x.event post-checkout
-reset; command git -C "$G" checkout -q -b ctl1 >/dev/null 2>&1; fired; check "control gate: plain git checkout runs hook.x.command" $?
-reset; (cd "$G" && git checkout -q -b ctl2 >/dev/null 2>&1); fired; check "control gate: the option wrapper alone runs hook.x.command" $?
+reset; command git -C "$G" checkout -q -b ctl1 >/dev/null 2>&1
+if fired; then
+  check "control gate: plain git checkout runs hook.x.command" 0
+  reset; (cd "$G" && git checkout -q -b ctl2 >/dev/null 2>&1); fired; check "control gate: the option wrapper alone runs hook.x.command" $?
+else
+  echo "skip control gate: $(command git --version) runs no hook.x.command (no config-defined hooks)"
+fi
 command git -C "$G" -c core.hooksPath=/dev/null checkout -q main 2>/dev/null || command git -C "$G" -c core.hooksPath=/dev/null checkout -q - 2>/dev/null
 command git -C "$G" config --remove-section hook.x
 
@@ -150,7 +165,7 @@ while IFS='|' read -r key val; do
   command git -C "$G" config "$key" "$val"
   [ "$key" = hook.x.command ] && command git -C "$G" config hook.x.event post-checkout
   lab="${key//$T/<tmp>}"
-  out="$(git_config_gate "$G")"; rc=$?
+  out="$(sh_gate "$G")"; rc=$?
   [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qiF "  ${key}"; check "gate update.sh: stops on $lab (rc $rc)" $?
   reset
   out="$(py_gate "$G" checkout -q -b "g$n" 2>&1)"; rc=$?
@@ -172,14 +187,78 @@ gpg.program|$T/prog
 url.$T/x.insteadOf|$T/none.git
 extensions.worktreeConfig|true
 EOF
-git_config_gate "$G" >/dev/null; check "gate update.sh: passes again after the keys are removed" $?
+sh_gate "$G" >/dev/null; check "gate update.sh: passes again after the keys are removed" $?
 
-# The allowlist check fails closed: a grep that errors (rc 2) must not read as "no key outside the list".
+# The check fails closed: a command in the list's pipe that errors must not read as "no key outside the list"
+# (the second review: the first version looked only at the last member's exit code).
 mkdir -p "$T/fakebin"
-printf '#!/bin/sh\nexit 2\n' > "$T/fakebin/grep"
-chmod +x "$T/fakebin/grep"
-(PATH="$T/fakebin:$PATH"; git_config_gate "$G" >/dev/null); rc=$?
-[ "$rc" -eq 1 ]; check "gate update.sh: a failing grep stops the update (rc $rc)" $?
+printf '#!/bin/sh\nexit 2\n' > "$T/fakebin/tr"
+chmod +x "$T/fakebin/tr"
+PATH="$T/fakebin:$PATH" sh_gate "$G" >/dev/null; rc=$?
+[ "$rc" -eq 1 ]; check "gate update.sh: a failing pipe member (tr) stops the update (rc $rc)" $?
+
+# The config list itself fails (a broken line in the local config): both scripts stop, git runs nothing else.
+B="$T/broken"
+command git init -q "$B"
+printf '[core\n' >> "$B/.git/config"
+! command git -C "$B" config --local --list >/dev/null 2>&1; check "control broken config: plain git config --list fails" $?
+out="$(sh_gate "$B" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'git config --local --list failed'
+check "gate update.sh: a failing config list stops the update (rc $rc)" $?
+out="$(py_gate "$B" rev-parse --git-dir 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'git config --local --list failed'
+check "gate marveen-update-safe.py: a failing config list stops the run (rc $rc)" $?
+
+# An empty local config holds no key outside the list: both pass (no blank line may count as a key).
+E="$T/empty"
+command git init -q "$E"
+: > "$E/.git/config"
+sh_gate "$E" >/dev/null; rc=$?
+[ "$rc" -eq 0 ]; check "gate update.sh: an empty local config passes (rc $rc)" $?
+py_gate "$E" rev-parse --git-dir >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 100 ]; check "gate marveen-update-safe.py: an empty local config passes (rc $rc)" $?
+
+# The caller's locale does not change the answer (the second review: under a UTF-8 locale the BSD sed of the first
+# version quit at a subsection name with invalid UTF-8 bytes, and the keys after it never reached the check).
+L="$T/locale"
+command git init -q "$L"
+printf '[remote "\377\376"]\n\turl = %s\n' "$T/none.git" >> "$L/.git/config"
+command git -C "$L" config --local --list --name-only | LC_ALL=C grep -q "$(printf '^remote\\.\377\376\\.url$')"
+check "control locale: git lists the key with the invalid bytes" $?
+for loc in "LC_ALL=C" "LC_ALL=en_US.UTF-8" "LANG=hu_HU.UTF-8"; do
+  out="$(env -u LC_ALL -u LANG "$loc" /bin/bash -c 'set -e; eval "$1"; if ! GATE_OUT=$(git_config_gate "$2"); then echo "$GATE_OUT"; exit 1; fi; echo "$GATE_OUT"' _ "$BLOCK" "$L" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ]; check "gate update.sh: $loc, the key with invalid bytes alone passes (rc $rc)" $?
+done
+printf '[filter "x"]\n\tclean = %s\n' "$T/prog" >> "$L/.git/config"
+for loc in "LC_ALL=C" "LC_ALL=en_US.UTF-8" "LANG=hu_HU.UTF-8"; do
+  out="$(env -u LC_ALL -u LANG "$loc" /bin/bash -c 'set -e; eval "$1"; if ! GATE_OUT=$(git_config_gate "$2"); then echo "$GATE_OUT"; exit 1; fi; echo "$GATE_OUT"' _ "$BLOCK" "$L" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF '  filter.x.clean'
+  check "gate update.sh: $loc, a program key after the invalid bytes stops (rc $rc)" $?
+  out="$(env -u LC_ALL -u LANG "$loc" python3 -I - "$PY" "$L" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('mus', sys.argv[1])
+mus = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mus)
+mus.git(sys.argv[2], 'rev-parse', '--git-dir')
+sys.exit(100)
+PY
+)"; rc=$?
+  [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF '  filter.x.clean'
+  check "gate marveen-update-safe.py: $loc, a program key after the invalid bytes stops (rc $rc)" $?
+done
+
+# hash_files calls git without git(): it runs the gate itself, whichever caller comes first.
+out="$(python3 -I - "$PY" "$L" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('mus', sys.argv[1])
+mus = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mus)
+mus.hash_files(sys.argv[2], ['.git/config'])
+sys.exit(100)
+PY
+)"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF '  filter.x.clean'
+check "gate marveen-update-safe.py: hash_files runs the gate first (rc $rc)" $?
 
 # Static: Guard 0 runs before the first git call of the update, outside the two blocks.
 U="$ROOT/update.sh"
@@ -202,7 +281,7 @@ printf '%s\n' "$fin" | sed -n "${fin_gate:-1},${fin_reset:-1}p" | grep -q '_fini
 check "update.sh: a stopped gate ends the finalizer before the reset (_finish failed rollback)" $?
 
 # Static: the two allowlists are the same text.
-ere_sh=$(grep -o "grep -Ev '[^']*'" <<<"$b1" | head -1 | sed "s/^grep -Ev '//; s/'\$//")
+ere_sh=$(grep -o "^  allow='[^']*'" <<<"$b1" | head -1 | sed "s/^  allow='//; s/'\$//")
 ere_py=$(grep -o "^CONFIG_ALLOW_ERE = r'[^']*'" "$PY" | sed "s/^CONFIG_ALLOW_ERE = r'//; s/'\$//")
 [ -n "$ere_sh" ] && [ "$ere_sh" = "$ere_py" ]; check "update.sh and marveen-update-safe.py: the same allowlist" $?
 

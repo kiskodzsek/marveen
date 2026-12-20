@@ -8,22 +8,32 @@ set -e
 # remote.*.uploadpack, ...). Closing them one option at a time always leaves another key, so: every git call here
 # turns off fsmonitor, the hooks folder and the index refresh, and before the first git call (and before the
 # finalizer's rollback reset) git_config_gate stops the update if the install's LOCAL config (includes followed)
-# holds any key outside a short allowlist of keys that name no program. Keys in the global or system config are
-# the owner's and are not checked here. The finalizer below carries a byte-identical copy of this block.
+# holds any key outside a short allowlist of keys that name no program themselves. Keys in the global or system
+# config are the owner's and are not checked here; so is PATH (a remote url of the "<transport>::<address>" form
+# starts git-remote-<transport> from PATH, and ext:: runs only if the global config allows it). The gate matches the
+# keys as bytes (LC_ALL=C) and checks every command's exit code, so the caller's locale cannot change its answer.
+# The finalizer below carries a byte-identical copy of this block.
 # BEGIN git-safe
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks "$@"; }
-git_config_gate() { # $1 = the repository; rc 0 only if every local config key is on the allowlist
-  local keys bad rc
-  keys=$(git -C "$1" config --local --list --name-only --includes) || {
-    echo "STOP: git config --local --list failed in $1; no further git call."; return 1; }
-  bad=$(printf '%s\n' "$keys" | sed '/^$/d' | grep -Ev '^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'); rc=$?
-  # grep: rc 1 = every key is on the allowlist, rc 0 = some key is not, anything else = the check failed (closed)
-  [ "$rc" -eq 1 ] && return 0
-  [ "$rc" -ne 0 ] && { echo "STOP: the allowlist check failed in $1 (grep rc $rc); no further git call."; return 1; }
+git_config_gate() ( # $1 = the repository; rc 0 only if every local config key is on the allowlist (see the header)
+  # A subshell: LC_ALL=C (keys are matched as bytes, whatever the caller's locale) and pipefail stay inside it.
+  export LC_ALL=C
+  set -o pipefail
+  allow='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'
+  # The same NUL-separated list the Python gate reads; a key holds no newline, so tr makes it one key per line.
+  keys=$(git -C "$1" config --local --list --name-only --includes -z | tr '\0' '\n') || {
+    echo "STOP: git config --local --list failed in $1; no further git call."; exit 1; }
+  bad=''
+  IFS=$'\n'
+  set -f
+  for k in $keys; do
+    [[ $k =~ $allow ]] || bad="$bad  $k"$'\n'  # rc 1 = no match, rc 2 = a bad pattern: both stop (closed)
+  done
+  [ -z "$bad" ] && exit 0
   echo "STOP: the local git config of $1 holds keys outside the allowlist (such a key can name a program git runs); no further git call. Remove them, or move them to the global config:"
-  printf '%s\n' "$bad" | sed 's/^/  /'
-  return 1
-}
+  printf '%s' "$bad"
+  exit 1
+)
 # END git-safe
 
 BOLD='\033[1m'
@@ -1668,18 +1678,25 @@ cd "$INSTALL_DIR" 2>/dev/null || true
 # A copy of the git-safe block at the top of update.sh (byte-identical; a test compares them).
 # BEGIN git-safe
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks "$@"; }
-git_config_gate() { # $1 = the repository; rc 0 only if every local config key is on the allowlist
-  local keys bad rc
-  keys=$(git -C "$1" config --local --list --name-only --includes) || {
-    echo "STOP: git config --local --list failed in $1; no further git call."; return 1; }
-  bad=$(printf '%s\n' "$keys" | sed '/^$/d' | grep -Ev '^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'); rc=$?
-  # grep: rc 1 = every key is on the allowlist, rc 0 = some key is not, anything else = the check failed (closed)
-  [ "$rc" -eq 1 ] && return 0
-  [ "$rc" -ne 0 ] && { echo "STOP: the allowlist check failed in $1 (grep rc $rc); no further git call."; return 1; }
+git_config_gate() ( # $1 = the repository; rc 0 only if every local config key is on the allowlist (see the header)
+  # A subshell: LC_ALL=C (keys are matched as bytes, whatever the caller's locale) and pipefail stay inside it.
+  export LC_ALL=C
+  set -o pipefail
+  allow='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'
+  # The same NUL-separated list the Python gate reads; a key holds no newline, so tr makes it one key per line.
+  keys=$(git -C "$1" config --local --list --name-only --includes -z | tr '\0' '\n') || {
+    echo "STOP: git config --local --list failed in $1; no further git call."; exit 1; }
+  bad=''
+  IFS=$'\n'
+  set -f
+  for k in $keys; do
+    [[ $k =~ $allow ]] || bad="$bad  $k"$'\n'  # rc 1 = no match, rc 2 = a bad pattern: both stop (closed)
+  done
+  [ -z "$bad" ] && exit 0
   echo "STOP: the local git config of $1 holds keys outside the allowlist (such a key can name a program git runs); no further git call. Remove them, or move them to the global config:"
-  printf '%s\n' "$bad" | sed 's/^/  /'
-  return 1
-}
+  printf '%s' "$bad"
+  exit 1
+)
 # END git-safe
 
 _esc() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' 2>/dev/null || printf '"%s"' "$1"; }

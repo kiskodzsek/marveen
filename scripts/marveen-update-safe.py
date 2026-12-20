@@ -65,8 +65,9 @@ MISSING = object()
 # keys name a program git runs (core.fsmonitor, hook.*, filter.*, core.sshCommand, credential.helper, gpg.program,
 # remote.*.uploadpack, ...). So every git call here turns off fsmonitor, the hooks folder and the index refresh, and
 # the first git call for a repository runs config_gate: if the repository's LOCAL config (includes followed) holds a
-# key outside CONFIG_ALLOW_ERE (keys that name no program), the run stops before any other git call. Keys in the
-# global or system config are the owner's and are not checked. CONFIG_ALLOW_ERE is the same text as the allowlist
+# key outside CONFIG_ALLOW_ERE (keys that name no program themselves), the run stops before any other git call. Keys in
+# the global or system config are the owner's and are not checked; so is PATH (a remote url of the
+# "<transport>::<address>" form starts git-remote-<transport> from PATH). CONFIG_ALLOW_ERE is the same text as the allowlist
 # in update.sh's git_config_gate (a test compares them).
 GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '--no-optional-locks']
 CONFIG_ALLOW_ERE = r'^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|eol|symlinks)|remote\..+\.(url|pushurl|fetch|prune|tagopt)|branch\..+\.(remote|pushremote|merge|rebase|description)|user\.(name|email)|pull\.(rebase|ff)|fetch\.prune|gc\.auto|init\.defaultbranch)$'
@@ -127,7 +128,8 @@ def tree(root, ref):
 
 def hash_files(root, paths):
     """{path: blob sha} for the regular files among paths (one git call)."""
-    files = [p for p in paths if os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))]
+    config_gate(root)  # it calls git without git(); the gate must not depend on which caller ran first
+    files =[p for p in paths if os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))]
     if not files:
         return {}
     p = subprocess.run(['git', *GIT_SAFE, '-C', root, 'hash-object', '--stdin-paths'], input='\n'.join(files) + '\n',
