@@ -20,6 +20,7 @@ import { DECAY_SWEEP_INTERVAL_MS } from './db.js'
 import { initHeartbeat, stopHeartbeat, ensureHeartbeatWorkerHidden } from './heartbeat.js'
 import { ensureHeartbeatAgent, shouldBootHeartbeatAgent, HEARTBEAT_AGENT_NAME } from './web/heartbeat-agent-scaffold.js'
 import { startAgentProcess } from './web/agent-process.js'
+import { provisionServiceKeys } from './web/service-key-provision.js'
 import { runLogRotationSweep, LOG_ROTATION_SWEEP_MS } from './web/log-rotation.js'
 import { sweepScheduledRunSnapshots } from './web/scheduled-run-snapshot.js'
 import { renameSharedCredentialsIfSafe, fleetTokenBootPass } from './web/claude-credentials-guard.js'
@@ -482,6 +483,13 @@ async function main(): Promise<void> {
   // Database
   initDatabase()
   logger.info('Adatbazis inicializalva')
+
+  // Card e87fea66: the service key holders' keys (src/web/service-keys.ts): a retired name's live key revoked, each
+  // listed name a fresh key. Never throws; a failure leaves that service without a key (its client gets 401).
+  {
+    const sk = provisionServiceKeys(AGENTS_BASE_DIR)
+    logger.info({ retired: sk.retired, results: sk.results.map((r) => ({ name: r.name, state: r.state, ...('reason' in r ? { reason: r.reason } : {}) })) }, 'service keys')
+  }
 
   // Backfill embeddings for memories saved before Ollama was available.
   // Fire-and-forget: a missing or slow Ollama instance must not block startup.

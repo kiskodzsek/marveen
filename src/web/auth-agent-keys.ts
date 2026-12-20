@@ -43,13 +43,14 @@ export function resolveAgentKey(raw: string, now: number = Date.now()): AgentKey
  * A new key for `agent`, written to `keyPath` (0600, created exclusively; a link or file already there is removed
  * first, never followed). Every earlier key of the agent is revoked in the same transaction as the insert.
  */
-export function issueAgentKey(agent: string, keyPath: string, now: number = Date.now()): { id: number } {
+export function issueAgentKey(agent: string, keyPath: string, now: number = Date.now(), opts: { service?: boolean } = {}): { id: number } {
   if (!AGENT_ID.test(agent)) throw new TypeError('not an agent id')
   const raw = AGENT_KEY_PREFIX + randomBytes(32).toString('base64url')
   const db = getDb()
   const id = db.transaction(() => {
     db.prepare('UPDATE agent_keys SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL').run(now, agent)
-    return Number(db.prepare('INSERT INTO agent_keys (key_hash, agent_id, created_at) VALUES (?, ?, ?)').run(sha256hex(raw), agent, now).lastInsertRowid)
+    return Number(db.prepare('INSERT INTO agent_keys (key_hash, agent_id, created_at, service) VALUES (?, ?, ?, ?)')
+      .run(sha256hex(raw), agent, now, opts.service === true ? 1 : 0).lastInsertRowid)
   })()
   try {
     writeKeyFile(keyPath, raw)
@@ -75,4 +76,16 @@ function writeKeyFile(keyPath: string, raw: string): void {
 /** Revokes every live key of `agent`; returns how many. */
 export function revokeAgentKeys(agent: string, now: number = Date.now()): number {
   return getDb().prepare('UPDATE agent_keys SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL').run(now, agent).changes
+}
+
+/**
+ * Card e87fea66 (security review condition 4): revokes every live SERVICE key (agent_keys.service = 1) whose name is not
+ * in `keep`; returns how many. An agent's key (service = 0) is never touched here.
+ */
+export function revokeRetiredServiceKeys(keep: readonly string[], now: number = Date.now()): number {
+  const live = getDb().prepare('SELECT id, agent_id FROM agent_keys WHERE service = 1 AND revoked_at IS NULL').all() as { id: number; agent_id: string }[]
+  const stmt = getDb().prepare('UPDATE agent_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
+  let n = 0
+  for (const r of live) if (!keep.includes(r.agent_id)) n += stmt.run(now, r.id).changes
+  return n
 }

@@ -1417,6 +1417,8 @@ export function isConfigStartRefusal(error: string | undefined): boolean {
   if (/^agent-config\.json: unsafe-file\b/.test(error ?? '')) return true
   // Card 6aa0a853: a sandbox refusal (agent-sandbox.ts, fail closed) is a config state as well.
   if (/^agent-sandbox: refused \(/.test(error ?? '')) return true
+  // Card e87fea66: a service key holder is never started (agent-process.ts SERVICE_KEY_HOLDER_REFUSAL).
+  if (/^service-key-holder: not an agent$/.test(error ?? '')) return true
   const m = /^oauthTokenFile: (.+?)(?: \(.*\))?$/s.exec(error ?? '')
   return !!m && CONFIG_START_REFUSAL_REASONS.has(m[1])
 }

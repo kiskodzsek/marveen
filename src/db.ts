@@ -1562,6 +1562,9 @@ export function initDatabase(dbPathOverride?: string): void {
       revoked_at INTEGER
     )
   `)
+  // Card e87fea66: a service key holder's key (src/web/service-keys.ts) is marked, so that the next dashboard start
+  // revokes the live key of a name that left the list (nobody stops a service). 0 = an agent's key, as before.
+  try { db.exec(`ALTER TABLE agent_keys ADD COLUMN service INTEGER NOT NULL DEFAULT 0`) } catch { /* column already exists */ }
 
   // --- OTel Distributed Tracing (card def5a189) ---
   // SQLite-native span store. No external OTel SDK: spans are written via

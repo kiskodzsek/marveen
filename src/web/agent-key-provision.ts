@@ -54,7 +54,7 @@ function keyFolder(agentDirPath: string): { ok: true; dir: string } | { ok: fals
   return { ok: true, dir }
 }
 
-export function provisionAgentKey(name: string, agentDirPath: string, target: AgentKeyTarget, now: number = Date.now()): AgentKeyProvision {
+export function provisionAgentKey(name: string, agentDirPath: string, target: AgentKeyTarget, now: number = Date.now(), opts: { service?: boolean } = {}): AgentKeyProvision {
   const skip = (reason: 'main-agent' | 'remote-agent' | 'run-as-user'): AgentKeyProvision => ({ state: 'skipped', reason, revoked: safeRevoke(name, now) })
   if (target.isMainAgent) return skip('main-agent')
   if (target.isRemote) return skip('remote-agent')
@@ -63,7 +63,7 @@ export function provisionAgentKey(name: string, agentDirPath: string, target: Ag
     const folder = keyFolder(agentDirPath)
     if (!folder.ok) return { state: 'failed', reason: folder.reason, revoked: safeRevoke(name, now) }
     const path = join(folder.dir, AGENT_KEY_FILENAME)
-    const { id } = issueAgentKey(name, path, now)
+    const { id } = issueAgentKey(name, path, now, opts)
     return { state: 'issued', id, path }
   } catch (e) {
     // issueAgentKey already revoked what it inserted; revoke again in case the throw came before the transaction
