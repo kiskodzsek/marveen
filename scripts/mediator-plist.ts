@@ -3,6 +3,8 @@
 // self-pace gate and places it; this script writes nothing.
 //   tsx scripts/mediator-plist.ts --node <bundled node> --code-tree <engine run tree>
 // The install root is this checkout's real path; the home is the user's; the config is the fixed mediator config.
+// So run it from the install checkout the dashboard runs from: a plist printed from a worktree holds the worktree's
+// root, and the release gate refuses it (no key, reason plist-mismatch in the dashboard's "service keys" log line).
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
