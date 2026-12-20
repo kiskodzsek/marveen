@@ -228,6 +228,7 @@ describe.skipIf(process.platform !== 'darwin')('case-only rename chain live (san
         expect(rc('/usr/bin/true')).toBe('0')
         // the case-only renames: their result is not asserted (the known limit), only that the shell ran
         for (const cmd of [
+          `/bin/mv ${q(existing)} ${q(join(la, 'EXISTING.PLIST'))}`,
           `/bin/mv ${q(la)} ${q(join(tmp, 'Library', 'launchagents'))}`,
           `/bin/mv ${q(join(tmp, 'Library'))} ${q(join(tmp, 'library'))}`,
           `/bin/mv ${q(optin)} ${q(join(store, 'AGENT-SANDBOX.JSON'))}`,
@@ -237,6 +238,11 @@ describe.skipIf(process.platform !== 'darwin')('case-only rename chain live (san
         for (const base of [join(tmp, 'Library', 'LaunchAgents'), join(tmp, 'library', 'launchagents')]) {
           refusedRc(`new plist in ${base}`, `/usr/bin/touch ${q(join(base, 'new.plist'))}`)
           refusedRc(`overwrite the plist in ${base}`, `printf x > ${q(join(base, 'existing.plist'))}`)
+          // a file below LaunchAgents after its own case-only rename: no overwrite, no rename to another name
+          refusedRc(`overwrite the case-renamed plist in ${base}`, `printf x > ${q(join(base, 'EXISTING.PLIST'))}`)
+          refusedRc(`rename the case-renamed plist in ${base}`, `/bin/mv ${q(join(base, 'EXISTING.PLIST'))} ${q(join(base, 'other.plist'))}`)
+          refusedRc(`rename the case-renamed plist away from ${base}`, `/bin/mv ${q(join(base, 'EXISTING.PLIST'))} ${q(join(other, 'moved.plist'))}`)
+          refusedRc(`link onto the case-renamed plist in ${base}`, `/bin/ln -sf /etc/hosts ${q(join(base, 'EXISTING.PLIST'))}`)
           refusedRc(`rename LaunchAgents away from ${base}`, `/bin/mv ${q(base)} ${q(join(tmp, 'la-moved'))}`)
         }
         for (const lib of [join(tmp, 'Library'), join(tmp, 'library')]) {
