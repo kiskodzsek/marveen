@@ -7,15 +7,18 @@
 // Release gate (security review of the mediator plan, (c)): a holder gets its key only while its LaunchAgent plist
 // is in the one accepted form (src/web/mediator-plist.ts: sandbox-exec with its profile first, PATH and HOME only), a
 // regular file of this user, opened without following a link, neither it nor the LaunchAgents folder group or world
-// writable. Otherwise no key, and its live key is revoked. A holder without a plist checker gets no key (fail closed).
+// writable, and its sha256 is a released one (mediator-plist.ts MEDIATOR_RELEASED_PLIST_SHA256, security review L1:
+// the code tree is pinned, not only its shape). Otherwise no key, and its live key is revoked. A holder without a plist
+// checker gets no key (fail closed).
 // Not checked here: the job launchd has loaded from an earlier file (the operator's live probe reads it).
 // The client reads the key file per call, so the new key after a restart is transparent; a 401 is retried once with a
 // fresh read and then fails closed (the client's side, security review condition 1).
+import { createHash } from 'node:crypto'
 import { closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { canonicalPath } from './agent-sandbox.js'
-import { checkMediatorPlist, MEDIATOR_HOLDER, MEDIATOR_LABEL } from './mediator-plist.js'
+import { checkMediatorPlist, MEDIATOR_HOLDER, MEDIATOR_LABEL, MEDIATOR_RELEASED_PLIST_SHA256 } from './mediator-plist.js'
 import { revokeAgentKeys, revokeRetiredServiceKeys } from './auth-agent-keys.js'
 import { provisionAgentKey, type AgentKeyProvision } from './agent-key-provision.js'
 import { SERVICE_KEY_AGENTS } from './service-keys.js'
@@ -24,7 +27,8 @@ export type ServiceKeyResult = { readonly name: string } & (AgentKeyProvision | 
 
 const LOCAL = { isMainAgent: false, isRemote: false, runAsUser: null } as const
 
-export type ServiceKeyGateEnv = { readonly home: string; readonly launchAgentsDir: string }
+// releasedPlistSha256: the tests' fixture hashes; absent = the pinned MEDIATOR_RELEASED_PLIST_SHA256 (the dashboard).
+export type ServiceKeyGateEnv = { readonly home: string; readonly launchAgentsDir: string; readonly releasedPlistSha256?: ReadonlySet<string> }
 
 const PLIST_MAX_BYTES = 256 * 1024
 const PLIST_LABELS: Readonly<Record<string, string>> = Object.freeze({ [MEDIATOR_HOLDER]: MEDIATOR_LABEL })
@@ -70,7 +74,9 @@ export function servicePlistRefusal(name: string, agentsBase: string, env: Servi
     }
     if (off !== st.size) return 'plist-short-read'
     const r = checkMediatorPlist(buf.toString('utf8'), { root, home: env.home })
-    return r.ok ? null : `plist-${r.reason}`
+    if (!r.ok) return `plist-${r.reason}`
+    const released = env.releasedPlistSha256 ?? MEDIATOR_RELEASED_PLIST_SHA256
+    return released.has(createHash('sha256').update(buf).digest('hex')) ? null : 'plist-not-released'
   } finally {
     closeSync(fd)
   }

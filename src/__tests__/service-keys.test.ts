@@ -13,6 +13,7 @@
 //   (f) a live service key of a name that left the list is revoked by the next start pass; an agent's key is not.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { Readable } from 'node:stream'
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +23,7 @@ import { issueAgentKey, resolveAgentKey } from '../web/auth-agent-keys.js'
 import { agentKeyGateDecision, vaultIdsFor, type AgentGateDeps } from '../web/agent-key-gate.js'
 import { SERVICE_KEY_AGENTS, isServiceKeyAgent } from '../web/service-keys.js'
 import { provisionServiceKeys, type ServiceKeyGateEnv } from '../web/service-key-provision.js'
-import { renderMediatorPlist } from '../web/mediator-plist.js'
+import { renderMediatorPlist, MEDIATOR_RELEASED_PLIST_SHA256 } from '../web/mediator-plist.js'
 import { AGENTS_BASE_DIR, agentConfigRefusal, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
 import { guardSweepAgentNames } from '../web/context-guard-runner.js'
 import { isRegisteredLockOwner } from '../web/routes/desktop-lock.js'
@@ -35,16 +36,19 @@ const STRIPE = 'juro-mcpsvc-token-stripe'
 // The install root of the release gate's render: canonical and without a '.', so under /tmp itself (card e87fea66).
 const ROOT = realpathSync(mkdtempSync('/tmp/svc-keys-'))
 // A home with the mediator's plist in the one accepted form (the release gate passes); the (g) cases break it.
-function gateEnv(tag: string, plist?: (good: string) => string): ServiceKeyGateEnv {
+// The accepted plist's hash is "released" for the fixture (the L1 pin); runTree changes the code tree of the render.
+function gateEnv(tag: string, plist?: (good: string) => string, runTree = 'engine-run-7734e543'): ServiceKeyGateEnv {
   const home = join(ROOT, `home-${tag}`)
   const la = join(home, 'Library', 'LaunchAgents')
   mkdirSync(la, { recursive: true, mode: 0o700 })
   chmodSync(la, 0o700)
   const sup = `${home}/Library/Application Support/bubek`
   const good = renderMediatorPlist({ root: ROOT, home, node: `${sup}/runtime/node-22.23.5-darwin-arm64/bin/node`,
-    codeTree: `${home}/bubekai-poc/engine-run-7734e543`, config: `${sup}/mediator-config.json` })
+    codeTree: `${home}/bubekai-poc/${runTree}`, config: `${sup}/mediator-config.json` })
   writeFileSync(join(la, 'local.bubek.mediator.plist'), plist ? plist(good) : good, { mode: 0o600 })
-  return { home, launchAgentsDir: la }
+  const released = renderMediatorPlist({ root: ROOT, home, node: `${sup}/runtime/node-22.23.5-darwin-arm64/bin/node`,
+    codeTree: `${home}/bubekai-poc/engine-run-7734e543`, config: `${sup}/mediator-config.json` })
+  return { home, launchAgentsDir: la, releasedPlistSha256: new Set([createHash('sha256').update(released, 'utf8').digest('hex')]) }
 }
 const GATE = gateEnv('ok')
 let n = 0
@@ -203,6 +207,14 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
     refused(gateEnv('noexec', (g) => g.replace('    <string>/usr/bin/sandbox-exec</string>\n    <string>-p</string>\n', '')), 'plist-entry')
     refused(gateEnv('env', (g) => g.replace('    <key>PATH</key>', '    <key>NODE_OPTIONS</key>\n    <string>--require /tmp/x.js</string>\n    <key>PATH</key>')), 'plist-mismatch')
     refused(gateEnv('rule', (g) => g.replace('(deny file-write*)\n', '')), 'plist-mismatch')
+  })
+  it('L1: an accepted-form plist for an unreleased run tree gets no key (the code tree is pinned, not only its shape)', () => {
+    refused(gateEnv('unreleased', undefined, 'engine-run-deadbeef'), 'plist-not-released')
+  })
+  it('L1: without a fixture set the pinned set decides; the fixture plist is not in it, so no key', () => {
+    const { releasedPlistSha256: fixture, ...pinned } = gateEnv('pinned')
+    for (const h of fixture!) expect(MEDIATOR_RELEASED_PLIST_SHA256.has(h)).toBe(false)
+    refused(pinned, 'plist-not-released')
   })
   it('the control: the accepted plist passes the gate (the key itself is the (c) cases)', () => {
     const r = provisionServiceKeys(base(), Date.now(), GATE)

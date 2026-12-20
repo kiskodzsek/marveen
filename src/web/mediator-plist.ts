@@ -14,6 +14,12 @@ export const MEDIATOR_HOLDER = 'bubek-mediator'
 export const MEDIATOR_PROFILE = 'kc-v7-mediator'
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
+// Released plists (security review L1): the sha256 of the exact plist bytes of a released run tree. The release gate
+// (service-key-provision.ts) gives the key only to a plist in the accepted form AND in this set, so a valid-looking plist
+// for an unreleased engine-run-<hex> folder gets no key. Empty until the pin PR of a run tree that holds the mediator
+// adds its hash here and to the self-pace gate's LAUNCHD_APPROVED_PLIST_SHA256 (same bytes, same hash): fail closed.
+export const MEDIATOR_RELEASED_PLIST_SHA256: ReadonlySet<string> = new Set<string>([])
+
 export type MediatorPlistInput = { root: string; home: string; node: string; codeTree: string; config: string }
 
 const SAFE_PATH = /^\/[A-Za-z0-9_./ -]+$/

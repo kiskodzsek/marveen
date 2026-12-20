@@ -275,9 +275,9 @@ const [SOCK] = process.argv.slice(2)
 let res = 'timeout'
 const srv = net.createServer((c) => { c.end('hello'); res = 'ok'; srv.close() })
 srv.on('error', (e) => { res = e.code || String(e); srv.close() })
-srv.on('close', () => { process.stdout.write('RESULT ' + res + '\n') })
+srv.once('close', () => { clearTimeout(timer); process.stdout.write('RESULT ' + res + '\n') })
 srv.listen(SOCK)
-setTimeout(() => srv.close(), 8000)
+const timer = setTimeout(() => srv.close(), 8000)
 `
 describe.skipIf(node === null)('kc-v7-mediator live: accepts a connection on its own socket', () => {
   it('a client outside the profile connects to run/mediator.sock and reads the reply', async () => {
