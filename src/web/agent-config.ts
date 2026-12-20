@@ -18,6 +18,7 @@ import {
   type ModelResolution,
 } from '../model-profiles.js'
 import { expandAndValidateConfigDir, hasParentTraversal } from '../config-dir-path.js'
+import { isServiceKeyAgent } from './service-keys.js'
 
 export const AGENTS_BASE_DIR = join(PROJECT_ROOT, 'agents')
 
@@ -655,7 +656,10 @@ export const HIDDEN_AGENT_SENTINEL = '.hidden-from-dashboard'
  */
 export function listAllAgentNames(): string[] {
   if (!existsSync(AGENTS_BASE_DIR)) return []
+  // Card e87fea66 (security review condition 5): a service key holder's folder (service-keys.ts) is no agent: no
+  // context-guard sweep, no hook seeding, no desktop lock, no UI row reaches it.
   return readdirSync(AGENTS_BASE_DIR).filter((f) => {
+    if (isServiceKeyAgent(f)) return false
     try { return statSync(join(AGENTS_BASE_DIR, f)).isDirectory() } catch { return false }
   })
 }

@@ -39,6 +39,7 @@ import { probeExtraPluginsInTree, combineLiveness } from './extra-channel-livene
 import { loadCustomProvider, type CustomProviderDef } from './custom-providers.js'
 import { decideOwnOauthToken, ownOauthTokenExport, ownOauthLaunchVerdict } from './agent-oauth-token-file.js'
 import { provisionAgentKey, retireAgentKey, revokeAgentKeyOnly } from './agent-key-provision.js'
+import { isServiceKeyAgent } from './service-keys.js'
 import { worksourceRootFor } from './worksource-queue.js'
 import { resolveAgentConfigDir, readClaudePlans, getClaudePlan } from './claude-plans.js'
 import { readClaudePlansState } from './claude-plans-state.js'
@@ -1909,7 +1910,14 @@ export function shouldBriefAfterStart(
   return opts.fresh === true && opts.brief !== false && result.ok
 }
 
+/** Card e87fea66: the start / stop / restart refusal of a service key holder (service-keys.ts); a config state for the
+ * scheduler (isConfigStartRefusal), not retried every tick. */
+export const SERVICE_KEY_HOLDER_REFUSAL = 'service-key-holder: not an agent'
+
 export async function startAgentProcess(name: string, opts: { fresh?: boolean; brief?: boolean } = {}): Promise<{ ok: boolean; pid?: number; error?: string }> {
+  // Card e87fea66 (security review condition 2): a service key holder is no agent. Refused before any key, scaffold or
+  // tmux step, so no session ever runs in its folder and its key is never rotated by a start.
+  if (isServiceKeyAgent(name)) return { ok: false, error: SERVICE_KEY_HOLDER_REFUSAL }
   const dir = agentDir(name)
   if (!existsSync(dir)) return { ok: false, error: 'Agent not found' }
 
@@ -2920,6 +2928,8 @@ function issueKeyForStart(name: string, dir: string, runAsUser: string | null | 
 }
 
 export async function stopAgentProcess(name: string): Promise<{ ok: boolean; error?: string }> {
+  // Card e87fea66: a stop would retire the service key (retireAgentKey below); a service key holder is no agent.
+  if (isServiceKeyAgent(name)) return { ok: false, error: SERVICE_KEY_HOLDER_REFUSAL }
   const session = agentSessionName(name)
   if (!isAgentRunning(name)) return { ok: false, error: 'Agent is not running' }
 
@@ -3005,6 +3015,7 @@ export function getAgentProcessInfo(name: string): { running: boolean; session?:
 }
 
 export async function restartAgentProcess(name: string, opts: { fresh?: boolean; brief?: boolean } = {}): Promise<{ ok: boolean; pid?: number; error?: string }> {
+  if (isServiceKeyAgent(name)) return { ok: false, error: SERVICE_KEY_HOLDER_REFUSAL }
   // Hold the restart slot across BOTH halves. stopAgentProcess waits ~2s for
   // tmux to tear the session down, and for that window isAgentRunning() already
   // says false -- every liveness-driven supervisor (channel-monitor reconcile,

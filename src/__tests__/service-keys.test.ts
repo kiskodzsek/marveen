@@ -1,0 +1,251 @@
+// Card e87fea66 (the narrow BubekAI hook-up; security review conditions 1-5): the service key holder bubek-mediator.
+// Contract under test (the review's negative probes a, b, c, e, f; d is the kc-v8 profile's own test, g is the client's):
+//   (a) its key reaches GET /api/vault/juro-mcpsvc-token-stripe and nothing else: another vault id, the roster, the
+//       schedule list, messages, memories, kanban are refused (the roster is open to every agent key, so dropping the
+//       service branch fails this test);
+//   (b) the other agents' vault ids are unchanged; nobody else gets the Stripe id but juro;
+//   (c) the start pass issues a key only to the listed name: 0600, resolving to it, marked service = 1; a link or a
+//       non-directory at its folder gives no key; no other folder gets a key;
+//   (e) the name is no agent: listAllAgentNames, the context-guard sweep and the desktop lock leave it out even with
+//       its folder present; start, stop, restart are refused before anything runs (the key id stays the same, no tmux);
+//       every /api/agents/<name> route answers 404 and the name cannot be created; the scheduler takes the refusal for
+//       a config state;
+//   (f) a live service key of a name that left the list is revoked by the next start pass; an agent's key is not.
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { Readable } from 'node:stream'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type http from 'node:http'
+import { initDatabase, getDb } from '../db.js'
+import { issueAgentKey, resolveAgentKey } from '../web/auth-agent-keys.js'
+import { agentKeyGateDecision, vaultIdsFor, type AgentGateDeps } from '../web/agent-key-gate.js'
+import { SERVICE_KEY_AGENTS, isServiceKeyAgent } from '../web/service-keys.js'
+import { provisionServiceKeys } from '../web/service-key-provision.js'
+import { AGENTS_BASE_DIR, agentConfigRefusal, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
+import { guardSweepAgentNames } from '../web/context-guard-runner.js'
+import { isRegisteredLockOwner } from '../web/routes/desktop-lock.js'
+import { startAgentProcess, stopAgentProcess, restartAgentProcess, SERVICE_KEY_HOLDER_REFUSAL } from '../web/agent-process.js'
+import { isConfigStartRefusal } from '../web/schedule-runner.js'
+import { tryHandleAgents } from '../web/routes/agents.js'
+
+const SVC = 'bubek-mediator'
+const STRIPE = 'juro-mcpsvc-token-stripe'
+const ROOT = mkdtempSync(join(tmpdir(), 'svc-keys-'))
+let n = 0
+const base = (): string => {
+  const d = join(ROOT, `agents-${++n}`)
+  mkdirSync(d)
+  return d
+}
+const liveRows = (agent: string) =>
+  getDb().prepare('SELECT id, service FROM agent_keys WHERE agent_id = ? AND revoked_at IS NULL').all(agent) as { id: number; service: number }[]
+
+beforeAll(() => {
+  process.env.NODE_ENV = 'test'
+  initDatabase(':memory:')
+})
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }))
+beforeEach(() => {
+  getDb().prepare('DELETE FROM agent_keys').run()
+})
+
+const DEPS: AgentGateDeps = {
+  message: () => ({ from_agent: SVC, to_agent: 'klodel' }),
+  memory: () => ({ agent_id: SVC, category: 'hot' }),
+  card: () => ({ assignee: SVC }),
+  approval: () => ({ agent_id: SVC }),
+  ownerNames: ['Patrik'],
+}
+const judge = (method: string, pathAndQuery: string, body?: unknown, agent = SVC) => {
+  const url = new URL(`http://localhost:3420${pathAndQuery}`)
+  const raw = body === undefined ? null : Buffer.from(JSON.stringify(body))
+  return agentKeyGateDecision(agent, method, url.pathname, url, raw, DEPS)
+}
+
+describe('the list', () => {
+  it('holds exactly bubek-mediator; the check is case-insensitive and exact otherwise', () => {
+    expect([...SERVICE_KEY_AGENTS]).toEqual([SVC])
+    expect(isServiceKeyAgent(SVC)).toBe(true)
+    expect(isServiceKeyAgent('Bubek-Mediator')).toBe(true)
+    for (const x of ['bubek-mediator2', 'bubek', 'xbubek-mediator', 'juro', 'kernel', '']) expect(isServiceKeyAgent(x), x).toBe(false)
+  })
+})
+
+describe('(a) the service key: its vault value and nothing else', () => {
+  it('reads the Stripe connector token, in the one spelling', () => {
+    expect(judge('GET', `/api/vault/${STRIPE}`)).toEqual({ ok: true })
+    for (const p of [`/api/vault/${STRIPE}?x=1`, `/api/vault/${STRIPE}/`, `/api/vault/${STRIPE.toUpperCase()}`]) {
+      expect(judge('GET', p), p).toMatchObject({ ok: false, status: 403 })
+    }
+  })
+  it('no other vault value: Juro\'s other two tokens, the GSC key, any other id', () => {
+    for (const id of ['juro-mcpsvc-token', 'juro-mcpsvc-token-nav', 'gsc-readonly-sa', 'FAL_KEY', 'metricool-password', 'STRIPE_KEY']) {
+      expect(judge('GET', `/api/vault/${id}`), id).toMatchObject({ ok: false, status: 403 })
+    }
+  })
+  it('no agent route, even the ones every agent key reaches (roster, schedules) and its "own" rows', () => {
+    for (const [m, p, b] of [
+      ['GET', '/api/agents'], ['GET', '/api/schedules'], ['GET', '/api/owner-outbound/last'],
+      ['POST', '/api/messages', { from: SVC, to: 'klodel', content: 'x' }], ['GET', `/api/messages?agent=${SVC}`],
+      ['POST', '/api/memories', { agent_id: SVC, content: 'x', category: 'hot' }], ['GET', `/api/memories?agent=${SVC}`],
+      ['GET', '/api/kanban'], ['POST', '/api/kanban/c1/comments', { author: SVC, content: 'x' }],
+      ['POST', '/api/daily-log', { agent_id: SVC, content: 'x' }], ['PUT', `/api/vault/${STRIPE}`], ['POST', `/api/vault/${STRIPE}`],
+    ] as [string, string, unknown?][]) {
+      expect(judge(m, p, b), `${m} ${p}`).toMatchObject({ ok: false, status: 403 })
+    }
+  })
+  it('an agent key still reaches the roster (the control for the probe above)', () => {
+    expect(judge('GET', '/api/agents', undefined, 'kernel')).toEqual({ ok: true })
+  })
+})
+
+describe('(b) the other agents\' vault ids', () => {
+  it('are unchanged, and only juro and the mediator get the Stripe id', () => {
+    expect(vaultIdsFor(SVC)).toEqual([STRIPE])
+    expect(vaultIdsFor('juro')).toEqual(['juro-mcpsvc-token', STRIPE, 'juro-mcpsvc-token-nav'])
+    for (const a of ['kernel', 'radar', 'magnes', 'szigma', 'mira', 'dave', 'viktor', 'pulzus', 'klodel', 'majsztro', 'lex']) {
+      expect(vaultIdsFor(a), a).not.toContain(STRIPE)
+      expect(judge('GET', `/api/vault/${STRIPE}`, undefined, a), a).toMatchObject({ ok: false, status: 403 })
+    }
+  })
+})
+
+describe('(c) the start pass issues the key to the listed name only', () => {
+  it('a fresh folder: made 0700, key file 0600 resolving to the mediator, marked service = 1; no other folder touched', () => {
+    const b = base()
+    mkdirSync(join(b, 'other'))
+    const r = provisionServiceKeys(b)
+    expect(r.results).toHaveLength(1)
+    expect(r.results[0], JSON.stringify(r)).toMatchObject({ name: SVC, state: 'issued' })
+    expect(lstatSync(join(b, SVC)).mode & 0o777).toBe(0o700)
+    const f = join(b, SVC, '.claude-config', 'agent-api-key')
+    expect(lstatSync(f).mode & 0o777).toBe(0o600)
+    expect(resolveAgentKey(readFileSync(f, 'utf8'))?.agent).toBe(SVC)
+    expect(liveRows(SVC)).toEqual([expect.objectContaining({ service: 1 })])
+    expect(existsSync(join(b, 'other', '.claude-config'))).toBe(false)
+  })
+  it('every start: a new key, the earlier one revoked (one live key)', () => {
+    const b = base()
+    provisionServiceKeys(b)
+    const first = readFileSync(join(b, SVC, '.claude-config', 'agent-api-key'), 'utf8')
+    provisionServiceKeys(b)
+    expect(resolveAgentKey(first)).toBeNull()
+    expect(liveRows(SVC)).toHaveLength(1)
+  })
+  it('a link or a file at its folder: no key, nothing written through the link', () => {
+    for (const kind of ['link', 'file'] as const) {
+      getDb().prepare('DELETE FROM agent_keys').run()
+      const b = base()
+      const target = join(b, 'target')
+      mkdirSync(target)
+      if (kind === 'link') symlinkSync(target, join(b, SVC))
+      else writeFileSync(join(b, SVC), 'x')
+      const r = provisionServiceKeys(b)
+      expect(r.results[0], kind).toMatchObject({ name: SVC, state: 'failed' })
+      expect(liveRows(SVC), kind).toHaveLength(0)
+      expect(existsSync(join(target, '.claude-config')), kind).toBe(false)
+    }
+  })
+})
+
+describe('(f) a name that left the list', () => {
+  it('its live service key is revoked by the next start pass; an agent\'s key (service = 0) is untouched', () => {
+    const f1 = join(ROOT, `old-${++n}`)
+    const f2 = join(ROOT, `kern-${++n}`)
+    const old = issueAgentKey('old-service', f1, Date.now(), { service: true })
+    issueAgentKey('kernel', f2)
+    const r = provisionServiceKeys(base())
+    expect(r.retired).toBe(1)
+    expect(resolveAgentKey(readFileSync(f1, 'utf8'))).toBeNull()
+    expect(resolveAgentKey(readFileSync(f2, 'utf8'))?.agent).toBe('kernel')
+    expect(old.id).toBeGreaterThan(0)
+  })
+})
+
+describe('(e) the name is no agent', () => {
+  it('the agent list, the context-guard sweep and the desktop lock leave it out, with its folder present', () => {
+    const made = !existsSync(AGENTS_BASE_DIR)
+    const dir = join(AGENTS_BASE_DIR, SVC)
+    const hadDir = existsSync(dir)
+    mkdirSync(dir, { recursive: true })
+    try {
+      expect(listAllAgentNames()).not.toContain(SVC)
+      expect(listAgentNames()).not.toContain(SVC)
+      expect(guardSweepAgentNames()).not.toContain(SVC)
+      expect(isRegisteredLockOwner(SVC)).toBe(false)
+    } finally {
+      if (!hadDir) rmSync(dir, { recursive: true, force: true })
+      if (made) rmSync(AGENTS_BASE_DIR, { recursive: true, force: true })
+    }
+  })
+  it('start, stop and restart are refused before anything runs; the key stays the same', async () => {
+    const b = base()
+    provisionServiceKeys(b)
+    const before = liveRows(SVC)
+    for (const r of [await startAgentProcess(SVC), await startAgentProcess(SVC, { fresh: true }), await stopAgentProcess(SVC),
+      await restartAgentProcess(SVC), await startAgentProcess('Bubek-Mediator')]) {
+      expect(r).toEqual({ ok: false, error: SERVICE_KEY_HOLDER_REFUSAL })
+    }
+    expect(liveRows(SVC)).toEqual(before)
+    expect(isConfigStartRefusal(SERVICE_KEY_HOLDER_REFUSAL)).toBe(true)
+  })
+  // Review 72066 V13: restart has its own guard; without it the restart still ended in the start guard, so nothing
+  // pinned that the refusal comes BEFORE the config check, the restart slot and the stop. A sentinel: an unsafe
+  // agent-config.json (a folder in its place) that the config check refuses first when the guard is gone.
+  it('restart refuses on its own guard, before the config check and any stop (an unsafe agent-config.json sentinel)', async () => {
+    const made = !existsSync(AGENTS_BASE_DIR)
+    const dir = join(AGENTS_BASE_DIR, SVC)
+    const hadDir = existsSync(dir)
+    mkdirSync(join(dir, 'agent-config.json'), { recursive: true })
+    try {
+      expect(agentConfigRefusal(SVC)).not.toBeNull() // the control: the sentinel is seen by the config check
+      for (const r of [await restartAgentProcess(SVC), await restartAgentProcess(SVC, { fresh: true }), await restartAgentProcess('Bubek-Mediator')]) {
+        expect(r).toEqual({ ok: false, error: SERVICE_KEY_HOLDER_REFUSAL })
+      }
+    } finally {
+      if (hadDir) rmSync(join(dir, 'agent-config.json'), { recursive: true, force: true })
+      else rmSync(dir, { recursive: true, force: true })
+      if (made) rmSync(AGENTS_BASE_DIR, { recursive: true, force: true })
+    }
+  })
+  it('every /api/agents/<name> route answers 404, and the name cannot be created', async () => {
+    const call = async (method: string, path: string, body?: unknown) => {
+      let status = 0
+      let out = ''
+      const res = {
+        writeHead: (s: number) => { status = s; return res },
+        setHeader: () => res,
+        end: (d?: string) => { out = d ?? '' },
+      } as unknown as http.ServerResponse
+      const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
+      const req = Object.assign(Readable.from(chunks), {
+        headers: { 'content-type': 'application/json' }, method, url: path,
+      }) as unknown as http.IncomingMessage
+      const handled = await tryHandleAgents({ req, res, path, method, url: new URL(`http://localhost:3420${path}`) }, '/nonexistent')
+      return { handled, status, out }
+    }
+    // with its folder present, so a 404 cannot come from the handlers' own "no such folder" answer
+    const made = !existsSync(AGENTS_BASE_DIR)
+    const dir = join(AGENTS_BASE_DIR, SVC)
+    const hadDir = existsSync(dir)
+    mkdirSync(dir, { recursive: true })
+    try {
+      for (const [m, p] of [['POST', `/api/agents/${SVC}/start`], ['POST', `/api/agents/${SVC}/stop`], ['POST', `/api/agents/${SVC}/restart`],
+        ['DELETE', `/api/agents/${SVC}`], ['GET', `/api/agents/${SVC}`], ['GET', '/api/agents/Bubek-Mediator/status'],
+        ['POST', '/api/agents/bubek%2Dmediator/start']]) {
+        const r = await call(m!, p!)
+        expect([m, p, r.handled, r.status, r.out], `${m} ${p}`).toEqual([m, p, true, 404, JSON.stringify({ error: 'Agent not found' })])
+      }
+      expect(existsSync(dir)).toBe(true)
+      // the create route: the name is reserved, in any case, before the model check (an invalid model would answer 400)
+      for (const n of [SVC, 'Bubek-Mediator']) {
+        const r = await call('POST', '/api/agents', { name: n, description: 'x', model: 'not a model id' })
+        expect([n, r.handled, r.status, r.out]).toEqual([n, true, 409, JSON.stringify({ error: 'Name is reserved for a service key holder' })])
+      }
+    } finally {
+      if (!hadDir) rmSync(dir, { recursive: true, force: true })
+      if (made) rmSync(AGENTS_BASE_DIR, { recursive: true, force: true })
+    }
+  })
+})

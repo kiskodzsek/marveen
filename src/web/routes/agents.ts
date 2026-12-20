@@ -173,6 +173,7 @@ import { kindAllowed, FORBIDDEN_KIND } from './auth.js'
 import { isValidModelId, InvalidModelIdError } from '../../model-id.js'
 import { acceptAgentConfigSeal, agentConfigSealStatus, DEFAULT_SEAL_DEPS, DEFAULT_SEAL_PATHS, mayAcceptSeal, sealCaller, sealedWriteRefusal } from '../agent-config-seal.js'
 import { markLoginInFlight, clearLoginInFlight } from '../login-in-flight.js'
+import { isServiceKeyAgent } from '../service-keys.js'
 
 // Which credential kinds may read a transcript. NAMED principals only: a
 // logged-in human, or a key enrolled to that human's own device. Deliberately
@@ -738,6 +739,15 @@ export function collectAgentStatusRows(): AgentStatusRow[] {
 export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promise<boolean> {
   const { req, res, path, method, url } = ctx
 
+  // Card e87fea66 (security review condition 2): a service key holder (service-keys.ts) is no agent. Every
+  // /api/agents/<name> route answers 404 for it before any handler (start, stop, restart, delete, config, terminal).
+  const svc = /^\/api\/agents\/([^/]+)/.exec(path)
+  if (svc !== null) {
+    let n = svc[1]!
+    try { n = decodeURIComponent(n) } catch { /* not decodable: no listed name either */ }
+    if (isServiceKeyAgent(n)) { json(res, { error: 'Agent not found' }, 404); return true }
+  }
+
   // Lists every model the dashboard is willing to serve up to an agent.
   // Claude IDs are static. DeepSeek is gated behind a vault secret because
   // the agent-process launcher reads the key from there at start time --
@@ -1059,6 +1069,9 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     const profileId = (rawProfile || 'default').trim() || 'default'
 
     if (!name) { json(res, { error: 'Name is required' }, 400); return true }
+    // Card e87fea66: a service key holder's name is reserved, folder or not (service-keys.ts); refused before the model
+    // check and the CLI probe, so nothing runs for it.
+    if (isServiceKeyAgent(name)) { json(res, { error: 'Name is reserved for a service key holder' }, 409); return true }
     // SECSZIVEK1007: the model id is checked BEFORE anything is created;
     // writeAgentModel used to be the first check, after scaffoldAgentDir, and a
     // malformed id left a half-created agent dir behind.

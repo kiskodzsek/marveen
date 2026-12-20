@@ -9,6 +9,8 @@
 //
 // Every other principal (token, device, session, federation) never reaches this file.
 
+import { isServiceKeyAgent } from './service-keys.js'
+
 export type AgentGateVerdict = { ok: true } | { ok: false; status: 403 | 404; reason: string }
 
 export interface AgentGateDeps {
@@ -82,6 +84,10 @@ const VAULT_IDS_BY_AGENT: Readonly<Record<string, readonly string[]>> = Object.f
   mira: Object.freeze(['metricool-user', 'metricool-password']),
   juro: Object.freeze(['juro-mcpsvc-token', 'juro-mcpsvc-token-stripe', 'juro-mcpsvc-token-nav']),
   dave: Object.freeze(['github-dave-github_personal_access_token', 'FAL_KEY']),
+  // Card e87fea66 (decision Klodel 71928): the BubekAI mediator, a service key holder (service-keys.ts), reads the
+  // Stripe connector's Bearer token only, through vault-headers-helper.mjs run in its own folder. Juro's key is not
+  // copied; Juro keeps its own three ids.
+  'bubek-mediator': Object.freeze(['juro-mcpsvc-token-stripe']),
 }))
 /** The vault ids an agent's key may read; none for an agent not listed (a dictionary without a prototype). */
 export function vaultIdsFor(agent: string): readonly string[] {
@@ -95,6 +101,11 @@ const CONTENT_READERS: ReadonlySet<string> = new Set(['magnes'])
 const FLEET_STATS_READERS: ReadonlySet<string> = new Set(['szigma'])
 const statsRead = (keys: readonly string[]) => (a: string, _m: RegExpMatchArray, url: URL): AgentGateVerdict =>
   FLEET_STATS_READERS.has(a) && onlyKeys(url, keys) ? OK : deny('agent key: the fleet figures are not this agent\'s, or an unknown query')
+
+const VAULT_RULE: Rule = {
+  method: 'GET', path: /^\/api\/vault\/([^/]+)$/, body: false,
+  check: (a, m, url) => (onlyKeys(url, []) && vaultIdsFor(a).some((id) => encodeURIComponent(id) === m[1]) ? OK : deny('agent key: this vault value is not this agent\'s')),
+}
 
 const RULES: readonly Rule[] = [
   // Reads the fleet tools need: the roster (agent-msg.sh sends only to a running agent) and the schedule list.
@@ -203,10 +214,7 @@ const RULES: readonly Rule[] = [
   // every agent (its own header says so), this file is not. GET only, no query, and the path segment must be exactly
   // encodeURIComponent(<id>) of a listed id: one spelling per id, so an upper-case, doubled-slash, trailing-slash or
   // other encoding of it matches nothing. Every other /api/vault path stays refused to every agent key.
-  {
-    method: 'GET', path: /^\/api\/vault\/([^/]+)$/, body: false,
-    check: (a, m, url) => (onlyKeys(url, []) && vaultIdsFor(a).some((id) => encodeURIComponent(id) === m[1]) ? OK : deny('agent key: this vault value is not this agent\'s')),
-  },
+  VAULT_RULE,
 
   // The content calendar, READ only, for magnes only (card d2c4f99c P3-content; security review 60474 F2: only the
   // methods the agent uses). Measured by its owner (magnes 60488): post_qa.py calls GET /api/content (--all) and
@@ -245,6 +253,14 @@ export function agentKeyRule(method: string, path: string): { needsBody: boolean
  * ignored); a needed body that is not a JSON object is refused.
  */
 export function agentKeyGateDecision(agent: string, method: string, path: string, url: URL, body: Buffer | null, deps: AgentGateDeps): AgentGateVerdict {
+  // Card e87fea66 (security review condition 3): a service key holder's key reaches its own vault values and nothing
+  // else, decided BEFORE the agent rules (no roster, schedules, messages, memories, kanban). The vault rule below is the
+  // same one the agents use (one rule, one spelling per id).
+  if (isServiceKeyAgent(agent)) {
+    if (method !== VAULT_RULE.method) return deny('service key: only its vault value')
+    const m = path.match(VAULT_RULE.path)
+    return m === null ? deny('service key: only its vault value') : VAULT_RULE.check(agent, m, url, null, deps)
+  }
   for (const r of RULES) {
     if (r.method !== method) continue
     const m = path.match(r.path)
