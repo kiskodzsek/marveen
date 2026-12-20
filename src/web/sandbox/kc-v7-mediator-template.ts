@@ -7,6 +7,8 @@
 // connects to 127.0.0.1:8470 (engine API) and 127.0.0.1:47812 (Stripe connector), appends to its own log, reads its
 // config, its code tree and the mediator token, and starts one child per Stripe call: the vault headers helper, run by
 // the same bundled node, which calls the dashboard on 3420 with the holder's own key. No shell, no temp file.
+// It needs no signal to another process, no native code of its own, and no credential or engine data beyond its token
+// and key: (M4)-(M6) refuse those operation types (the base is allow default, so a missing rule is an open type).
 // Unlike the agent profiles, writes are refused everywhere (not only below the install root and the home), so the
 // case-only rename limit of a literal rule does not arise here: there is no allowed write to rename into.
 // Do not edit by hand: a change is a new profile, a new name in SANDBOX_PROFILES and a new hash review.
@@ -36,6 +38,28 @@ export const KC_V7_MEDIATOR_BLOCK = String.raw`
   (subpath "@ROOT@/agents/@SELF@/run")
   (subpath "@ROOT@/agents/@SELF@/logs")
   (literal "/dev/null"))
+
+;; (M4) signals: only to its own process group (the vault headers helper it starts); never to another process of the
+;;      user (the dashboard, the engine, an agent session). The kc-v4 base is allow default and has no signal rule.
+(deny signal (target others))
+
+;; (M5) native code: nothing written by the mediator itself is mapped executable (a prebuilt addon dropped into run/ or
+;;      logs/ and loaded with process.dlopen would run native code despite (M2)). Addons of the code tree still load.
+(deny file-map-executable
+  (subpath "@ROOT@/agents/@SELF@/run")
+  (subpath "@ROOT@/agents/@SELF@/logs"))
+
+;; (M6) reads: no credential and no engine data it does not need: the ssh keys, the user-level Claude Code folder, the
+;;      engine's secrets and database, and every agent's Claude config folder (credentials, transcripts). Its own key
+;;      file is read again by the allow after it (the earlier (6)/(7) rules keep every other key unreadable). Subpath
+;;      and regex forms, so case, // and .. variants of a path land on the same canonical path.
+(deny file-read*
+  (subpath "@HOME@/.ssh")
+  (subpath "@HOME@/.claude")
+  (subpath "@HOME@/Library/Application Support/bubek/secrets")
+  (regex #"^@HOME@/Library/Application Support/bubek/store\.db")
+  (regex #"^@ROOT@/agents/[^/]+/\.claude-config(/|$)"))
+(allow file-read* (literal "@ROOT@/agents/@SELF@/.claude-config/agent-api-key"))
 `
 
 export const KC_V7_MEDIATOR_TEMPLATE = KC_V7_TEMPLATE + KC_V7_MEDIATOR_BLOCK

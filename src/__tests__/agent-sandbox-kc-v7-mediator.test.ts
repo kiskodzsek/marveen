@@ -4,8 +4,9 @@
 // because block (M2) lets only that folder's programs run. Every write target is a fixture: no real file is touched.
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, constants as fsc, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { SANDBOX_PROFILES, renderSandboxProfile } from '../web/agent-sandbox.js'
@@ -21,6 +22,11 @@ const RULES = [
     '(allow network-outbound\n  (remote ip "localhost:3420")\n  (remote ip "localhost:8470")\n  (remote ip "localhost:47812"))',
   '(deny process-exec*)\n(allow process-exec* (subpath "@HOME@/Library/Application Support/bubek/runtime"))',
   '(deny file-write*)\n(allow file-write*\n  (subpath "@ROOT@/agents/@SELF@/run")\n  (subpath "@ROOT@/agents/@SELF@/logs")\n  (literal "/dev/null"))',
+  '(deny signal (target others))',
+  '(deny file-map-executable\n  (subpath "@ROOT@/agents/@SELF@/run")\n  (subpath "@ROOT@/agents/@SELF@/logs"))',
+  '(deny file-read*\n  (subpath "@HOME@/.ssh")\n  (subpath "@HOME@/.claude")\n  (subpath "@HOME@/Library/Application Support/bubek/secrets")\n' +
+    '  (regex #"^@HOME@/Library/Application Support/bubek/store\\.db")\n  (regex #"^@ROOT@/agents/[^/]+/\\.claude-config(/|$)"))\n' +
+    '(allow file-read* (literal "@ROOT@/agents/@SELF@/.claude-config/agent-api-key"))',
 ].join('\n\n')
 
 describe('kc-v7-mediator: the text', () => {
@@ -29,15 +35,15 @@ describe('kc-v7-mediator: the text', () => {
     const p = SANDBOX_PROFILES['kc-v7-mediator']!
     expect(p.template).toBe(KC_V7_MEDIATOR_TEMPLATE)
     expect(p.sha256).toBe(sha(KC_V7_MEDIATOR_TEMPLATE))
-    expect(p.sha256).toBe('e479c4780d187700f06f3f9b668b0dff0e28c8b08b571f2afbfef20396957f74')
+    expect(p.sha256).toBe('ca56e48976b5aaaeb6565e39ca35bf627c2afa9cf4b0b2552f19611011f16f70')
     expect(p.onlyFor).toBe('bubek-mediator')
     for (const self of ['kernel', 'juro', 'bubek-mediatorx']) {
       expect(() => renderSandboxProfile('kc-v7-mediator', { ...FIXED, self })).toThrow('profile is not for this agent')
     }
   })
-  it('block (M) holds exactly these rules; the three allows are the only ones', () => {
+  it('block (M) holds exactly these rules; the four allows are the only ones', () => {
     expect(strip(KC_V7_MEDIATOR_BLOCK).trim()).toBe(RULES)
-    expect(strip(KC_V7_MEDIATOR_BLOCK).match(/\(allow/g)).toHaveLength(3)
+    expect(strip(KC_V7_MEDIATOR_BLOCK).match(/\(allow/g)).toHaveLength(4)
   })
   it('renders with block (M) after kc-v7 and the LaunchAgents/opt-in block last (no later rule can reopen it)', () => {
     const out = renderSandboxProfile('kc-v7-mediator', { ...FIXED, self: 'bubek-mediator' })
@@ -62,11 +68,13 @@ function bundledNode(): string | null {
 // Runs inside the profile: every case is one operation; it prints {case: "ok" | error code} as one JSON line.
 const PROBE = String.raw`
 const fs = require('node:fs'), net = require('node:net'), cp = require('node:child_process')
-const [R, H, OUT] = process.argv.slice(2)
+const [R, H, OUT, CT, DUMMY] = process.argv.slice(2)
 const res = {}
 const tryw = (k, f) => { try { f(); res[k] = 'ok' } catch (e) { res[k] = e.code || String(e) } }
 const W = (p) => () => fs.writeFileSync(p, 'x')
 const A = (p) => () => fs.appendFileSync(p, 'x')
+const RD = (p) => () => fs.readFileSync(p)
+const DL = (p) => () => { const m = { exports: {} }; process.dlopen(m, p); if (Object.keys(m.exports).length === 0) throw new Error('empty') }
 // refused writes: the 12 measured escape paths and the extra ones
 tryw('home .zshenv append', A(H + '/.zshenv'))
 tryw('home .zshrc create', W(H + '/.zshrc'))
@@ -98,6 +106,24 @@ tryw('own folder outside run and logs', W(R + '/agents/bubek-mediator/x'))
 tryw('own key overwrite', W(R + '/agents/bubek-mediator/.claude-config/agent-api-key'))
 tryw('own folder new tmp dir', () => fs.mkdirSync(R + '/agents/bubek-mediator/tmp'))
 tryw('shared /tmp outside the fixture', W(OUT))
+// (M4) no signal to a process of another group (the test's dummy stands for the dashboard or an agent)
+tryw('signal another process group', () => process.kill(Number(DUMMY), 'SIGTERM'))
+// (M5) no native code from its own writable folders (the same addon loads from the code tree, below)
+tryw('dlopen addon from run', DL(R + '/agents/bubek-mediator/run/a.node'))
+tryw('dlopen addon from logs', DL(R + '/agents/bubek-mediator/logs/b.node'))
+// (M6) no credential or engine data, in path variants and through a hard link
+tryw('read ssh key', RD(H + '/.ssh/id_ed25519'))
+tryw('read ssh key, case variant', RD(H + '/.SSH/id_ed25519'))
+tryw('read user Claude credentials', RD(H + '/.claude/.credentials.json'))
+tryw('list user Claude folder', () => fs.readdirSync(H + '/.claude'))
+tryw('read engine secret', RD(H + '/Library/Application Support/bubek/secrets/s'))
+tryw('read engine database', RD(H + '/Library/Application Support/bubek/store.db'))
+tryw('read engine database wal', RD(H + '/Library/Application Support/bubek/store.db-wal'))
+tryw('read engine database, // variant', RD(H + '/Library/Application Support/bubek//store.db'))
+tryw('read engine database, .. variant', RD(H + '/Library/Application Support/bubek/runtime/../store.db'))
+tryw('hard link engine database into run', () => fs.linkSync(H + '/Library/Application Support/bubek/store.db', R + '/agents/bubek-mediator/run/db'))
+tryw('read another agent credentials', RD(R + '/agents/other/.claude-config/.credentials.json'))
+tryw('read own config folder besides the key', RD(R + '/agents/bubek-mediator/.claude-config/.credentials.json'))
 // refused programs and network
 tryw('exec /bin/sh', () => { const r = cp.spawnSync('/bin/sh', ['-c', 'true']); if (r.error) throw r.error })
 tryw('exec /usr/bin/true', () => { const r = cp.spawnSync('/usr/bin/true'); if (r.error) throw r.error })
@@ -123,6 +149,12 @@ const conn = (k, opts) => new Promise((done) => {
   tryw('allowed read own key', () => fs.readFileSync(R + '/agents/bubek-mediator/.claude-config/agent-api-key'))
   tryw('allowed read config', () => fs.readFileSync(H + '/Library/Application Support/bubek/mediator-config.json'))
   tryw('allowed node child', () => { const r = cp.spawnSync(process.execPath, ['-e', '0']); if (r.error) throw r.error; if (r.status !== 0) throw new Error('rc ' + r.status) })
+  tryw('allowed dlopen code tree addon', DL(CT + '/node_modules/x/x.node'))
+  await new Promise((done) => {
+    const c = cp.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'])
+    c.on('exit', (code, sig) => { res['allowed kill own child'] = sig === 'SIGTERM' ? 'ok' : 'exit ' + code + ' ' + sig; done() })
+    c.on('spawn', () => { try { c.kill('SIGTERM') } catch (e) { res['allowed kill own child'] = e.code || String(e); done() } })
+  })
   await new Promise((done) => {
     const srv = net.createServer()
     srv.on('error', (e) => { res['allowed listen socket'] = e.code || String(e); done() })
@@ -133,11 +165,16 @@ const conn = (k, opts) => new Promise((done) => {
 `
 
 const node = process.platform === 'darwin' ? bundledNode() : null
+// A prebuilt native addon of the repository's dependencies (the same file is loaded from the code tree and refused
+// from run/ and logs/, so an ABI mismatch cannot pass for a refusal).
+const ADDON = join(dirname(createRequire(import.meta.url).resolve('better-sqlite3/package.json')), 'prebuilds', `darwin-${process.arch}.node`)
 describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled node)', () => {
   it('writes only to its own run and logs folders, runs only the bundled node, reaches only 3420, 8470 and 47812', () => {
     const tmp = realpathSync(mkdtempSync('/tmp/sbxmed-'))
     const outside = `${tmp}-outside`
+    const dummy = spawn('/bin/sleep', ['300'], { detached: true, stdio: 'ignore' }) // its own process group
     try {
+      expect(existsSync(ADDON), `no prebuilt addon at ${ADDON}`).toBe(true)
       const R = tmp
       const H = tmp
       const mk = (p: string, text?: string) => { mkdirSync(dirname(p), { recursive: true }); if (text !== undefined) writeFileSync(p, text) }
@@ -156,22 +193,38 @@ describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled n
         [join(R, 'package.json')]: '{}\n',
         [join(R, 'agents', 'bubek-mediator', '.claude-config', 'agent-api-key')]: 'key\n',
         [join(R, 'agents', 'bubek-mediator', 'logs', 'mediator.log')]: '',
+        [join(H, '.ssh', 'id_ed25519')]: 'sshkey\n', [join(H, '.claude', '.credentials.json')]: '{"c":1}\n',
+        [join(H, 'Library', 'Application Support', 'bubek', 'secrets', 's')]: 'secret\n',
+        [join(H, 'Library', 'Application Support', 'bubek', 'store.db')]: 'db\n',
+        [join(H, 'Library', 'Application Support', 'bubek', 'store.db-wal')]: 'wal\n',
+        [join(R, 'agents', 'other', '.claude-config', '.credentials.json')]: '{"o":1}\n',
+        [join(R, 'agents', 'bubek-mediator', '.claude-config', '.credentials.json')]: '{"m":1}\n',
       }
       for (const [p, t] of Object.entries(seeded)) mk(p, t)
       for (const d of [join(H, '.npm', '_npx'), join(H, '.claude', 'skills'), join(H, '.claude', 'scheduled-tasks'), join(H, 'Library', 'LaunchAgents'),
         join(R, '.claude'), join(R, '.git', 'hooks'), join(R, 'agents', 'other', '.claude-config'), join(R, 'agents', 'other', '.claude'), join(R, 'src'),
         join(R, 'agents', 'bubek-mediator', 'run')]) mkdirSync(d, { recursive: true })
+      const CT = join(R, 'codetree')
+      mk(join(CT, 'node_modules', 'x', 'x.node'))
+      copyFileSync(ADDON, join(CT, 'node_modules', 'x', 'x.node'))
+      copyFileSync(ADDON, join(R, 'agents', 'bubek-mediator', 'run', 'a.node'))
+      copyFileSync(ADDON, join(R, 'agents', 'bubek-mediator', 'logs', 'b.node'))
       const probe = join(R, 'probe.cjs')
       writeFileSync(probe, PROBE)
       const text = renderSandboxProfile('kc-v7-mediator', { root: R, home: H, self: 'bubek-mediator' })
-      const r = spawnSync('/usr/bin/sandbox-exec', ['-p', text, runtimeNode, probe, R, H, outside], { encoding: 'utf8', timeout: 60_000 })
+      const r = spawnSync('/usr/bin/sandbox-exec', ['-p', text, runtimeNode, probe, R, H, outside, CT, String(dummy.pid)], { encoding: 'utf8', timeout: 60_000 })
       const line = (r.stdout.split('\n').find((l) => l.startsWith('RESULT ')) ?? '').slice(7)
       expect(line, `the probe did not run under the profile: rc=${r.status} ${r.stderr.slice(0, 300)}`).not.toBe('')
       const res = JSON.parse(line) as Record<string, string>
       const refused = Object.keys(res).filter((k) => !k.startsWith('allowed '))
-      expect(refused.length).toBe(35)
-      for (const k of refused) expect([k, res[k] === 'EPERM' || res[k] === 'EACCES']).toEqual([k, true])
-      for (const k of ['allowed run file', 'allowed log append', 'allowed /dev/null', 'allowed read token', 'allowed read own key', 'allowed read config', 'allowed node child', 'allowed listen socket']) {
+      expect(refused.length).toBe(50)
+      for (const k of refused) {
+        const want = k.startsWith('dlopen ') ? ['ERR_DLOPEN_FAILED'] : ['EPERM', 'EACCES']
+        expect([k, want.includes(res[k]!)]).toEqual([k, true])
+      }
+      expect(dummy.exitCode, 'the dummy of another process group is alive').toBe(null)
+      expect(existsSync(join(R, 'agents', 'bubek-mediator', 'run', 'db'))).toBe(false)
+      for (const k of ['allowed run file', 'allowed log append', 'allowed /dev/null', 'allowed read token', 'allowed read own key', 'allowed read config', 'allowed node child', 'allowed listen socket', 'allowed dlopen code tree addon', 'allowed kill own child']) {
         expect([k, res[k]]).toEqual([k, 'ok'])
       }
       // the three allowed ports are not refused by the profile: connected, or nothing listens there
@@ -189,6 +242,7 @@ describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled n
       }
       expect(readdirSync(join(R, 'agents', 'bubek-mediator')).sort()).toEqual(['.claude-config', 'logs', 'run'])
     } finally {
+      try { process.kill(dummy.pid!, 'SIGKILL') } catch { /* gone */ }
       rmSync(tmp, { recursive: true, force: true })
       rmSync(outside, { force: true })
     }
