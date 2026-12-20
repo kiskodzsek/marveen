@@ -13,7 +13,7 @@
 //   (f) a live service key of a name that left the list is revoked by the next start pass; an agent's key is not.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { Readable } from 'node:stream'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type http from 'node:http'
@@ -21,7 +21,8 @@ import { initDatabase, getDb } from '../db.js'
 import { issueAgentKey, resolveAgentKey } from '../web/auth-agent-keys.js'
 import { agentKeyGateDecision, vaultIdsFor, type AgentGateDeps } from '../web/agent-key-gate.js'
 import { SERVICE_KEY_AGENTS, isServiceKeyAgent } from '../web/service-keys.js'
-import { provisionServiceKeys } from '../web/service-key-provision.js'
+import { provisionServiceKeys, type ServiceKeyGateEnv } from '../web/service-key-provision.js'
+import { renderMediatorPlist } from '../web/mediator-plist.js'
 import { AGENTS_BASE_DIR, agentConfigRefusal, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
 import { guardSweepAgentNames } from '../web/context-guard-runner.js'
 import { isRegisteredLockOwner } from '../web/routes/desktop-lock.js'
@@ -31,7 +32,21 @@ import { tryHandleAgents } from '../web/routes/agents.js'
 
 const SVC = 'bubek-mediator'
 const STRIPE = 'juro-mcpsvc-token-stripe'
-const ROOT = mkdtempSync(join(tmpdir(), 'svc-keys-'))
+// The install root of the release gate's render: canonical and without a '.', so under /tmp itself (card e87fea66).
+const ROOT = realpathSync(mkdtempSync('/tmp/svc-keys-'))
+// A home with the mediator's plist in the one accepted form (the release gate passes); the (g) cases break it.
+function gateEnv(tag: string, plist?: (good: string) => string): ServiceKeyGateEnv {
+  const home = join(ROOT, `home-${tag}`)
+  const la = join(home, 'Library', 'LaunchAgents')
+  mkdirSync(la, { recursive: true, mode: 0o700 })
+  chmodSync(la, 0o700)
+  const sup = `${home}/Library/Application Support/bubek`
+  const good = renderMediatorPlist({ root: ROOT, home, node: `${sup}/runtime/node-22.23.5-darwin-arm64/bin/node`,
+    codeTree: `${home}/bubekai-poc/engine-run-7734e543`, config: `${sup}/mediator-config.json` })
+  writeFileSync(join(la, 'local.bubek.mediator.plist'), plist ? plist(good) : good, { mode: 0o600 })
+  return { home, launchAgentsDir: la }
+}
+const GATE = gateEnv('ok')
 let n = 0
 const base = (): string => {
   const d = join(ROOT, `agents-${++n}`)
@@ -115,7 +130,7 @@ describe('(c) the start pass issues the key to the listed name only', () => {
   it('a fresh folder: made 0700, key file 0600 resolving to the mediator, marked service = 1; no other folder touched', () => {
     const b = base()
     mkdirSync(join(b, 'other'))
-    const r = provisionServiceKeys(b)
+    const r = provisionServiceKeys(b, Date.now(), GATE)
     expect(r.results).toHaveLength(1)
     expect(r.results[0], JSON.stringify(r)).toMatchObject({ name: SVC, state: 'issued' })
     expect(lstatSync(join(b, SVC)).mode & 0o777).toBe(0o700)
@@ -127,9 +142,9 @@ describe('(c) the start pass issues the key to the listed name only', () => {
   })
   it('every start: a new key, the earlier one revoked (one live key)', () => {
     const b = base()
-    provisionServiceKeys(b)
+    provisionServiceKeys(b, Date.now(), GATE)
     const first = readFileSync(join(b, SVC, '.claude-config', 'agent-api-key'), 'utf8')
-    provisionServiceKeys(b)
+    provisionServiceKeys(b, Date.now(), GATE)
     expect(resolveAgentKey(first)).toBeNull()
     expect(liveRows(SVC)).toHaveLength(1)
   })
@@ -141,11 +156,57 @@ describe('(c) the start pass issues the key to the listed name only', () => {
       mkdirSync(target)
       if (kind === 'link') symlinkSync(target, join(b, SVC))
       else writeFileSync(join(b, SVC), 'x')
-      const r = provisionServiceKeys(b)
+      const r = provisionServiceKeys(b, Date.now(), GATE)
       expect(r.results[0], kind).toMatchObject({ name: SVC, state: 'failed' })
       expect(liveRows(SVC), kind).toHaveLength(0)
       expect(existsSync(join(target, '.claude-config')), kind).toBe(false)
     }
+  })
+})
+
+describe('(g) the release gate: the key only with the plist in its one accepted form', () => {
+  const refused = (env: ServiceKeyGateEnv, reason: string) => {
+    getDb().prepare('DELETE FROM agent_keys').run()
+    const earlier = join(ROOT, `earlier-${++n}`)
+    issueAgentKey(SVC, earlier, Date.now(), { service: true })
+    const r = provisionServiceKeys(base(), Date.now(), env)
+    expect(r.results[0], reason).toEqual({ name: SVC, state: 'failed', reason })
+    expect(liveRows(SVC), reason).toHaveLength(0)
+    expect(resolveAgentKey(readFileSync(earlier, 'utf8')), reason).toBeNull()
+  }
+  it('no plist: no key, the live key revoked', () => {
+    const env = gateEnv('missing')
+    rmSync(join(env.launchAgentsDir, 'local.bubek.mediator.plist'))
+    refused(env, 'plist-missing')
+  })
+  it('a link in the plist\'s place, even to the accepted text: refused (not followed)', () => {
+    const env = gateEnv('link')
+    const f = join(env.launchAgentsDir, 'local.bubek.mediator.plist')
+    const real = join(ROOT, `real-${n}.plist`)
+    writeFileSync(real, readFileSync(f))
+    rmSync(f)
+    symlinkSync(real, f)
+    refused(env, 'plist-unreadable')
+  })
+  it('a group or world writable plist, or LaunchAgents folder: refused', () => {
+    const a = gateEnv('gw')
+    chmodSync(join(a.launchAgentsDir, 'local.bubek.mediator.plist'), 0o620)
+    refused(a, 'plist-owner-or-mode')
+    const b = gateEnv('ow')
+    chmodSync(join(b.launchAgentsDir, 'local.bubek.mediator.plist'), 0o602)
+    refused(b, 'plist-owner-or-mode')
+    const c = gateEnv('dirgw')
+    chmodSync(c.launchAgentsDir, 0o770)
+    refused(c, 'launchagents-dir')
+  })
+  it('another text: another profile, no sandbox-exec, an extra environment variable: refused', () => {
+    refused(gateEnv('noexec', (g) => g.replace('    <string>/usr/bin/sandbox-exec</string>\n    <string>-p</string>\n', '')), 'plist-entry')
+    refused(gateEnv('env', (g) => g.replace('    <key>PATH</key>', '    <key>NODE_OPTIONS</key>\n    <string>--require /tmp/x.js</string>\n    <key>PATH</key>')), 'plist-mismatch')
+    refused(gateEnv('rule', (g) => g.replace('(deny file-write*)\n', '')), 'plist-mismatch')
+  })
+  it('the control: the accepted plist passes the gate (the key itself is the (c) cases)', () => {
+    const r = provisionServiceKeys(base(), Date.now(), GATE)
+    expect(r.results[0]?.state === 'failed' ? (r.results[0] as { reason: string }).reason : 'passed').not.toMatch(/^(plist-|launchagents-dir|no-plist-check|root-not-canonical)/)
   })
 })
 
@@ -155,7 +216,7 @@ describe('(f) a name that left the list', () => {
     const f2 = join(ROOT, `kern-${++n}`)
     const old = issueAgentKey('old-service', f1, Date.now(), { service: true })
     issueAgentKey('kernel', f2)
-    const r = provisionServiceKeys(base())
+    const r = provisionServiceKeys(base(), Date.now(), GATE)
     expect(r.retired).toBe(1)
     expect(resolveAgentKey(readFileSync(f1, 'utf8'))).toBeNull()
     expect(resolveAgentKey(readFileSync(f2, 'utf8'))?.agent).toBe('kernel')
@@ -181,7 +242,7 @@ describe('(e) the name is no agent', () => {
   })
   it('start, stop and restart are refused before anything runs; the key stays the same', async () => {
     const b = base()
-    provisionServiceKeys(b)
+    provisionServiceKeys(b, Date.now(), GATE)
     const before = liveRows(SVC)
     for (const r of [await startAgentProcess(SVC), await startAgentProcess(SVC, { fresh: true }), await stopAgentProcess(SVC),
       await restartAgentProcess(SVC), await startAgentProcess('Bubek-Mediator')]) {
