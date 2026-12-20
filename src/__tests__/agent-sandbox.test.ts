@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, chmodSync, lstatSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
@@ -9,6 +9,7 @@ import {
   SANDBOX_PROFILES, SandboxRenderError, renderSandboxProfile, canonicalPath, readSandboxOptIn, readSandboxState,
   decideAgentSandbox, sandboxLaunchPrefix, recordSandboxStart, type SandboxPaths, type SandboxDecision,
 } from '../web/agent-sandbox.js'
+import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
 import { shSingleQuote } from '../web/agent-process.js'
 import { isConfigStartRefusal } from '../web/schedule-runner.js'
 import { agentKeyRule } from '../web/agent-key-gate.js'
@@ -20,6 +21,12 @@ const ROOT_SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 // The kernel instance that review 53372 approved (MEHET + HASH-OK): kc-deny-v4-kernel.sb, rendered by render.py from
 // the v4 template with root /Users/klodel/marveen, self kernel, home /Users/klodel.
+// Card d68500ad: every render ends with the LaunchAgents block; the approved instance is the render without it.
+const noLA = (r: string, v: { root: string; home: string }): string => {
+  const tail = KC_LAUNCHAGENTS_BLOCK.split('@ROOT@').join(v.root).split('@HOME@').join(v.home)
+  expect(r.endsWith(tail)).toBe(true)
+  return r.slice(0, r.length - tail.length)
+}
 const APPROVED_KERNEL_SHA = 'fc127b73b32aa31463a342b746fd14d23e101c39a1818405db4e0052c213f3a8'
 const FIXED = { root: '/Users/klodel/marveen', home: '/Users/klodel', self: 'kernel' }
 
@@ -45,7 +52,7 @@ describe('the profile and its render (review 54110 V5-1)', () => {
     expect(SANDBOX_PROFILES['kc-v4'].sha256).toBe('057b2693f5eafc1ae3aa539d8850264ffea9a9d41f23f2ede72128b89c246817')
   })
   it('a fixed input renders byte for byte the approved kernel instance', () => {
-    expect(sha(renderSandboxProfile('kc-v4', FIXED))).toBe(APPROVED_KERNEL_SHA)
+    expect(sha(noLA(renderSandboxProfile('kc-v4', FIXED), FIXED))).toBe(APPROVED_KERNEL_SHA)
   })
   it.each([
     ['a dot', '/Users/k.l/marveen'], ['a double quote', '/Users/k"l'], ['a backslash', '/Users/k\\l'], ['a parenthesis', '/Users/k)l'],
@@ -176,6 +183,15 @@ describe('decideAgentSandbox (fail closed, review 54110 M1)', () => {
       chmodSync(ro, 0o700)
     }
   })
+  it('the state temp file is a fresh random name: a link planted under the old .tmp-<pid> name is not followed', () => {
+    const victim = join(tmp, 'victim.txt')
+    writeFileSync(victim, 'untouched\n')
+    symlinkSync(victim, `${paths.statePath}.tmp-${process.pid}`)
+    expect(recordSandboxStart('kernel', 'kc-v7', paths, 7000)).toBe(true)
+    expect(readFileSync(victim, 'utf8')).toBe('untouched\n')
+    expect(lstatSync(paths.statePath).isSymbolicLink()).toBe(false)
+    expect(readSandboxState(paths.statePath)).toEqual({ kernel: 'kc-v7' })
+  })
 })
 
 describe('the launch prefix', () => {
@@ -228,8 +244,8 @@ describe('kc-v5: kc-v4 plus the dashboard database refused', () => {
     expect(added).toContain('(deny file-write-unlink\n  (require-all (regex #"^@ROOT@/(store|backups)/") (vnode-type DIRECTORY)))')
   })
   it('a fixed input renders the pinned kernel instance; kc-v4 is unchanged', () => {
-    expect(sha(renderSandboxProfile('kc-v5', FIXED))).toBe(V5_KERNEL_SHA)
-    expect(sha(renderSandboxProfile('kc-v4', FIXED))).toBe(APPROVED_KERNEL_SHA)
+    expect(sha(noLA(renderSandboxProfile('kc-v5', FIXED), FIXED))).toBe(V5_KERNEL_SHA)
+    expect(sha(noLA(renderSandboxProfile('kc-v4', FIXED), FIXED))).toBe(APPROVED_KERNEL_SHA)
     expect(renderSandboxProfile('kc-v5', FIXED)).toContain(String.raw`#"^/Users/klodel/marveen/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"`)
   })
   it('opted in as kc-v5: on, the rendered kc-v5 profile of this agent', () => {
