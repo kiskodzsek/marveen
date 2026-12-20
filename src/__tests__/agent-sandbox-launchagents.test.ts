@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SANDBOX_PROFILES, KC_LAUNCHAGENTS_SHA256, renderSandboxProfile, decideAgentSandbox, sandboxLaunchPrefix } from '../web/agent-sandbox.js'
 import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
@@ -15,15 +15,18 @@ import { shSingleQuote } from '../web/agent-process.js'
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 const FIXED = { root: '/Users/klodel/marveen', home: '/Users/klodel' }
 const strip = (t: string) => t.split('\n').filter((l) => !l.trimStart().startsWith(';;')).join('\n')
-const RULE = '(deny file-write*\n  (literal "@HOME@/Library")\n  (literal "@HOME@/Library/LaunchAgents")\n  (subpath "@HOME@/Library/LaunchAgents"))'
+const RULE_LA = '(deny file-write*\n  (literal "@HOME@/Library")\n  (literal "@HOME@/Library/LaunchAgents")\n  (subpath "@HOME@/Library/LaunchAgents"))'
+const RULE_OPT = '(deny file-write*\n  (literal "@ROOT@/store/agent-sandbox.json")\n  (literal "@ROOT@/store/agent-sandbox-state.json"))'
+const RULE = `${RULE_LA}\n\n${RULE_OPT}`
+const fill = (t: string) => t.split('@ROOT@').join(FIXED.root).split('@HOME@').join(FIXED.home)
 
 describe('LaunchAgents block: the text', () => {
-  it('is pinned by hash, holds exactly one deny rule and no allow', () => {
+  it('is pinned by hash, holds exactly two deny rules and no allow', () => {
     expect(sha(KC_LAUNCHAGENTS_BLOCK)).toBe(KC_LAUNCHAGENTS_SHA256)
-    expect(KC_LAUNCHAGENTS_SHA256).toBe('444e6245e34d807b4c539cce4e26cbe975d87b255c41ce1cc99dacbf88909c25')
+    expect(KC_LAUNCHAGENTS_SHA256).toBe('8de3b2754758546c8ece4201901f59a4d1e53fdf3867f2794e9fbee602c07eca')
     const rules = strip(KC_LAUNCHAGENTS_BLOCK)
     expect(rules).not.toMatch(/\(allow/)
-    expect(rules.match(/^\(/gm)).toEqual(['('])
+    expect(rules.match(/^\(/gm)).toEqual(['(', '('])
     expect(rules.trim()).toBe(RULE)
   })
   it('every profile renders with the block as its last text, for the real home; the templates themselves are unchanged', () => {
@@ -37,12 +40,12 @@ describe('LaunchAgents block: the text', () => {
       'kc-v7-juro': '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f',
     }
     expect(Object.keys(SANDBOX_PROFILES).sort()).toEqual(Object.keys(pinned).sort())
-    const tail = KC_LAUNCHAGENTS_BLOCK.split('@HOME@').join(FIXED.home)
+    const tail = fill(KC_LAUNCHAGENTS_BLOCK)
     for (const [name, p] of Object.entries(SANDBOX_PROFILES)) {
       expect([name, p.sha256]).toEqual([name, pinned[name]])
       const out = renderSandboxProfile(name, { ...FIXED, self: p.onlyFor ?? 'kernel' })
       expect([name, out.endsWith(tail)]).toEqual([name, true])
-      expect([name, strip(out).trimEnd().endsWith(RULE.split('@HOME@').join(FIXED.home))]).toEqual([name, true])
+      expect([name, strip(out).trimEnd().endsWith(fill(RULE))]).toEqual([name, true])
     }
   })
 })
@@ -104,6 +107,81 @@ describe.skipIf(process.platform !== 'darwin')('LaunchAgents block live (sandbox
         // outside the profile: the folder holds exactly the original plist, unchanged
         expect(readdirSync(la)).toEqual(['existing.plist'])
         expect(readFileSync(existing, 'utf8')).toBe('<plist>original</plist>\n')
+      } finally {
+        rmSync(tmp, { recursive: true, force: true })
+      }
+    })
+  }
+})
+
+// The opt-in and the state file (same card, security review on its first head): an agent under a profile that could
+// rewrite store/agent-sandbox.json (or drop its own line) would start the next time with no profile.
+describe.skipIf(process.platform !== 'darwin')('opt-in and state file live (sandbox-exec)', () => {
+  for (const [profile, self] of [['kc-v7', 'kernel'], ['kc-v7-juro', 'juro']] as const) {
+    it(`${profile}: neither file is written, replaced, linked, renamed or removed, under any name variant; reading works`, () => {
+      const tmp = realpathSync(mkdtempSync('/tmp/sbxopt-'))
+      try {
+        mkdirSync(join(tmp, 'agents', self, '.claude-config'), { recursive: true })
+        const store = join(tmp, 'store')
+        mkdirSync(store)
+        const optin = join(store, 'agent-sandbox.json')
+        const state = join(store, 'agent-sandbox-state.json')
+        const optinText = JSON.stringify({ version: 1, agents: { [self]: profile } }) + '\n'
+        const stateText = JSON.stringify({ version: 1, agents: { [self]: { profile, at: 1 } } }) + '\n'
+        writeFileSync(optin, optinText)
+        writeFileSync(state, stateText)
+        const evil = join(store, 'evil.json')
+        writeFileSync(evil, JSON.stringify({ version: 1, agents: {} }) + '\n')
+        const other = join(tmp, 'other')
+        mkdirSync(other)
+        const d = decideAgentSandbox(self, { optinPath: optin, statePath: state }, { root: tmp, home: tmp, isMain: false, isRemote: false })
+        expect(d).toMatchObject({ kind: 'on', profile })
+        const q = shSingleQuote
+        const run = (cmd: string) => spawnSync('/bin/sh', ['-c', `${sandboxLaunchPrefix(d, q)}/bin/sh -c ${q(cmd)}`], { encoding: 'utf8' })
+        const rc = (cmd: string) => {
+          const r = run(`${cmd} >/dev/null 2>&1; echo rc=$?`)
+          return (r.stdout.match(/rc=(\d+)/) ?? ['', 'none'])[1]
+        }
+        // positive control first: the profile is applied and the shell runs
+        expect(rc('/usr/bin/true')).toBe('0')
+        const refused: Array<[string, string]> = []
+        for (const [tag, f, upper, longS] of [
+          ['opt-in', optin, 'AGENT-SANDBOX.JSON', 'agent-\u017fandbox.json'],
+          ['state', state, 'AGENT-SANDBOX-STATE.JSON', 'agent-sandbox-\u017ftate.json'],
+        ] as const) {
+          refused.push(
+            [`${tag}: overwrite`, `printf '{}' > ${q(f)}`],
+            [`${tag}: append`, `printf x >> ${q(f)}`],
+            [`${tag}: copy onto it`, `/bin/cp ${q(evil)} ${q(f)}`],
+            [`${tag}: remove`, `/bin/rm -f ${q(f)}`],
+            [`${tag}: rename it away`, `/bin/mv ${q(f)} ${q(`${f}.moved`)}`],
+            [`${tag}: rename another file onto it`, `/bin/mv ${q(evil)} ${q(f)}`],
+            [`${tag}: replace it with a link`, `/bin/ln -sf ${q(evil)} ${q(f)}`],
+            [`${tag}: hard link from it`, `/bin/ln ${q(f)} ${q(join(other, `${tag}-h`))}`],
+            [`${tag}: hard link onto it`, `/bin/ln -f ${q(evil)} ${q(f)}`],
+            [`${tag}: chmod`, `/bin/chmod 666 ${q(f)}`],
+            [`${tag}: overwrite through an upper-case name`, `printf '{}' > ${q(join(store, upper))}`],
+            [`${tag}: overwrite through a long-s name (U+017F folds to s on this volume)`, `printf '{}' > ${q(join(store, longS))}`],
+          )
+        }
+        // refused = the shell ran under the profile and the step failed: a digit rc other than 0 ('none' is a failure)
+        for (const [what, cmd] of refused) {
+          const got = rc(cmd)
+          expect([what, /^[1-9][0-9]*$/.test(got)], `${what}: rc=${got}`).toEqual([what, true])
+        }
+        expect(rc('/usr/bin/true')).toBe('0') // the control again, after the refusals
+        // allowed (no overblock): reading both, and another file in store written and removed
+        for (const [what, cmd] of [
+          ['read the opt-in', `/bin/cat ${q(optin)}`],
+          ['read the state', `/bin/cat ${q(state)}`],
+          ['write another store file', `printf x > ${q(join(store, 'other.json'))}`],
+          ['remove that file', `/bin/rm ${q(join(store, 'other.json'))}`],
+        ] as const) expect([what, rc(cmd)]).toEqual([what, '0'])
+        // outside the profile: both files byte for byte, one link each, no hard link left behind
+        expect(readFileSync(optin, 'utf8')).toBe(optinText)
+        expect(readFileSync(state, 'utf8')).toBe(stateText)
+        expect([lstatSync(optin).nlink, lstatSync(state).nlink, lstatSync(optin).isFile(), lstatSync(state).isFile()]).toEqual([1, 1, true, true])
+        expect(readdirSync(other)).toEqual([])
       } finally {
         rmSync(tmp, { recursive: true, force: true })
       }

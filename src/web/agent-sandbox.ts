@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { realpathSync, writeFileSync, renameSync, mkdirSync, openSync, fstatSync, fchmodSync, closeSync, constants as fsc } from 'node:fs'
 import { join } from 'node:path'
 import { STORE_DIR } from '../config.js'
@@ -26,6 +26,8 @@ import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
 //   sandboxed at its last start does not start when the opt-in file is gone or unreadable. An agent that ran sandboxed
 //   last time and is no longer opted in starts without it, and that is reported (logger.error + a kanban card).
 // - The last start's mode per agent is kept in store/agent-sandbox-state.json (written by the dashboard).
+// - Under any profile neither file can be written (the LaunchAgents block, card d68500ad); an agent without a profile
+//   can still write them, as it can write anything of the user's.
 
 // onlyFor: the one agent the profile may be rendered for (a profile that opens something for one agent only).
 export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha256: string; onlyFor?: string }>> = Object.freeze({
@@ -47,7 +49,7 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
 // Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its
 // name (the opt-in file can name an older profile): the user's LaunchAgents folder is not written, and it and Library
 // cannot be renamed or replaced. The templates above and their hashes are unchanged; the block is pinned here.
-export const KC_LAUNCHAGENTS_SHA256 = '444e6245e34d807b4c539cce4e26cbe975d87b255c41ce1cc99dacbf88909c25'
+export const KC_LAUNCHAGENTS_SHA256 = '8de3b2754758546c8ece4201901f59a4d1e53fdf3867f2794e9fbee602c07eca'
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the
 // dashboard's user), whatever its profile; kc-v6 and later refuse the shared one. The launcher sets it right before
@@ -105,7 +107,7 @@ export function renderSandboxProfile(profile: string, v: { root: string; home: s
     if (typeof x !== 'string' || !PATH_RX.test(x) || x.endsWith('/') || x.includes('//')) throw new SandboxRenderError(`unsafe ${k} path`)
   }
   if (typeof v.self !== 'string' || !AGENT_ID_RX.test(v.self)) throw new SandboxRenderError('not an agent id')
-  // A one-agent profile for anyone else is refused (the opt-in file is writable by every agent).
+  // A one-agent profile for anyone else is refused (the opt-in file is writable by an agent without a profile).
   if (p.onlyFor !== undefined && v.self !== p.onlyFor) throw new SandboxRenderError('profile is not for this agent')
   const ownProj = claudeProjectName(`${v.root}/agents/${v.self}`)
   const out = (p.template + KC_LAUNCHAGENTS_BLOCK).split('@OWNPROJ@').join(ownProj).split('@ROOT@').join(v.root).split('@SELF@').join(v.self).split('@HOME@').join(v.home)
@@ -257,8 +259,10 @@ export function recordSandboxStart(name: string, profile: string | null, paths: 
       // missing or unreadable: start over
     }
     agents[name] = { profile, at: Math.floor(now / 1000) }
-    const tmp = `${paths.statePath}.tmp-${process.pid}`
-    writeFileSync(tmp, JSON.stringify({ version: 1, agents }, null, 2) + '\n', { mode: 0o600 })
+    // A random name opened exclusively (O_CREAT|O_EXCL, a link is not followed): a file or link planted under a
+    // guessable name (the old .tmp-<pid>) can neither steer this write to another file nor be renamed into place.
+    const tmp = `${paths.statePath}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`
+    writeFileSync(tmp, JSON.stringify({ version: 1, agents }, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
     renameSync(tmp, paths.statePath)
     return true
   } catch {

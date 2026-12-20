@@ -10,6 +10,10 @@
 // possible; new files and folders elsewhere in Library stay possible.
 // Not covered: agents without a sandbox profile (they are not held by any profile), and other autostart places (login
 // items, cron and at are refused by binary in block (6), launchctl too).
+// Also here (security review on this card, same PR): the opt-in file store/agent-sandbox.json and the state file
+// store/agent-sandbox-state.json. The opt-in comment says every agent may write it, so an agent under a profile could
+// drop its own line and start the next time unsandboxed. Only the dashboard writes them (the opt-in by hand, the state
+// through recordSandboxStart, whose temp file is opened exclusively under a random name, so no planted name is used).
 // Do not edit by hand: a change is a new hash review.
 export const KC_LAUNCHAGENTS_BLOCK = String.raw`
 ;; ---- LaunchAgents (card d68500ad). Deny only, appended last to every profile.
@@ -20,4 +24,10 @@ export const KC_LAUNCHAGENTS_BLOCK = String.raw`
   (literal "@HOME@/Library")
   (literal "@HOME@/Library/LaunchAgents")
   (subpath "@HOME@/Library/LaunchAgents"))
+
+;; (OPT) the sandbox opt-in and the last-start state: an agent that rewrites the opt-in (or drops its own line) starts
+;;      the next time with no profile; neither file is written, replaced, linked, renamed (to or from) or removed.
+(deny file-write*
+  (literal "@ROOT@/store/agent-sandbox.json")
+  (literal "@ROOT@/store/agent-sandbox-state.json"))
 `
