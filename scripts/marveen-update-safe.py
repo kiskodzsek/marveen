@@ -60,8 +60,14 @@ SKIP = {'HEARTBEAT.md'}  # rewritten every heartbeat tick; update.sh ignores it 
 MISSING = object()
 
 
+# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, so no git call here
+# runs a program that config names for fsmonitor or a hook, and no read refreshes the index. A filter's clean command
+# still runs (hash-object, status); closing that is the kc-v9 write allowlist, not these options.
+GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '--no-optional-locks']
+
+
 def git(root, *args, text=True):
-    p = subprocess.run(['git', '-C', root, *args], capture_output=True, text=text)
+    p = subprocess.run(['git', *GIT_SAFE, '-C', root, *args], capture_output=True, text=text)
     return p.returncode, (p.stdout.strip() if text else p.stdout)
 
 
@@ -92,7 +98,7 @@ def hash_files(root, paths):
     files = [p for p in paths if os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))]
     if not files:
         return {}
-    p = subprocess.run(['git', '-C', root, 'hash-object', '--stdin-paths'], input='\n'.join(files) + '\n',
+    p = subprocess.run(['git', *GIT_SAFE, '-C', root, 'hash-object', '--stdin-paths'], input='\n'.join(files) + '\n',
                        capture_output=True, text=True)
     shas = p.stdout.split()
     return dict(zip(files, shas)) if p.returncode == 0 and len(shas) == len(files) else {}

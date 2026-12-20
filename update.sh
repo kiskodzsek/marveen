@@ -3,6 +3,13 @@
 
 set -e
 
+# GITREADNOEXEC1220 (card 97b761d9): the install's .git/config is writable from a kc-v7 sandbox, so no git call in
+# this script runs a program that config names for fsmonitor or a hook, and no read refreshes the index. A filter's
+# clean command still runs; closing that is the kc-v9 write allowlist, not these options.
+# BEGIN git-safe
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks "$@"; }
+# END git-safe
+
 BOLD='\033[1m'
 GREEN='\033[0;32m'
 RED='\033[0;31m'
