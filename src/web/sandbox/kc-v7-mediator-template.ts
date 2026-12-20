@@ -27,9 +27,10 @@ export const KC_V7_MEDIATOR_BLOCK = String.raw`
   (remote ip "localhost:8470")
   (remote ip "localhost:47812"))
 
-;; (M2) programs: only the bundled node runtime (the mediator itself and its one child, the vault headers helper).
+;; (M2) programs: only the bundled node binary (the mediator itself and its one child, the vault headers helper); the
+;;      runtime folder holds other programs too (the Claude Code runtime), so the rule names the node binary only.
 (deny process-exec*)
-(allow process-exec* (subpath "@HOME@/Library/Application Support/bubek/runtime"))
+(allow process-exec* (regex #"^@HOME@/Library/Application Support/bubek/runtime/node-[^/]+/bin/node$"))
 
 ;; (M3) writes: none, except its own run folder (the socket) and logs folder, and /dev/null. The mediator token and its
 ;;      folder, the code tree, the config, its own key and everything else stay read only.
@@ -50,16 +51,20 @@ export const KC_V7_MEDIATOR_BLOCK = String.raw`
   (subpath "@ROOT@/agents/@SELF@/logs"))
 
 ;; (M6) reads: no credential and no engine data it does not need: the ssh keys, the user-level Claude Code folder, the
-;;      engine's secrets and database, and every agent's Claude config folder (credentials, transcripts). Its own key
-;;      file is read again by the allow after it (the earlier (6)/(7) rules keep every other key unreadable). Subpath
-;;      and regex forms, so case, // and .. variants of a path land on the same canonical path.
+;;      engine's secrets and database, the engine's data folder (its operator and core tokens, engine.db) except its
+;;      mediator/ folder (the mediator reads only its token there: an lstat of the folder and the token file), and every
+;;      agent's Claude config folder (credentials, transcripts). Its own key file and the mediator/ folder are read again
+;;      by the allows after it (the earlier (6)/(7) rules keep every other key unreadable). Subpath and regex forms, so
+;;      case, // and .. variants of a path land on the same canonical path.
 (deny file-read*
   (subpath "@HOME@/.ssh")
   (subpath "@HOME@/.claude")
   (subpath "@HOME@/Library/Application Support/bubek/secrets")
+  (subpath "@HOME@/Library/Application Support/bubek/engine")
   (regex #"^@HOME@/Library/Application Support/bubek/store\.db")
   (regex #"^@ROOT@/agents/[^/]+/\.claude-config(/|$)"))
 (allow file-read* (literal "@ROOT@/agents/@SELF@/.claude-config/agent-api-key"))
+(allow file-read* (subpath "@HOME@/Library/Application Support/bubek/engine/mediator"))
 `
 
 export const KC_V7_MEDIATOR_TEMPLATE = KC_V7_TEMPLATE + KC_V7_MEDIATOR_BLOCK

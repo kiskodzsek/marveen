@@ -47,7 +47,7 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   'kc-v7-juro': { template: KC_V7_JURO_TEMPLATE, sha256: '055725b5e5c3ea6ffae6e5fc268feb0273e7ca410b8b349deb26cdbcbef9334f', onlyFor: 'juro' },
   // kc-v7 + block (M): the BubekAI mediator, a LaunchAgent that is no agent (card e87fea66). Network only to 3420, 8470
   // and 47812 on localhost, only the bundled node runs, no write outside its own run and logs folders.
-  'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: 'ca56e48976b5aaaeb6565e39ca35bf627c2afa9cf4b0b2552f19611011f16f70', onlyFor: 'bubek-mediator' },
+  'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f', onlyFor: 'bubek-mediator' },
 })
 
 // Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its

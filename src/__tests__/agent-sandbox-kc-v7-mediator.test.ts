@@ -5,8 +5,9 @@
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, constants as fsc, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, constants as fsc, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { connect as netConnect } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { SANDBOX_PROFILES, renderSandboxProfile } from '../web/agent-sandbox.js'
@@ -20,13 +21,15 @@ const FIXED = { root: '/Users/klodel/marveen', home: '/Users/klodel' }
 const RULES = [
   '(deny network-outbound (remote ip "*:*"))\n(deny network-outbound (remote unix-socket))\n' +
     '(allow network-outbound\n  (remote ip "localhost:3420")\n  (remote ip "localhost:8470")\n  (remote ip "localhost:47812"))',
-  '(deny process-exec*)\n(allow process-exec* (subpath "@HOME@/Library/Application Support/bubek/runtime"))',
+  '(deny process-exec*)\n(allow process-exec* (regex #"^@HOME@/Library/Application Support/bubek/runtime/node-[^/]+/bin/node$"))',
   '(deny file-write*)\n(allow file-write*\n  (subpath "@ROOT@/agents/@SELF@/run")\n  (subpath "@ROOT@/agents/@SELF@/logs")\n  (literal "/dev/null"))',
   '(deny signal (target others))',
   '(deny file-map-executable\n  (subpath "@ROOT@/agents/@SELF@/run")\n  (subpath "@ROOT@/agents/@SELF@/logs"))',
   '(deny file-read*\n  (subpath "@HOME@/.ssh")\n  (subpath "@HOME@/.claude")\n  (subpath "@HOME@/Library/Application Support/bubek/secrets")\n' +
+    '  (subpath "@HOME@/Library/Application Support/bubek/engine")\n' +
     '  (regex #"^@HOME@/Library/Application Support/bubek/store\\.db")\n  (regex #"^@ROOT@/agents/[^/]+/\\.claude-config(/|$)"))\n' +
-    '(allow file-read* (literal "@ROOT@/agents/@SELF@/.claude-config/agent-api-key"))',
+    '(allow file-read* (literal "@ROOT@/agents/@SELF@/.claude-config/agent-api-key"))\n' +
+    '(allow file-read* (subpath "@HOME@/Library/Application Support/bubek/engine/mediator"))',
 ].join('\n\n')
 
 describe('kc-v7-mediator: the text', () => {
@@ -35,7 +38,7 @@ describe('kc-v7-mediator: the text', () => {
     const p = SANDBOX_PROFILES['kc-v7-mediator']!
     expect(p.template).toBe(KC_V7_MEDIATOR_TEMPLATE)
     expect(p.sha256).toBe(sha(KC_V7_MEDIATOR_TEMPLATE))
-    expect(p.sha256).toBe('ca56e48976b5aaaeb6565e39ca35bf627c2afa9cf4b0b2552f19611011f16f70')
+    expect(p.sha256).toBe('9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f')
     expect(p.onlyFor).toBe('bubek-mediator')
     for (const self of ['kernel', 'juro', 'bubek-mediatorx']) {
       expect(() => renderSandboxProfile('kc-v7-mediator', { ...FIXED, self })).toThrow('profile is not for this agent')
@@ -43,14 +46,15 @@ describe('kc-v7-mediator: the text', () => {
   })
   it('block (M) holds exactly these rules; the four allows are the only ones', () => {
     expect(strip(KC_V7_MEDIATOR_BLOCK).trim()).toBe(RULES)
-    expect(strip(KC_V7_MEDIATOR_BLOCK).match(/\(allow/g)).toHaveLength(4)
+    expect(strip(KC_V7_MEDIATOR_BLOCK).match(/\(allow/g)).toHaveLength(5)
   })
   it('renders with block (M) after kc-v7 and the LaunchAgents/opt-in block last (no later rule can reopen it)', () => {
     const out = renderSandboxProfile('kc-v7-mediator', { ...FIXED, self: 'bubek-mediator' })
     const fill = (t: string) => t.split('@ROOT@').join(FIXED.root).split('@SELF@').join('bubek-mediator').split('@HOME@').join(FIXED.home)
     expect(out.endsWith(fill(KC_V7_MEDIATOR_BLOCK) + fill(KC_LAUNCHAGENTS_BLOCK))).toBe(true)
     expect(out).toContain('(subpath "/Users/klodel/marveen/agents/bubek-mediator/run")')
-    expect(out).toContain('(subpath "/Users/klodel/Library/Application Support/bubek/runtime")')
+    expect(out).toContain('(regex #"^/Users/klodel/Library/Application Support/bubek/runtime/node-[^/]+/bin/node$")')
+    expect(out).toContain('(allow file-read* (subpath "/Users/klodel/Library/Application Support/bubek/engine/mediator"))')
   })
 })
 
@@ -124,9 +128,15 @@ tryw('read engine database, .. variant', RD(H + '/Library/Application Support/bu
 tryw('hard link engine database into run', () => fs.linkSync(H + '/Library/Application Support/bubek/store.db', R + '/agents/bubek-mediator/run/db'))
 tryw('read another agent credentials', RD(R + '/agents/other/.claude-config/.credentials.json'))
 tryw('read own config folder besides the key', RD(R + '/agents/bubek-mediator/.claude-config/.credentials.json'))
+tryw('read engine operator token', RD(H + '/Library/Application Support/bubek/engine/operator-token'))
+tryw('read engine core token', RD(H + '/Library/Application Support/bubek/engine/core-token'))
+tryw('read engine data database', RD(H + '/Library/Application Support/bubek/engine/engine.db'))
+tryw('list engine data folder', () => fs.readdirSync(H + '/Library/Application Support/bubek/engine'))
+tryw('allowed lstat mediator folder', () => fs.lstatSync(H + '/Library/Application Support/bubek/engine/mediator'))
 // refused programs and network
 tryw('exec /bin/sh', () => { const r = cp.spawnSync('/bin/sh', ['-c', 'true']); if (r.error) throw r.error })
 tryw('exec /usr/bin/true', () => { const r = cp.spawnSync('/usr/bin/true'); if (r.error) throw r.error })
+tryw('exec another runtime program', () => { const r = cp.spawnSync(H + '/Library/Application Support/bubek/runtime/claude-test/bin/claude'); if (r.error) throw r.error })
 const conn = (k, opts) => new Promise((done) => {
   const s = net.connect(opts)
   const fin = (v) => { res[k] = v; s.destroy(); done() }
@@ -181,6 +191,10 @@ describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled n
       const runtimeNode = join(H, 'Library', 'Application Support', 'bubek', 'runtime', 'node-test', 'bin', 'node')
       mk(runtimeNode)
       copyFileSync(node!, runtimeNode, fsc.COPYFILE_FICLONE)
+      const otherProgram = join(H, 'Library', 'Application Support', 'bubek', 'runtime', 'claude-test', 'bin', 'claude')
+      mk(otherProgram)
+      copyFileSync('/usr/bin/true', otherProgram)
+      chmodSync(otherProgram, 0o755)
       const seeded: Record<string, string> = {
         [join(H, '.claude', 'shell-snapshots', 'snapshot-zsh-1-a.sh')]: 'snapshot\n',
         [join(H, 'Library', 'Application Support', 'bubek', 'engine', 'mediator', 'mediator-token')]: 'token\n',
@@ -197,6 +211,9 @@ describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled n
         [join(H, 'Library', 'Application Support', 'bubek', 'secrets', 's')]: 'secret\n',
         [join(H, 'Library', 'Application Support', 'bubek', 'store.db')]: 'db\n',
         [join(H, 'Library', 'Application Support', 'bubek', 'store.db-wal')]: 'wal\n',
+        [join(H, 'Library', 'Application Support', 'bubek', 'engine', 'operator-token')]: 'op\n',
+        [join(H, 'Library', 'Application Support', 'bubek', 'engine', 'core-token')]: 'core\n',
+        [join(H, 'Library', 'Application Support', 'bubek', 'engine', 'engine.db')]: 'edb\n',
         [join(R, 'agents', 'other', '.claude-config', '.credentials.json')]: '{"o":1}\n',
         [join(R, 'agents', 'bubek-mediator', '.claude-config', '.credentials.json')]: '{"m":1}\n',
       }
@@ -217,14 +234,14 @@ describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled n
       expect(line, `the probe did not run under the profile: rc=${r.status} ${r.stderr.slice(0, 300)}`).not.toBe('')
       const res = JSON.parse(line) as Record<string, string>
       const refused = Object.keys(res).filter((k) => !k.startsWith('allowed '))
-      expect(refused.length).toBe(50)
+      expect(refused.length).toBe(55)
       for (const k of refused) {
         const want = k.startsWith('dlopen ') ? ['ERR_DLOPEN_FAILED'] : ['EPERM', 'EACCES']
         expect([k, want.includes(res[k]!)]).toEqual([k, true])
       }
       expect(dummy.exitCode, 'the dummy of another process group is alive').toBe(null)
       expect(existsSync(join(R, 'agents', 'bubek-mediator', 'run', 'db'))).toBe(false)
-      for (const k of ['allowed run file', 'allowed log append', 'allowed /dev/null', 'allowed read token', 'allowed read own key', 'allowed read config', 'allowed node child', 'allowed listen socket', 'allowed dlopen code tree addon', 'allowed kill own child']) {
+      for (const k of ['allowed run file', 'allowed log append', 'allowed /dev/null', 'allowed read token', 'allowed read own key', 'allowed read config', 'allowed lstat mediator folder', 'allowed node child', 'allowed listen socket', 'allowed dlopen code tree addon', 'allowed kill own child']) {
         expect([k, res[k]]).toEqual([k, 'ok'])
       }
       // the three allowed ports are not refused by the profile: connected, or nothing listens there
@@ -247,4 +264,53 @@ describe.skipIf(node === null)('kc-v7-mediator live (sandbox-exec, the bundled n
       rmSync(outside, { force: true })
     }
   })
+})
+
+// Its own unix socket (Dave 72250): the mediator listens under run/ and the engine connects from outside the profile.
+// The listener runs under the profile, the test connects from outside it (the profile refuses every outbound unix
+// socket of the mediator itself, so the connecting side cannot be inside).
+const ACCEPT_PROBE = String.raw`
+const net = require('node:net')
+const [SOCK] = process.argv.slice(2)
+let res = 'timeout'
+const srv = net.createServer((c) => { c.end('hello'); res = 'ok'; srv.close() })
+srv.on('error', (e) => { res = e.code || String(e); srv.close() })
+srv.on('close', () => { process.stdout.write('RESULT ' + res + '\n') })
+srv.listen(SOCK)
+setTimeout(() => srv.close(), 8000)
+`
+describe.skipIf(node === null)('kc-v7-mediator live: accepts a connection on its own socket', () => {
+  it('a client outside the profile connects to run/mediator.sock and reads the reply', async () => {
+    const tmp = realpathSync(mkdtempSync('/tmp/sbxmedacc-'))
+    try {
+      const runtimeNode = join(tmp, 'Library', 'Application Support', 'bubek', 'runtime', 'node-test', 'bin', 'node')
+      mkdirSync(dirname(runtimeNode), { recursive: true })
+      copyFileSync(node!, runtimeNode, fsc.COPYFILE_FICLONE)
+      const run = join(tmp, 'agents', 'bubek-mediator', 'run')
+      mkdirSync(run, { recursive: true })
+      const sock = join(run, 'mediator.sock')
+      const probe = join(tmp, 'accept.cjs')
+      writeFileSync(probe, ACCEPT_PROBE)
+      const text = renderSandboxProfile('kc-v7-mediator', { root: tmp, home: tmp, self: 'bubek-mediator' })
+      const child = spawn('/usr/bin/sandbox-exec', ['-p', text, runtimeNode, probe, sock], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let out = ''
+      child.stdout.on('data', (d) => { out += d })
+      const exited = new Promise<void>((done) => child.on('close', () => done()))
+      const deadline = Date.now() + 5000
+      while (!existsSync(sock) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+      expect(existsSync(sock), 'the listener under the profile created its socket').toBe(true)
+      const reply = await new Promise<string>((done) => {
+        const c = netConnect({ path: sock })
+        let got = ''
+        c.on('data', (d) => { got += d })
+        c.on('end', () => done(got))
+        c.on('error', (e) => done('error ' + ((e as NodeJS.ErrnoException).code ?? String(e))))
+      })
+      await exited
+      expect(reply).toBe('hello')
+      expect(out.trim()).toBe('RESULT ok')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  }, 20_000)
 })
