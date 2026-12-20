@@ -1,0 +1,107 @@
+// Card e87fea66: the BubekAI mediator's LaunchAgent plist (label local.bubek.mediator). One writer, one checker:
+// renderMediatorPlist makes the only accepted form, and checkMediatorPlist accepts a text only when re-rendering it
+// from its three variable parts (the bundled node, the engine run tree, the config) gives the same bytes. So the
+// checker never has to parse a plist: anything else (another profile text, a missing sandbox-exec, an extra key or
+// environment variable, another working folder) is a mismatch.
+// The program runs as `/usr/bin/sandbox-exec -p <kc-v7-mediator rendered for this host> <node> ... mediator.ts`, so
+// the profile holds from the first instruction of the mediator (security review of the plan: the profile is required).
+// Environment: PATH and HOME only. The plist's hash is pinned in the self-pace gate when a run tree that holds the
+// mediator is released (the run tree is part of the text), as for the engine plist.
+import { renderSandboxProfile } from './agent-sandbox.js'
+
+export const MEDIATOR_LABEL = 'local.bubek.mediator'
+export const MEDIATOR_HOLDER = 'bubek-mediator'
+export const MEDIATOR_PROFILE = 'kc-v7-mediator'
+export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+
+export type MediatorPlistInput = { root: string; home: string; node: string; codeTree: string; config: string }
+
+const SAFE_PATH = /^\/[A-Za-z0-9_./ -]+$/
+
+function xml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+// The three variable parts, each by a strict shape for this host's layout (no '..', no other folder).
+export function mediatorInputProblem(v: MediatorPlistInput): string | null {
+  const support = `${v.home}/Library/Application Support/bubek`
+  for (const [k, x] of [['root', v.root], ['home', v.home], ['node', v.node], ['codeTree', v.codeTree], ['config', v.config]] as const) {
+    if (typeof x !== 'string' || !SAFE_PATH.test(x) || x.split('/').includes('..') || x.includes('//')) return `unsafe ${k}`
+  }
+  const nodeRx = /^node-[0-9]+\.[0-9]+\.[0-9]+-darwin-(arm64|x64)$/
+  const parts = v.node.startsWith(`${support}/runtime/`) ? v.node.slice(`${support}/runtime/`.length).split('/') : []
+  if (parts.length !== 3 || !nodeRx.test(parts[0]!) || parts[1] !== 'bin' || parts[2] !== 'node') return 'node is not the bundled runtime'
+  if (!/^engine-run-[0-9a-f]{8,40}$/.test(v.codeTree.slice(`${v.home}/bubekai-poc/`.length)) || !v.codeTree.startsWith(`${v.home}/bubekai-poc/`)) return 'code tree is not an engine run tree'
+  if (v.config !== `${support}/mediator-config.json`) return 'config is not the mediator config'
+  return null
+}
+
+export function renderMediatorPlist(v: MediatorPlistInput): string {
+  const problem = mediatorInputProblem(v)
+  if (problem !== null) throw new Error(`mediator plist: ${problem}`)
+  const profile = renderSandboxProfile(MEDIATOR_PROFILE, { root: v.root, home: v.home, self: MEDIATOR_HOLDER })
+  const dir = `${v.root}/agents/${MEDIATOR_HOLDER}`
+  const s = (x: string) => `<string>${xml(x)}</string>`
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '  <key>Label</key>',
+    `  ${s(MEDIATOR_LABEL)}`,
+    '  <key>ProgramArguments</key>',
+    '  <array>',
+    `    ${s(SANDBOX_EXEC)}`,
+    `    ${s('-p')}`,
+    `    ${s(profile)}`,
+    `    ${s(v.node)}`,
+    `    ${s('--disable-warning=ExperimentalWarning')}`,
+    `    ${s('--disallow-code-generation-from-strings')}`,
+    `    ${s(`${v.codeTree}/ops/mediator/mediator.ts`)}`,
+    `    ${s('--config')}`,
+    `    ${s(v.config)}`,
+    '  </array>',
+    '  <key>WorkingDirectory</key>',
+    `  ${s(dir)}`,
+    '  <key>EnvironmentVariables</key>',
+    '  <dict>',
+    '    <key>HOME</key>',
+    `    ${s(v.home)}`,
+    '    <key>PATH</key>',
+    `    ${s('/usr/bin:/bin')}`,
+    '  </dict>',
+    '  <key>RunAtLoad</key>',
+    '  <true/>',
+    '  <key>KeepAlive</key>',
+    '  <true/>',
+    '  <key>Umask</key>',
+    '  <integer>63</integer>',
+    '  <key>StandardOutPath</key>',
+    `  ${s(`${dir}/logs/mediator.log`)}`,
+    '  <key>StandardErrorPath</key>',
+    `  ${s(`${dir}/logs/mediator.log`)}`,
+    '</dict>',
+    '</plist>',
+    '',
+  ].join('\n')
+}
+
+// Accepts the text only if it is exactly the render of its own variable parts for this root and home.
+export function checkMediatorPlist(text: string, env: { root: string; home: string }): { ok: true; input: MediatorPlistInput } | { ok: false; reason: string } {
+  if (typeof text !== 'string' || text.length > 256 * 1024) return { ok: false, reason: 'not a plist text' }
+  const strings = [...text.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]!)
+  // Label, sandbox-exec, -p, profile, node, two flags, entry, --config, config, ...
+  if (strings.length < 10) return { ok: false, reason: 'shape' }
+  const entry = strings[7]!
+  const suffix = '/ops/mediator/mediator.ts'
+  if (!entry.endsWith(suffix)) return { ok: false, reason: 'entry' }
+  const input: MediatorPlistInput = { root: env.root, home: env.home, node: strings[4]!, codeTree: entry.slice(0, -suffix.length), config: strings[9]! }
+  if (mediatorInputProblem(input) !== null) return { ok: false, reason: 'input' }
+  let expected: string
+  try {
+    expected = renderMediatorPlist(input)
+  } catch {
+    return { ok: false, reason: 'render' }
+  }
+  return expected === text ? { ok: true, input } : { ok: false, reason: 'mismatch' }
+}
