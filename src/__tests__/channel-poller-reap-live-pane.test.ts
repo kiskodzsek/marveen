@@ -31,8 +31,13 @@ const kids: number[] = []
 
 // A long-lived process that matches BOTH candidate sources: bot.pid (written
 // below) and the env-var scan (TELEGRAM_STATE_DIR in its environment).
+// A node process, not /bin/sleep: since card 21c1ad5e a bot.pid pid counts only
+// when `ps axeww` shows this state dir in its environment, and macOS ps does not
+// show the environment of an Apple platform binary such as /bin/sleep (measured:
+// env-visible=no for sleep, yes for node). With sleep the candidate would be
+// dropped before the pane and server guards this file measures.
 function victim(): number {
-  const p = spawn('/bin/sleep', ['300'], {
+  const p = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], {
     detached: true,
     stdio: 'ignore',
     env: { ...process.env, TELEGRAM_STATE_DIR: chanDir },

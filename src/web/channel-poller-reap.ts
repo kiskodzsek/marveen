@@ -89,14 +89,45 @@ export function parsePollerPidsFromPs(
   return out
 }
 
-function listPollerPidsByStateDir(envVar: string, chanDir: string): number[] {
+// One `ps axeww` snapshot; null when the scan fails (callers treat that as "nothing confirmed").
+function psEnvScan(chanDir: string): string | null {
   try {
-    const out = execSync(PS_ENV_SCAN_CMD, { timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024 })
-    return parsePollerPidsFromPs(out, envVar, chanDir)
+    return execSync(PS_ENV_SCAN_CMD, { timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024 })
   } catch (err) {
     logger.warn({ err, chanDir }, 'channel-poller-reap: ps scan failed')
-    return []
+    return null
   }
+}
+
+function listPollerPidsByStateDir(envVar: string, chanDir: string): number[] {
+  const out = psEnvScan(chanDir)
+  return out === null ? [] : parsePollerPidsFromPs(out, envVar, chanDir)
+}
+
+// BOT.PID IS AGENT-WRITABLE (card 21c1ad5e, P0). bot.pid lives in the agent's own channel folder
+// (<agent>/.claude/channels/<provider>/), and the sandbox profiles deliberately leave that folder writable because the
+// channel plugin writes it. The dashboard reads it unsandboxed at every agent start, and the pid it names is exempt
+// from the runtime filter in selectReapablePollers. So without this check an agent could write ANY pid of the user's
+// there -- the dashboard, a guard, another agent's MCP server or poller -- and the next restart would SIGTERM/SIGKILL
+// it. A runtime check alone does not close that (the dashboard and the guards are node too).
+// The deciding condition: the process's own environment carries <envVar>=<chanDir> as an exact token (the value
+// followed by an ASCII space, a tab or the end of the row, so a longer path that merely starts with chanDir does not
+// count, and no control or Unicode space character acts as a field boundary: ps eww separates fields with spaces). An
+// agent can only set that on processes it starts itself, which it can already stop. A pid that does not carry it is
+// dropped (logged), and a failed ps scan confirms nothing (fail-safe: an un-reaped orphan costs one 409-racing sweep).
+// Exported for testability -- no ps, no fs.
+export function confirmBotPid(botPid: number | null, psOutput: string | null, envVar: string, chanDir: string): number | null {
+  // Only a safe integer above 1 (0 would be process.kill's own process group, a float pid could equal another row's
+  // number), and the row's pid must be that number's exact text ("0123" is not 123).
+  if (botPid === null || psOutput === null || !Number.isSafeInteger(botPid) || botPid <= 1) return null
+  const needle = `${envVar}=${chanDir}`
+  for (const line of psOutput.split('\n')) {
+    const m = line.match(/^[ \t]*(\d+)[ \t]/)
+    if (!m || m[1] !== String(botPid)) continue
+    const fields = line.split(/[ \t]+/)
+    return fields.includes(needle) ? botPid : null
+  }
+  return null
 }
 
 function readBotPid(chanDir: string): number | null {
@@ -274,7 +305,10 @@ export function collectPollerEvidence(
 //                     inherited the env var is not. Applied to ENV-SCAN
 //                     candidates only: bot.pid is written by the plugin itself,
 //                     so a poller shipped as a compiled binary is still reaped
-//                     through that path. The gap this leaves is narrow and
+//                     through that path. The agent can write bot.pid too, so a
+//                     bot.pid pid reaches this point only after confirmBotPid
+//                     found this channel's state dir in its own environment
+//                     (card 21c1ad5e). The gap this leaves is narrow and
 //                     named: a NON-JS orphan whose pid is no longer in bot.pid.
 //
 // The pollers themselves are descendants of the pane and are still reaped --
@@ -343,8 +377,14 @@ export function reapChannelOrphans(
   const chanDir = channelStateDir(provider, agentDirPath)
   const envVar = STATE_ENV_VAR[provider]
 
-  const fromBotPid = readBotPid(chanDir)
-  const fromEnvScan = listPollerPidsByStateDir(envVar, chanDir)
+  const psOut = psEnvScan(chanDir)
+  const botPidRaw = readBotPid(chanDir)
+  const fromBotPid = confirmBotPid(botPidRaw, psOut, envVar, chanDir)
+  if (botPidRaw !== null && fromBotPid === null) {
+    logger.warn({ provider, chanDir, botPid: botPidRaw },
+      'channel-poller-reap: bot.pid names a process without this channel state dir in its environment, not a candidate')
+  }
+  const fromEnvScan = psOut === null ? [] : parsePollerPidsFromPs(psOut, envVar, chanDir)
 
   // Deduplicate while preserving order so the bot.pid path is logged first.
   const candidates: number[] = []
