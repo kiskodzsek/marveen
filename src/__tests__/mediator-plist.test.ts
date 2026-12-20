@@ -70,5 +70,8 @@ describe('mediator plist', () => {
     expect(mediatorInputProblem({ ...V, node: `${SUP}/runtime/node-22.23.5-darwin-arm64/bin/nodex` })).not.toBeNull()
     expect(mediatorInputProblem({ ...V, codeTree: `${HOME}/bubekai-poc/engine-run-XYZ` })).not.toBeNull()
     expect(() => renderMediatorPlist({ ...V, config: '/tmp/c.json' })).toThrow('config is not the mediator config')
+    // '..' anywhere, also where no later shape check would catch it (the root is only joined, never matched)
+    expect(() => renderMediatorPlist({ ...V, root: '/Users/klodel/x/../marveen' })).toThrow(/^mediator plist: unsafe root$/)
+    expect(() => renderMediatorPlist({ ...V, root: '/Users/klodel//marveen' })).toThrow(/^mediator plist: unsafe root$/)
   })
 })
