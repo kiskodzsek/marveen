@@ -12,6 +12,7 @@
 //       a config state;
 //   (f) a live service key of a name that left the list is revoked by the next start pass; an agent's key is not.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { Readable } from 'node:stream'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -199,9 +200,8 @@ describe('(e) the name is no agent', () => {
         end: (d?: string) => { out = d ?? '' },
       } as unknown as http.ServerResponse
       const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
-      const req = Object.assign((async function* () { for (const c of chunks) yield c })(), {
+      const req = Object.assign(Readable.from(chunks), {
         headers: { 'content-type': 'application/json' }, method, url: path,
-        on: () => req,
       }) as unknown as http.IncomingMessage
       const handled = await tryHandleAgents({ req, res, path, method, url: new URL(`http://localhost:3420${path}`) }, '/nonexistent')
       return { handled, status, out }
@@ -219,6 +219,11 @@ describe('(e) the name is no agent', () => {
         expect([m, p, r.handled, r.status, r.out], `${m} ${p}`).toEqual([m, p, true, 404, JSON.stringify({ error: 'Agent not found' })])
       }
       expect(existsSync(dir)).toBe(true)
+      // the create route: the name is reserved, in any case, before the model check (an invalid model would answer 400)
+      for (const n of [SVC, 'Bubek-Mediator']) {
+        const r = await call('POST', '/api/agents', { name: n, description: 'x', model: 'not a model id' })
+        expect([n, r.handled, r.status, r.out]).toEqual([n, true, 409, JSON.stringify({ error: 'Name is reserved for a service key holder' })])
+      }
     } finally {
       if (!hadDir) rmSync(dir, { recursive: true, force: true })
       if (made) rmSync(AGENTS_BASE_DIR, { recursive: true, force: true })

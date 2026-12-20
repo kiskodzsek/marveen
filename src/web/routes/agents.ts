@@ -1069,6 +1069,9 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     const profileId = (rawProfile || 'default').trim() || 'default'
 
     if (!name) { json(res, { error: 'Name is required' }, 400); return true }
+    // Card e87fea66: a service key holder's name is reserved, folder or not (service-keys.ts); refused before the model
+    // check and the CLI probe, so nothing runs for it.
+    if (isServiceKeyAgent(name)) { json(res, { error: 'Name is reserved for a service key holder' }, 409); return true }
     // SECSZIVEK1007: the model id is checked BEFORE anything is created;
     // writeAgentModel used to be the first check, after scaffoldAgentDir, and a
     // malformed id left a half-created agent dir behind.
@@ -1082,8 +1085,6 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     // below never sees it: without this, a sub-agent named like the main one
     // is created and shares its id in messages, kanban and memories.
     if (name === MAIN_AGENT_ID) { json(res, { error: 'Name is reserved for the main agent' }, 409); return true }
-    // Card e87fea66: a service key holder's name is reserved too, folder or not (service-keys.ts).
-    if (isServiceKeyAgent(name)) { json(res, { error: 'Name is reserved for a service key holder' }, 409); return true }
     if (existsSync(agentDir(name))) { json(res, { error: 'Agent already exists' }, 409); return true }
 
     scaffoldAgentDir(name)
