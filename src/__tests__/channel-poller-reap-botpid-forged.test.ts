@@ -67,6 +67,12 @@ describe('confirmBotPid (pure)', () => {
     expect(confirmBotPid(1, row(1, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // launchd
     expect(confirmBotPid(70.5, row(70, `${V}=/a/chan`), V, '/a/chan')).toBe(null) // not an integer
     expect(confirmBotPid(null, row(70, `${V}=/a/chan`), V, '/a/chan')).toBe(null)
+    // only an ASCII space or a tab ends the token: a control or Unicode space character after it is part of it
+    for (const c of ['\u00a0', '\u3000', '\u2028', '\ufeff', '\r', '\v', '\f']) {
+      expect(confirmBotPid(70, row(70, `${V}=/a/chan${c}X`), V, '/a/chan')).toBe(null)
+      expect(confirmBotPid(70, `70 ?? S 0:00 node x ${V}=/a/chan${c}`, V, '/a/chan')).toBe(null)
+    }
+    expect(confirmBotPid(70, `70 ?? S 0:00 node x\t${V}=/a/chan\tPATH=/usr/bin`, V, '/a/chan')).toBe(70) // tab separates
   })
 })
 

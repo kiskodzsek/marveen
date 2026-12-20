@@ -111,7 +111,8 @@ function listPollerPidsByStateDir(envVar: string, chanDir: string): number[] {
 // there -- the dashboard, a guard, another agent's MCP server or poller -- and the next restart would SIGTERM/SIGKILL
 // it. A runtime check alone does not close that (the dashboard and the guards are node too).
 // The deciding condition: the process's own environment carries <envVar>=<chanDir> as an exact token (the value
-// followed by whitespace or the end of the row, so a longer path that merely starts with chanDir does not count). An
+// followed by an ASCII space, a tab or the end of the row, so a longer path that merely starts with chanDir does not
+// count, and no control or Unicode space character acts as a field boundary: ps eww separates fields with spaces). An
 // agent can only set that on processes it starts itself, which it can already stop. A pid that does not carry it is
 // dropped (logged), and a failed ps scan confirms nothing (fail-safe: an un-reaped orphan costs one 409-racing sweep).
 // Exported for testability -- no ps, no fs.
@@ -121,9 +122,9 @@ export function confirmBotPid(botPid: number | null, psOutput: string | null, en
   if (botPid === null || psOutput === null || !Number.isSafeInteger(botPid) || botPid <= 1) return null
   const needle = `${envVar}=${chanDir}`
   for (const line of psOutput.split('\n')) {
-    const m = line.match(/^\s*(\d+)\s/)
+    const m = line.match(/^[ \t]*(\d+)[ \t]/)
     if (!m || m[1] !== String(botPid)) continue
-    const fields = line.split(/\s+/)
+    const fields = line.split(/[ \t]+/)
     return fields.includes(needle) ? botPid : null
   }
   return null
