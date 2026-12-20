@@ -47,7 +47,7 @@ import { provisionMemoryBoundaryDir } from './memory-boundary.js'
 import { renameSharedCredentialsIfSafe } from './claude-credentials-guard.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { readRegularFileSync, CLAUDE_JSON_MAX_BYTES } from './safe-read.js'
-import { decideAgentSandbox, sandboxLaunchPrefix, recordSandboxStart, DEFAULT_SANDBOX_PATHS } from './agent-sandbox.js'
+import { decideAgentSandbox, sandboxLaunchPrefix, recordSandboxStart, DEFAULT_SANDBOX_PATHS, needsOwnClaudeState, OWN_CLAUDE_STATE_ENTRIES, OWN_CLAUDE_STATE_FOLDERS } from './agent-sandbox.js'
 import { resolveOwnClaudeJsonPath, takeClaudeJsonSnapshot, restoreClaudeJsonAfterStop, waitForPidExit, describeShape, type ClaudeJsonSnapshot } from './claude-json-guard.js'
 import { paneOneLine } from './pane-text.js'
 import { withSessionSendLock, tryAcquireSessionSendLane, type SendLockMode } from './session-send-lock.js'
@@ -520,8 +520,11 @@ export function ensureIsolatedChannelConfigDir(
   // AGENTEXTRACH1006: co-listen plugins that must stay enabled next to the
   // primary one (the same re-enable the main agent's extras get).
   extraPluginIds: string[] = [],
+  // Card cd62fff1: true under a write-allowlist profile (needsOwnClaudeState): Claude Code's state entries are the
+  // agent's own folders, not symlinks into the shared ~/.claude.
+  ownClaudeState = false,
 ): string | null {
-  return provisionIsolatedConfigDir(join(agentDir(name), '.claude-config'), agentDir(name), providerType, name, extraPluginIds)
+  return provisionIsolatedConfigDir(join(agentDir(name), '.claude-config'), agentDir(name), providerType, name, extraPluginIds, ownClaudeState)
 }
 
 // The main channels agent (started by scripts/channels.sh, cwd = PROJECT_ROOT)
@@ -957,12 +960,27 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+// Card cd62fff1: the agent's own copy of a Claude Code state entry, by name, whether or not ~/.claude has it now. A
+// symlink in its place (dangling or not) is removed, never its target; a folder entry is made as an empty 0700 folder,
+// a file entry is left for Claude Code to write. An own entry already there is kept as it is.
+function ensureOwnStateEntry(own: string, folder: boolean, name: string): void {
+  try {
+    const st = lstatSync(own, { throwIfNoEntry: false })
+    if (st !== undefined && !st.isSymbolicLink()) return
+    if (st !== undefined) unlinkSync(own)
+    if (folder) mkdirSync(own, { mode: 0o700 })
+  } catch (err) {
+    logger.warn({ err, own, name }, 'isolated-config: own state entry failed')
+  }
+}
+
 function provisionIsolatedConfigDir(
   cfg: string,
   cwd: string,
   providerType: ChannelProviderType | null,
   name: string,
   extraPluginIds: string[] = [],
+  ownClaudeState = false,
 ): string | null {
   try {
     const realClaude = join(homedir(), '.claude')
@@ -990,6 +1008,7 @@ function provisionIsolatedConfigDir(
         }
         continue
       }
+      if (ownClaudeState && OWN_CLAUDE_STATE_ENTRIES.has(entry)) continue // handled by name below
       const link = join(cfg, entry)
       let needsLink = true
       try {
@@ -1000,6 +1019,10 @@ function provisionIsolatedConfigDir(
         try { symlinkSync(join(realClaude, entry), link) }
         catch (err) { logger.warn({ err, entry, name }, 'isolated-config: symlink failed') }
       }
+    }
+
+    if (ownClaudeState) {
+      for (const entry of OWN_CLAUDE_STATE_ENTRIES) ensureOwnStateEntry(join(cfg, entry), OWN_CLAUDE_STATE_FOLDERS.has(entry), name)
     }
 
     // 2. Own settings.json: copy the shared one (keeps hooks etc.) but force
@@ -2476,7 +2499,7 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean; b
         // of the dir -- and on Linux the provisioner deliberately never
         // touches .credentials.json, see ISOLATED_CONFIG_SKIP), so the
         // isolation gate must NOT be hasFleetOauthToken() here.
-        const isolated = ensureIsolatedChannelConfigDir(name, hasChannel ? agentProvider : null, extraLaunch.pluginIds)
+        const isolated = ensureIsolatedChannelConfigDir(name, hasChannel ? agentProvider : null, extraLaunch.pluginIds, needsOwnClaudeState(sandbox))
         if (isolated) {
           claudeConfigDir = isolated
           // Linux keeps the credential as a file, so its absence is reliably
@@ -2498,7 +2521,7 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean; b
       } else if (ownTokenFile) {
         // 2fb86ef2: isolated exactly like the fleet branch below; only the token
         // source differs, so the fleet token's presence is irrelevant here.
-        const isolated = ensureIsolatedChannelConfigDir(name, hasChannel ? agentProvider : null, extraLaunch.pluginIds)
+        const isolated = ensureIsolatedChannelConfigDir(name, hasChannel ? agentProvider : null, extraLaunch.pluginIds, needsOwnClaudeState(sandbox))
         if (isolated) {
           claudeConfigDir = isolated
           oauthTokenEnv = ownOauthTokenExport(ownTokenFile)
@@ -2510,7 +2533,7 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean; b
         // A channel-less agent provisions with a null provider so its isolated
         // settings.json disables EVERY channel plugin -- it has no bot token,
         // so a loaded plugin could only fight the fleet over poller slots.
-        const isolated = ensureIsolatedChannelConfigDir(name, hasChannel ? agentProvider : null, extraLaunch.pluginIds)
+        const isolated = ensureIsolatedChannelConfigDir(name, hasChannel ? agentProvider : null, extraLaunch.pluginIds, needsOwnClaudeState(sandbox))
         if (isolated) {
           claudeConfigDir = isolated
           // Read the token at launch via $(cat) so the literal secret never

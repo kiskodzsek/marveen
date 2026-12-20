@@ -13,6 +13,8 @@ import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
 import { KC_V7_TEMPLATE } from './sandbox/kc-v7-template.js'
 import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
 import { KC_V7_MEDIATOR_TEMPLATE } from './sandbox/kc-v7-mediator-template.js'
+import { KC_V9_TEMPLATE } from './sandbox/kc-v9-template.js'
+import { KC_V9_JURO_TEMPLATE } from './sandbox/kc-v9-juro-template.js'
 
 // Card 6aa0a853 (keychain read refused at the OS level), canary step (security review 54105, 54110): an agent can be
 // started under a macOS sandbox profile (sandbox-exec), opted in one by one.
@@ -49,6 +51,11 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // kc-v7 + block (M): the BubekAI mediator, a LaunchAgent that is no agent (card e87fea66). Network only to 3420, 8470
   // and 47812 on localhost, only the bundled node runs, no write outside its own run and logs folders.
   'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f', onlyFor: 'bubek-mediator' },
+  // kc-v7 + blocks (20)-(22) with (21a): the write allowlist (card cd62fff1): no write below the install root or the home folder
+  // except the own folder (minus the files unsandboxed processes read), new git objects, the own branch prefix and the own
+  // worktrees. kc-v9-juro: the same block on kc-v7-juro. Deny only; the LaunchAgents block stays last.
+  'kc-v9': { template: KC_V9_TEMPLATE, sha256: 'a07e22e5716d814fc4143b39618f03b2e61987337c79b10011c3fb3b4d54f70b' },
+  'kc-v9-juro': { template: KC_V9_JURO_TEMPLATE, sha256: 'da3bddffc0e14a51d819592732d2f4d9cf27f5738afc569756819714ed86106b', onlyFor: 'juro' },
 })
 
 // Card d68500ad (security review 72070, HIGH; Klodel 72075): appended last to EVERY rendered profile, whatever its
@@ -73,6 +80,25 @@ export function kcProfileTail(profile: string): string {
 export const SANDBOX_TMP_DIRNAME = '.sbx-tmp'
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+
+// Card cd62fff1 (prerequisite of the write allowlist): under these profiles the agent's isolated Claude Code config
+// folder keeps its OWN copy of every entry Claude Code writes, instead of the symlink into the user-level ~/.claude
+// that the unsandboxed main agent shares (kc-v9 refuses writes there). The rest of the symlinks stay, read only by
+// the profile. Measured 2026-12-20 on kernel's config folder: the targets with fresh writes or Claude Code's write
+// pattern. The npm cache moves to the own temporary folder (npx runs code from it), and git's automatic gc is off (it
+// would rewrite packed-refs and remove objects, both refused).
+export const OWN_CLAUDE_STATE_PROFILES: ReadonlySet<string> = new Set(['kc-v9', 'kc-v9-juro'])
+export const OWN_CLAUDE_STATE_FOLDERS: ReadonlySet<string> = new Set([
+  'shell-snapshots', 'session-env', 'sessions', 'file-history', 'logs', 'cache', 'backups', 'tmp', 'telemetry', 'state',
+  'spares', 'bridge-spawn',
+])
+export const OWN_CLAUDE_STATE_FILES: ReadonlySet<string> = new Set([
+  '.last-cleanup', '.oauth_refresh.lock.owner', '.tmp-check', 'mcp-needs-auth-cache.json',
+])
+export const OWN_CLAUDE_STATE_ENTRIES: ReadonlySet<string> = new Set([...OWN_CLAUDE_STATE_FOLDERS, ...OWN_CLAUDE_STATE_FILES])
+export function needsOwnClaudeState(d: SandboxDecision): boolean {
+  return d.kind === 'on' && OWN_CLAUDE_STATE_PROFILES.has(d.profile)
+}
 export const SANDBOX_OPTIN_MAX_BYTES = 64 * 1024
 
 export interface SandboxPaths {
@@ -262,7 +288,11 @@ export function decideAgentSandbox(
 // single-quoted argument. The assignment stands right before sandbox-exec, so it holds for that command and everything
 // it starts, and nothing else in the launch line.
 export function sandboxLaunchPrefix(d: SandboxDecision, quote: (s: string) => string): string {
-  return d.kind === 'on' ? `TMPDIR=${quote(`${d.tmpDir}/`)} ${SANDBOX_EXEC} -p ${quote(d.text)} ` : ''
+  if (d.kind !== 'on') return ''
+  const own = needsOwnClaudeState(d)
+    ? `npm_config_cache=${quote(`${d.tmpDir}/npm-cache`)} GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 `
+    : ''
+  return `TMPDIR=${quote(`${d.tmpDir}/`)} ${own}${SANDBOX_EXEC} -p ${quote(d.text)} `
 }
 
 // Records the mode of this start (atomic: temp file + rename). A failure is reported to the caller, never thrown.

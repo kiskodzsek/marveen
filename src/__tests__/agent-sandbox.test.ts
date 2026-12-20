@@ -134,7 +134,7 @@ describe('decideAgentSandbox (fail closed, review 54110 M1)', () => {
     expect(decideAgentSandbox('kernel', paths, env())).toEqual({ kind: 'off', downgradedFrom: 'kc-v4', warning: null })
   })
   it('an unknown profile name, the main agent, a remote agent, a non-canonical root: refused', () => {
-    writeOptIn({ kernel: 'kc-v9' })
+    writeOptIn({ kernel: 'kc-v99' }) // kc-v9 exists since card cd62fff1
     expect(decideAgentSandbox('kernel', paths, env())).toMatchObject({ kind: 'refused', reason: 'unknown profile' })
     writeOptIn({ kernel: 'kc-v4' })
     expect(decideAgentSandbox('kernel', paths, env({ isMain: true }))).toMatchObject({ kind: 'refused' })
