@@ -218,6 +218,14 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
     for (const h of fixture!) expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(h)).toBe(false)
     refused(pinned, 'plist-not-released')
   })
+  it('an override that is not an array (a string holding the hash, a Set of it) is refused, never matched (7d180eed r2)', () => {
+    const { releasedPlistSha256: fixture } = gateEnv('override-kind')
+    const h = fixture![0]!
+    for (const bad of [`x${h}y`, h, new Set([h]), { includes: () => true }]) {
+      const env = { ...gateEnv('override-kind'), releasedPlistSha256: bad as unknown as readonly string[] }
+      refused(env, 'plist-not-released')
+    }
+  })
   it('the control: the accepted plist passes the gate (the key itself is the (c) cases)', () => {
     const r = provisionServiceKeys(base(), Date.now(), GATE)
     expect(r.results[0]?.state === 'failed' ? (r.results[0] as { reason: string }).reason : 'passed').not.toMatch(/^(plist-|launchagents-dir|no-plist-check|root-not-canonical)/)
