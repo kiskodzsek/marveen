@@ -21,7 +21,10 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 // 4962fb89: the plist of the run tree engine-run-4b4b1fc0 (prod root /Users/klodel/marveen, bundled node 22.23.5),
 // pinned in the self-pace gate by PR 541; PR 541 left this set empty, so after the dashboard restart of 2026-12-21
 // 02:45 the service keys line said "bubek-mediator failed, reason plist-not-released" (Klodel, card e87fea66).
-export const MEDIATOR_RELEASED_PLIST_SHA256: ReadonlySet<string> = new Set<string>([
+// A frozen array, not a Set (card 7d180eed, security review INFO of the 4962fb89 pin): ReadonlySet is a type only, the
+// Set itself took add() at run time, so code running in the dashboard process could release another plist; a frozen
+// array takes no push, no index write and no length change (TypeError in strict mode).
+export const MEDIATOR_RELEASED_PLIST_SHA256: readonly string[] = Object.freeze([
   '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d',
 ])
 
