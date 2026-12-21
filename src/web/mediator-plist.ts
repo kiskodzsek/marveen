@@ -16,9 +16,14 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
 // Released plists (security review L1): the sha256 of the exact plist bytes of a released run tree. The release gate
 // (service-key-provision.ts) gives the key only to a plist in the accepted form AND in this set, so a valid-looking plist
-// for an unreleased engine-run-<hex> folder gets no key. Empty until the pin PR of a run tree that holds the mediator
-// adds its hash here and to the self-pace gate's LAUNCHD_APPROVED_PLIST_SHA256 (same bytes, same hash): fail closed.
-export const MEDIATOR_RELEASED_PLIST_SHA256: ReadonlySet<string> = new Set<string>([])
+// for an unreleased engine-run-<hex> folder gets no key. The pin PR of a run tree that holds the mediator adds its hash
+// here AND to the self-pace gate's LAUNCHD_APPROVED_PLIST_SHA256 (same bytes, same hash); a test holds the two equal.
+// 4962fb89: the plist of the run tree engine-run-4b4b1fc0 (prod root /Users/klodel/marveen, bundled node 22.23.5),
+// pinned in the self-pace gate by PR 541; PR 541 left this set empty, so after the dashboard restart of 2026-12-21
+// 02:45 the service keys line said "bubek-mediator failed, reason plist-not-released" (Klodel, card e87fea66).
+export const MEDIATOR_RELEASED_PLIST_SHA256: ReadonlySet<string> = new Set<string>([
+  '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d',
+])
 
 export type MediatorPlistInput = { root: string; home: string; node: string; codeTree: string; config: string }
 

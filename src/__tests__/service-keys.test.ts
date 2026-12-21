@@ -22,7 +22,7 @@ import { initDatabase, getDb } from '../db.js'
 import { issueAgentKey, resolveAgentKey } from '../web/auth-agent-keys.js'
 import { agentKeyGateDecision, vaultIdsFor, type AgentGateDeps } from '../web/agent-key-gate.js'
 import { SERVICE_KEY_AGENTS, isServiceKeyAgent } from '../web/service-keys.js'
-import { provisionServiceKeys, type ServiceKeyGateEnv } from '../web/service-key-provision.js'
+import { provisionServiceKeys, servicePlistRefusal, type ServiceKeyGateEnv } from '../web/service-key-provision.js'
 import { renderMediatorPlist, MEDIATOR_RELEASED_PLIST_SHA256 } from '../web/mediator-plist.js'
 import { AGENTS_BASE_DIR, agentConfigRefusal, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
 import { guardSweepAgentNames } from '../web/context-guard-runner.js'
@@ -30,6 +30,8 @@ import { isRegisteredLockOwner } from '../web/routes/desktop-lock.js'
 import { startAgentProcess, stopAgentProcess, restartAgentProcess, SERVICE_KEY_HOLDER_REFUSAL } from '../web/agent-process.js'
 import { isConfigStartRefusal } from '../web/schedule-runner.js'
 import { tryHandleAgents } from '../web/routes/agents.js'
+// @ts-expect-error -- plain .mjs hook script, no type declarations
+import { LAUNCHD_APPROVED_PLIST_SHA256 } from '../../scripts/self-pace-gate.mjs'
 
 const SVC = 'bubek-mediator'
 const STRIPE = 'juro-mcpsvc-token-stripe'
@@ -219,6 +221,56 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
   it('the control: the accepted plist passes the gate (the key itself is the (c) cases)', () => {
     const r = provisionServiceKeys(base(), Date.now(), GATE)
     expect(r.results[0]?.state === 'failed' ? (r.results[0] as { reason: string }).reason : 'passed').not.toMatch(/^(plist-|launchagents-dir|no-plist-check|root-not-canonical)/)
+  })
+})
+
+// Card e87fea66 (Klodel 72696): PR 541 pinned the mediator plist of engine-run-4b4b1fc0 in the self-pace gate only; the
+// released set stayed empty and the dashboard gave no key ("plist-not-released"). The released set and the gate's pin
+// are one decision: the same bytes, the same hash. PROD_V is the live plist's variable parts on the mini (measured
+// 2026-12-21 with plutil -p ~/Library/LaunchAgents/local.bubek.mediator.plist; its sha256 is the pin). A change of the
+// kc-v7-mediator profile or of the render changes these bytes: this test then fails, as the live plist would then get
+// plist-mismatch from the gate; the run tree needs a new plist and a new pin in both places.
+describe('the released pin: engine-run-4b4b1fc0 (4962fb89)', () => {
+  const PIN = '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'
+  const PROD_ROOT = '/Users/klodel/marveen'
+  const PROD_HOME = '/Users/klodel'
+  const PROD_SUP = `${PROD_HOME}/Library/Application Support/bubek`
+  const PROD_V = { root: PROD_ROOT, home: PROD_HOME, node: `${PROD_SUP}/runtime/node-22.23.5-darwin-arm64/bin/node`,
+    codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc0`, config: `${PROD_SUP}/mediator-config.json` }
+  const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
+  // One byte off, still in the accepted form: another run tree, another bundled node.
+  const OFF_BY_ONE = [{ ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc1` },
+    { ...PROD_V, node: `${PROD_SUP}/runtime/node-22.23.6-darwin-arm64/bin/node` }]
+
+  it('the released set is exactly the pin, and the prod render of the run tree hashes to it', () => {
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
+    expect(sha(renderMediatorPlist(PROD_V))).toBe(PIN)
+  })
+  it('a plist one byte off (another run tree, another node) is not released', () => {
+    for (const v of OFF_BY_ONE) {
+      const t = renderMediatorPlist(v)
+      expect(t.length).toBe(renderMediatorPlist(PROD_V).length)
+      expect(MEDIATOR_RELEASED_PLIST_SHA256.has(sha(t)), v.codeTree + v.node).toBe(false)
+    }
+  })
+  it('the released set and the self-pace gate\'s pin of local.bubek.mediator are the same set', () => {
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256].sort()).toEqual([...LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator']].sort())
+  })
+  // The gate itself on the pinned set (no fixture set): the install root must be the canonical prod root, so this runs
+  // on the mini only (CI has no /Users/klodel/marveen). Only reads: the plist from a fixture LaunchAgents folder.
+  const onProdHost = (() => { try { return realpathSync(PROD_ROOT) === PROD_ROOT } catch { return false } })()
+  it.skipIf(!onProdHost)('the gate on the pinned set: the prod plist passes, a plist one byte off gets plist-not-released', () => {
+    const la = join(ROOT, 'prod-pin-la')
+    mkdirSync(la, { mode: 0o700 })
+    chmodSync(la, 0o700)
+    const f = join(la, 'local.bubek.mediator.plist')
+    const env: ServiceKeyGateEnv = { home: PROD_HOME, launchAgentsDir: la }
+    writeFileSync(f, renderMediatorPlist(PROD_V), { mode: 0o600 })
+    expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env)).toBeNull()
+    for (const v of OFF_BY_ONE) {
+      writeFileSync(f, renderMediatorPlist(v), { mode: 0o600 })
+      expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), v.codeTree + v.node).toBe('plist-not-released')
+    }
   })
 })
 
