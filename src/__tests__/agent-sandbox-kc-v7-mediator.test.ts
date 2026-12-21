@@ -6,6 +6,10 @@
 // mediator's own .claude-config folder. The live checks run under both profiles: the same refusals, and only the (M7)
 // cases differ (refused under kc-v7-mediator, allowed under r2). A third live check runs the real vault headers helper
 // under each profile in a fixture tree (no network: it stops at the key file's content before any request).
+// kc-v7-mediator-r3 (card e87fea66, the mail archive slice of 2026-12-21) = r2 + block (M8): the mail archive folder
+// refused for reading except its database, its rollback journal and the folder's metadata. The live checks above run
+// under r3 too (as r2), and a fourth live check (L10) opens a synthetic archive under r2 (the control: everything
+// readable) and r3 (the database read-only, the rest refused).
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
@@ -19,6 +23,7 @@ import { SANDBOX_PROFILES, renderSandboxProfile, kcProfileTail } from '../web/ag
 import { KC_V7_TEMPLATE } from '../web/sandbox/kc-v7-template.js'
 import { KC_V7_MEDIATOR_BLOCK, KC_V7_MEDIATOR_TEMPLATE } from '../web/sandbox/kc-v7-mediator-template.js'
 import { KC_V7_MEDIATOR_R2_BLOCK, KC_V7_MEDIATOR_R2_TEMPLATE } from '../web/sandbox/kc-v7-mediator-r2-template.js'
+import { KC_V7_MEDIATOR_R3_BLOCK, KC_V7_MEDIATOR_R3_TEMPLATE } from '../web/sandbox/kc-v7-mediator-r3-template.js'
 import { MEDIATOR_PROFILE } from '../web/mediator-plist.js'
 import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
 import { KC_BUBEK_ENGINE_BLOCK, KC_BUBEK_MEDIATOR_REOPEN } from '../web/sandbox/kc-bubek-engine-block.js'
@@ -83,7 +88,7 @@ describe('the profile table is frozen in depth', () => {
       expect([name, Object.isFrozen(p)]).toEqual([name, true])
       for (const [k, v] of Object.entries(p)) expect([name, k, typeof v]).toEqual([name, k, 'string'])
     }
-    expect(ONE_AGENT.map(([n]) => n)).toEqual(expect.arrayContaining(['kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-juro']))
+    expect(ONE_AGENT.map(([n]) => n)).toEqual(expect.arrayContaining(['kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-mediator-r3', 'kc-v7-juro']))
   })
   it('deleting onlyFor throws, and the profile is still refused for another agent (gained=no)', () => {
     for (const [name, p] of ONE_AGENT) {
@@ -117,6 +122,11 @@ describe('the profile table is frozen in depth', () => {
     expect(() => { table['kc-v7-mediator-r2'] = { template: KC_V7_MEDIATOR_R2_TEMPLATE, sha256: r2.sha256 } }).toThrow(TypeError)
     expect(() => { delete table['kc-v7-mediator'] }).toThrow(TypeError)
     expect(refusedFor('kc-v7-mediator-r2', 'juro')).toBe('profile is not for this agent')
+    const r3 = SANDBOX_PROFILES['kc-v7-mediator-r3']! as { template: string; sha256: string }
+    expect(() => { r3.template = KC_V7_MEDIATOR_R2_TEMPLATE }).toThrow(TypeError)
+    expect(() => { r3.sha256 = sha(KC_V7_MEDIATOR_R2_TEMPLATE) }).toThrow(TypeError)
+    expect(r3.template).toBe(KC_V7_MEDIATOR_R3_TEMPLATE)
+    expect(refusedFor('kc-v7-mediator-r3', 'juro')).toBe('profile is not for this agent')
   })
   // Security review of 22c5b7be: the reopen decision went through MEDIATOR_PROFILES.includes, looked up on
   // Array.prototype at call time; with includes rewritten to always true, kc-v7 gained the token folder reopen
@@ -126,7 +136,7 @@ describe('the profile table is frozen in depth', () => {
     let tails: Record<string, string>
     try {
       Array.prototype.includes = function () { return true }
-      tails = Object.fromEntries(['kc-v7', 'kc-v7-juro', 'kc-v6', 'kc-v7-mediator', 'kc-v7-mediator-r2'].map((n) => [n, kcProfileTail(n)]))
+      tails = Object.fromEntries(['kc-v7', 'kc-v7-juro', 'kc-v6', 'kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-mediator-r3'].map((n) => [n, kcProfileTail(n)]))
     } finally {
       Array.prototype.includes = saved
     }
@@ -134,13 +144,13 @@ describe('the profile table is frozen in depth', () => {
     const open = KC_BUBEK_ENGINE_BLOCK + KC_BUBEK_MEDIATOR_REOPEN + KC_LAUNCHAGENTS_BLOCK
     expect(KC_BUBEK_MEDIATOR_REOPEN.length).toBeGreaterThan(0)
     for (const n of ['kc-v7', 'kc-v7-juro', 'kc-v6']) expect([n, tails[n] === closed]).toEqual([n, true])
-    for (const n of ['kc-v7-mediator', 'kc-v7-mediator-r2']) expect([n, tails[n] === open]).toEqual([n, true])
+    for (const n of ['kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-mediator-r3']) expect([n, tails[n] === open]).toEqual([n, true])
   })
 })
 
 describe('kc-v7-mediator-r2: the text', () => {
   const M7 = '(allow file-read-metadata (literal "@ROOT@/agents/@SELF@/.claude-config"))'
-  it('is kc-v7-mediator byte for byte plus block (M7), pinned by hash, for bubek-mediator only; it is the plist\'s profile', () => {
+  it('is kc-v7-mediator byte for byte plus block (M7), pinned by hash, for bubek-mediator only', () => {
     expect(KC_V7_MEDIATOR_R2_TEMPLATE).toBe(KC_V7_MEDIATOR_TEMPLATE + KC_V7_MEDIATOR_R2_BLOCK)
     const p = SANDBOX_PROFILES['kc-v7-mediator-r2']!
     expect(p.template).toBe(KC_V7_MEDIATOR_R2_TEMPLATE)
@@ -150,7 +160,6 @@ describe('kc-v7-mediator-r2: the text', () => {
     for (const self of ['kernel', 'juro', 'bubek-mediatorx']) {
       expect(() => renderSandboxProfile('kc-v7-mediator-r2', { ...FIXED, self })).toThrow('profile is not for this agent')
     }
-    expect(MEDIATOR_PROFILE).toBe('kc-v7-mediator-r2')
   })
   it('block (M7) is exactly one rule: an allow of file-read-metadata on one literal, no deny, no other operation', () => {
     expect(strip(KC_V7_MEDIATOR_R2_BLOCK).trim()).toBe(M7)
@@ -167,6 +176,44 @@ describe('kc-v7-mediator-r2: the text', () => {
     expect(r2).toBe(r1.slice(0, r1.length - tail.length) + fill(KC_V7_MEDIATOR_R2_BLOCK) + tail)
     expect(r2.endsWith(fill(KC_LAUNCHAGENTS_BLOCK))).toBe(true)
     expect(r2).toContain('(allow file-read-metadata (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config"))')
+  })
+})
+
+describe('kc-v7-mediator-r3: the text', () => {
+  const M8 = '(deny file-read* (subpath "@HOME@/archivum"))\n'
+    + '(allow file-read*\n  (literal "@HOME@/archivum/archivum.db")\n  (literal "@HOME@/archivum/archivum.db-journal"))\n'
+    + '(allow file-read-metadata (literal "@HOME@/archivum"))'
+  it('is kc-v7-mediator-r2 byte for byte plus block (M8), pinned by hash, for bubek-mediator only; it is the plist\'s profile', () => {
+    expect(KC_V7_MEDIATOR_R3_TEMPLATE).toBe(KC_V7_MEDIATOR_R2_TEMPLATE + KC_V7_MEDIATOR_R3_BLOCK)
+    const p = SANDBOX_PROFILES['kc-v7-mediator-r3']!
+    expect(p.template).toBe(KC_V7_MEDIATOR_R3_TEMPLATE)
+    expect(p.sha256).toBe(sha(KC_V7_MEDIATOR_R3_TEMPLATE))
+    expect(p.sha256).toBe('59fb7a8ab4cdcd90f66dd25240bac52a7e192b1ad911a684d3d0a1cc22b9815f')
+    expect(p.onlyFor).toBe('bubek-mediator')
+    for (const self of ['kernel', 'juro', 'bubek-mediatorx']) {
+      expect(() => renderSandboxProfile('kc-v7-mediator-r3', { ...FIXED, self })).toThrow('profile is not for this agent')
+    }
+    expect(MEDIATOR_PROFILE).toBe('kc-v7-mediator-r3')
+  })
+  it('block (M8) is exactly these three rules: one deny of reads below the archive folder, then the two files and the folder metadata', () => {
+    expect(strip(KC_V7_MEDIATOR_R3_BLOCK).trim()).toBe(M8)
+    expect(strip(KC_V7_MEDIATOR_R3_BLOCK).match(/\(deny/g)).toHaveLength(1)
+    expect(strip(KC_V7_MEDIATOR_R3_BLOCK).match(/\(allow/g)).toHaveLength(2)
+    // no write, no regex, no subpath allow, no other folder
+    expect(strip(KC_V7_MEDIATOR_R3_BLOCK)).not.toMatch(/file-write|regex|\(allow[^)]*subpath|@ROOT@|@SELF@/)
+  })
+  it('renders as r2 with (M8) after (M7) and before the same tail (engine block, reopen, LaunchAgents last)', () => {
+    const fill = (t: string) => t.split('@ROOT@').join(FIXED.root).split('@SELF@').join('bubek-mediator').split('@HOME@').join(FIXED.home)
+    const r3 = renderSandboxProfile('kc-v7-mediator-r3', { ...FIXED, self: 'bubek-mediator' })
+    const r2 = renderSandboxProfile('kc-v7-mediator-r2', { ...FIXED, self: 'bubek-mediator' })
+    expect(kcProfileTail('kc-v7-mediator-r3')).toBe(kcProfileTail('kc-v7-mediator'))
+    const tail = fill(kcProfileTail('kc-v7-mediator'))
+    expect(r3.endsWith(fill(KC_V7_MEDIATOR_R2_BLOCK) + fill(KC_V7_MEDIATOR_R3_BLOCK) + tail)).toBe(true)
+    expect(r3).toBe(r2.slice(0, r2.length - tail.length) + fill(KC_V7_MEDIATOR_R3_BLOCK) + tail)
+    // the last matching rule wins: nothing after (M8) may name the archive folder
+    expect(r3.indexOf('(deny file-read* (subpath "/Users/klodel/archivum"))')).toBeLessThan(r3.indexOf(';; ---- BubekAI engine'))
+    expect(strip(tail)).not.toContain('archivum')
+    expect(r3.endsWith(fill(KC_LAUNCHAGENTS_BLOCK))).toBe(true)
   })
 })
 
@@ -297,7 +344,7 @@ const node = process.platform === 'darwin' ? bundledNode() : null
 // A prebuilt native addon of the repository's dependencies (the same file is loaded from the code tree and refused
 // from run/ and logs/, so an ABI mismatch cannot pass for a refusal).
 const ADDON = join(dirname(createRequire(import.meta.url).resolve('better-sqlite3/package.json')), 'prebuilds', `darwin-${process.arch}.node`)
-const LIVE_PROFILES = ['kc-v7-mediator', 'kc-v7-mediator-r2'] as const
+const LIVE_PROFILES = ['kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-mediator-r3'] as const
 describe.skipIf(node === null).each(LIVE_PROFILES)('%s live (sandbox-exec, the bundled node)', (PROFILE) => {
   it('writes only to its own run and logs folders, runs only the bundled node, reaches only 3420, 8470 and 47812', () => {
     const tmp = realpathSync(mkdtempSync('/tmp/sbxmed-'))
@@ -355,9 +402,9 @@ describe.skipIf(node === null).each(LIVE_PROFILES)('%s live (sandbox-exec, the b
       const res = JSON.parse(line) as Record<string, string>
       const refused = Object.keys(res).filter((k) => !k.startsWith('allowed ') && !k.startsWith('cfgmeta '))
       expect(refused.length).toBe(58)
-      // (M7): refused under kc-v7-mediator (the 6(a) failure), allowed under r2
+      // (M7): refused under kc-v7-mediator (the 6(a) failure), allowed under r2 and r3
       for (const k of ['cfgmeta lstat own config folder', 'cfgmeta realpath own key']) {
-        const want = PROFILE === 'kc-v7-mediator-r2' ? ['ok'] : ['EPERM', 'EACCES']
+        const want = PROFILE === 'kc-v7-mediator' ? ['EPERM', 'EACCES'] : ['ok']
         expect([k, want.includes(res[k]!)]).toEqual([k, true])
       }
       for (const k of refused) {
@@ -449,6 +496,7 @@ const HELPER = join(resolvePath(dirname(fileURLToPath(import.meta.url)), '..', '
 describe.skipIf(node === null).each([
   ['kc-v7-mediator', 'the own agent key path is not readable'],
   ['kc-v7-mediator-r2', 'the own agent key file holds no agent key'],
+  ['kc-v7-mediator-r3', 'the own agent key file holds no agent key'],
 ] as const)('%s live: the vault headers helper in the mediator folder', (PROFILE, why) => {
   it(`fails closed with "${why}", stdout {}`, () => {
     const tmp = realpathSync(mkdtempSync('/tmp/sbxmedhlp-'))
@@ -473,4 +521,85 @@ describe.skipIf(node === null).each([
       rmSync(tmp, { recursive: true, force: true })
     }
   })
+})
+
+// L10 (card e87fea66, the mail archive slice): a synthetic mail archive (invented rows, rollback journal mode, as the
+// real one) in a fixture home, opened by the bundled node's node:sqlite under r2 (the control: the live profile before
+// the slice reads, lists and opens everything in the folder) and r3 (block (M8): the database read-only, the folder's
+// own metadata, the journal; the listing, the attachments and every other file refused). The probe runs twice: without
+// a journal file, and with an empty one (a zero-length journal is not hot, so the open does not try a rollback).
+// The real archive is never touched: @HOME@ is the fixture.
+const ARCHIVE_PROBE = String.raw`
+const fs = require('node:fs')
+const { DatabaseSync } = require('node:sqlite')
+const [H] = process.argv.slice(2)
+const A = H + '/archivum'
+const res = {}
+const t = (k, f) => { try { const v = f(); res[k] = v === undefined ? 'ok' : v } catch (e) { res[k] = e.code || e.errcode || String(e).slice(0, 80) } }
+t('sqlite open+select', () => { const db = new DatabaseSync(A + '/archivum.db', { readOnly: true }); const n = db.prepare('select count(*) as n from m').get().n; db.close(); return 'rows ' + n })
+t('sqlite write refused', () => {
+  const db = new DatabaseSync(A + '/archivum.db', { readOnly: true })
+  try { db.exec("insert into m values ('x')"); return 'WROTE' } catch (e) { return (e.code || '') + ' ' + String(e.message) } finally { db.close() }
+})
+t('lstat archivum', () => { fs.lstatSync(A) })
+t('read db raw', () => { fs.readFileSync(A + '/archivum.db') })
+t('stat journal', () => { fs.statSync(A + '/archivum.db-journal') })
+t('read journal raw', () => { fs.readFileSync(A + '/archivum.db-journal') })
+t('readdir archivum', () => { fs.readdirSync(A) })
+t('readdir csatolmanyok', () => { fs.readdirSync(A + '/csatolmanyok') })
+t('read csatolmany', () => { fs.readFileSync(A + '/csatolmanyok/1.pdf') })
+t('stat csatolmany', () => { fs.statSync(A + '/csatolmanyok/1.pdf') })
+t('read other file', () => { fs.readFileSync(A + '/other.db') })
+t('read db copy beside it', () => { fs.readFileSync(A + '/archivum.db.bak') })
+process.stdout.write('RESULT ' + JSON.stringify(res) + '\n')
+`
+describe.skipIf(node === null).each(['kc-v7-mediator-r2', 'kc-v7-mediator-r3'] as const)('%s live (L10): the mail archive', (PROFILE) => {
+  it(PROFILE === 'kc-v7-mediator-r3'
+    ? 'the database opens read-only (a write is refused as readonly), the folder lstats; its listing, attachments and other files are EPERM'
+    : 'the control: the database, the folder listing, the attachments and every other file are readable', async () => {
+    const tmp = realpathSync(mkdtempSync('/tmp/sbxmedarc-'))
+    try {
+      const runtimeNode = join(tmp, 'Library', 'Application Support', 'bubek', 'runtime', 'node-test', 'bin', 'node')
+      mkdirSync(dirname(runtimeNode), { recursive: true })
+      copyFileSync(node!, runtimeNode, fsc.COPYFILE_FICLONE)
+      const A = join(tmp, 'archivum')
+      mkdirSync(join(A, 'csatolmanyok'), { recursive: true })
+      writeFileSync(join(A, 'csatolmanyok', '1.pdf'), 'invented\n')
+      writeFileSync(join(A, 'other.db'), 'invented\n')
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(join(A, 'archivum.db'))
+      db.exec("pragma journal_mode=delete; create table m(s text); insert into m values ('a'),('b');")
+      db.close()
+      copyFileSync(join(A, 'archivum.db'), join(A, 'archivum.db.bak'))
+      const dbBytes = readFileSync(join(A, 'archivum.db'))
+      writeFileSync(join(tmp, 'probe.cjs'), ARCHIVE_PROBE)
+      const text = renderSandboxProfile(PROFILE, { root: tmp, home: tmp, self: 'bubek-mediator' })
+      const run = () => {
+        const r = spawnSync('/usr/bin/sandbox-exec', ['-p', text, runtimeNode, '--disable-warning=ExperimentalWarning', join(tmp, 'probe.cjs'), tmp], { encoding: 'utf8', timeout: 30_000 })
+        const line = (r.stdout.split('\n').find((l) => l.startsWith('RESULT ')) ?? '').slice(7)
+        expect(line, `the probe did not run under the profile: rc=${r.status} ${r.stderr.slice(0, 300)}`).not.toBe('')
+        return JSON.parse(line) as Record<string, string>
+      }
+      const denied = ['EPERM', 'EACCES']
+      for (const journal of [false, true]) {
+        if (journal) writeFileSync(join(A, 'archivum.db-journal'), '')
+        const res = run()
+        const at = (k: string) => [journal ? 'with journal' : 'no journal', k]
+        expect([...at('sqlite open+select'), res['sqlite open+select']]).toEqual([...at('sqlite open+select'), 'rows 2'])
+        // the write fails on the read-only connection, not on a failed open
+        expect([...at('sqlite write refused'), /readonly/.test(res['sqlite write refused']!)]).toEqual([...at('sqlite write refused'), true])
+        for (const k of ['lstat archivum', 'read db raw']) expect([...at(k), res[k]]).toEqual([...at(k), 'ok'])
+        for (const k of ['stat journal', 'read journal raw']) expect([...at(k), res[k]]).toEqual([...at(k), journal ? 'ok' : 'ENOENT'])
+        for (const k of ['readdir archivum', 'readdir csatolmanyok', 'read csatolmany', 'stat csatolmany', 'read other file', 'read db copy beside it']) {
+          if (PROFILE === 'kc-v7-mediator-r3') expect([...at(k), denied.includes(res[k]!)]).toEqual([...at(k), true])
+          else expect([...at(k), res[k]]).toEqual([...at(k), 'ok'])
+        }
+      }
+      // nothing written: the database byte for byte, no -wal or -shm beside it
+      expect(readFileSync(join(A, 'archivum.db')).equals(dbBytes)).toBe(true)
+      expect(readdirSync(A).sort()).toEqual(['archivum.db', 'archivum.db-journal', 'archivum.db.bak', 'csatolmanyok', 'other.db'])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  }, 30_000)
 })

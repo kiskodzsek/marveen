@@ -13,12 +13,12 @@ const V = { root: ROOT, home: HOME, node: `${SUP}/runtime/node-22.23.5-darwin-ar
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 describe('mediator plist', () => {
-  it('renders sandbox-exec with the kc-v7-mediator-r2 profile first, PATH and HOME only, the holder folder as working folder', () => {
-    expect(MEDIATOR_PROFILE).toBe('kc-v7-mediator-r2')
+  it('renders sandbox-exec with the kc-v7-mediator-r3 profile first, PATH and HOME only, the holder folder as working folder', () => {
+    expect(MEDIATOR_PROFILE).toBe('kc-v7-mediator-r3')
     const t = renderMediatorPlist(V)
     const strings = [...t.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1])
     expect(strings.slice(0, 3)).toEqual([MEDIATOR_LABEL, '/usr/bin/sandbox-exec', '-p'])
-    expect(strings[3]).toBe(xml(renderSandboxProfile('kc-v7-mediator-r2', { root: ROOT, home: HOME, self: 'bubek-mediator' })))
+    expect(strings[3]).toBe(xml(renderSandboxProfile('kc-v7-mediator-r3', { root: ROOT, home: HOME, self: 'bubek-mediator' })))
     expect(strings.slice(4)).toEqual([V.node, '--disable-warning=ExperimentalWarning', '--disallow-code-generation-from-strings',
       `${V.codeTree}/ops/mediator/mediator.ts`, '--config', V.config, `${ROOT}/agents/bubek-mediator`, HOME, '/usr/bin:/bin',
       `${ROOT}/agents/bubek-mediator/logs/mediator.log`, `${ROOT}/agents/bubek-mediator/logs/mediator.log`])
@@ -41,14 +41,20 @@ describe('mediator plist', () => {
   })
   it('the checker refuses every other form', () => {
     const good = renderMediatorPlist(V)
-    const profile = xml(renderSandboxProfile('kc-v7-mediator-r2', { root: ROOT, home: HOME, self: 'bubek-mediator' }))
+    const profile = xml(renderSandboxProfile('kc-v7-mediator-r3', { root: ROOT, home: HOME, self: 'bubek-mediator' }))
     const other = xml(renderSandboxProfile('kc-v7', { root: ROOT, home: HOME, self: 'kernel' }))
     // the earlier mediator profile (card e87fea66, 6(a) of 2026-12-21): its plist is no longer the accepted form
     const previous = xml(renderSandboxProfile('kc-v7-mediator', { root: ROOT, home: HOME, self: 'bubek-mediator' }))
+    // the r2 profile (card e87fea66, the mail archive slice): its plist (0ba1ac1b) is no longer the accepted form either
+    const r2 = xml(renderSandboxProfile('kc-v7-mediator-r2', { root: ROOT, home: HOME, self: 'bubek-mediator' }))
     const bad: Array<[string, string]> = [
       ['another profile text', good.replace(profile, other)],
       ['the previous mediator profile (kc-v7-mediator)', good.replace(profile, previous)],
       ['the r2 profile without its (M7) rule', good.replace(xml('(allow file-read-metadata (literal "' + ROOT + '/agents/bubek-mediator/.claude-config"))\n'), '')],
+      ['the r2 profile (kc-v7-mediator-r2)', good.replace(profile, r2)],
+      ['the r3 profile without its (M8) deny', good.replace(xml('(deny file-read* (subpath "' + HOME + '/archivum"))\n'), '')],
+      ['the r3 profile without its (M8) folder metadata', good.replace(xml('(allow file-read-metadata (literal "' + HOME + '/archivum"))\n'), '')],
+      ['the r3 profile with the archive folder read in full', good.replace(xml('(allow file-read-metadata (literal "' + HOME + '/archivum"))'), xml('(allow file-read* (subpath "' + HOME + '/archivum"))'))],
       ['a profile with one rule less', good.replace(xml('(deny process-exec*)\n'), '')],
       ['no sandbox-exec', good.replace('    <string>/usr/bin/sandbox-exec</string>\n    <string>-p</string>\n', '')],
       ['another sandbox-exec path', good.replace('<string>/usr/bin/sandbox-exec</string>', '<string>/tmp/sandbox-exec</string>')],

@@ -424,7 +424,11 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // with MEDIATOR_PROFILE kc-v7-mediator-r2 (block (M7): the metadata of the mediator's own .claude-config folder, so
   // the vault headers helper resolves its key path). It differs from 4962fb89 only in the inline profile text. No
   // rollback hash: the old plist is no longer the release form (no key) and its profile is the failing one.
-  'local.bubek.mediator': new Set(['0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777']),
+  // Re-pinned 2026-12-21 (card e87fea66, the mail archive slice): the same run tree's plist rendered with MEDIATOR_PROFILE
+  // kc-v7-mediator-r3 (block (M8): the mail archive folder refused for reading except its database, its rollback journal
+  // and the folder's metadata). It differs from 0ba1ac1b only in the inline profile text. No rollback hash, as with
+  // r2: the dashboard no longer releases the 0ba1ac1b plist (plist-mismatch), so it would run without its key.
+  'local.bubek.mediator': new Set(['dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)

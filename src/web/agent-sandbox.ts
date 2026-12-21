@@ -14,6 +14,7 @@ import { KC_V7_TEMPLATE } from './sandbox/kc-v7-template.js'
 import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
 import { KC_V7_MEDIATOR_TEMPLATE } from './sandbox/kc-v7-mediator-template.js'
 import { KC_V7_MEDIATOR_R2_TEMPLATE } from './sandbox/kc-v7-mediator-r2-template.js'
+import { KC_V7_MEDIATOR_R3_TEMPLATE } from './sandbox/kc-v7-mediator-r3-template.js'
 import { KC_V9_TEMPLATE } from './sandbox/kc-v9-template.js'
 import { KC_V9_JURO_TEMPLATE } from './sandbox/kc-v9-juro-template.js'
 
@@ -64,6 +65,9 @@ export const SANDBOX_PROFILES: Readonly<Record<string, SandboxProfile>> = freeze
   // kc-v7-mediator + block (M7): the metadata of the mediator's own .claude-config folder, so the vault headers helper's
   // realpath of its key resolves (card e87fea66, runbook 6(a) of 2026-12-21: under kc-v7-mediator the helper fails closed).
   'kc-v7-mediator-r2': { template: KC_V7_MEDIATOR_R2_TEMPLATE, sha256: '2e6a3c81ec0bcebc373c251356e9489d529c31667da5c663e27cff97cb722e17', onlyFor: 'bubek-mediator' },
+  // kc-v7-mediator-r2 + block (M8): the mail archive folder refused for reading, except its database, the database's
+  // rollback journal and the folder's own metadata (card e87fea66, the mail archive slice: header-level queries only).
+  'kc-v7-mediator-r3': { template: KC_V7_MEDIATOR_R3_TEMPLATE, sha256: '59fb7a8ab4cdcd90f66dd25240bac52a7e192b1ad911a684d3d0a1cc22b9815f', onlyFor: 'bubek-mediator' },
   // kc-v7 + blocks (20)-(22) with (21a): the write allowlist (card cd62fff1): no write below the install root or the home folder
   // except the own folder (minus the files unsandboxed processes read), new git objects, the own branch prefix and the own
   // worktrees. kc-v9-juro: the same block on kc-v7-juro. Deny only; the LaunchAgents block stays last.
@@ -86,9 +90,9 @@ export const KC_BUBEK_ENGINE_SHA256 = 'bb49902fbbdaf236a1c376b58fdbe275564f6c669
 // The mediator's profiles: the token folder reopen follows the engine block for these names only. The list is kept for
 // documentation and tests; the decision below compares the names with ===, so no built-in method looked up at call time
 // (Array.prototype.includes, which code in the process could rewrite) can open the reopen for another profile.
-export const MEDIATOR_PROFILES: readonly string[] = Object.freeze(['kc-v7-mediator', 'kc-v7-mediator-r2'])
+export const MEDIATOR_PROFILES: readonly string[] = Object.freeze(['kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-mediator-r3'])
 export function kcProfileTail(profile: string): string {
-  return KC_BUBEK_ENGINE_BLOCK + ((profile === 'kc-v7-mediator' || profile === 'kc-v7-mediator-r2') ? KC_BUBEK_MEDIATOR_REOPEN : '') + KC_LAUNCHAGENTS_BLOCK
+  return KC_BUBEK_ENGINE_BLOCK + ((profile === 'kc-v7-mediator' || profile === 'kc-v7-mediator-r2' || profile === 'kc-v7-mediator-r3') ? KC_BUBEK_MEDIATOR_REOPEN : '') + KC_LAUNCHAGENTS_BLOCK
 }
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the
