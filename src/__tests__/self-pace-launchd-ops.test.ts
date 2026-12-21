@@ -656,18 +656,25 @@ describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pul
   const MD = 'local.bubek.mediator'
   const mdPlist = join(agentsDir, `${MD}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${MD}.plist`))
+  // The r2 block (M7) as rendered into the plist: cutting it gives back the 4962fb89 bytes, the kc-v7-mediator render.
+  const R2_RENDERED = ';; ---- mediator r2 (card e87fea66, 6(a) of 2026-12-21).\n\n'
+    + ";; (M7) the own key's folder: metadata only, so the vault headers helper's realpath of its own key resolves (it lstats\n"
+    + ';;      every component of the path). Not its listing, not any other file in it: (M6) still refuses those.\n'
+    + '(allow file-read-metadata (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config"))\n\n'
+  const OLD_PLIST = (text: string) => { expect(text.split(R2_RENDERED)).toHaveLength(2); return text.replace(R2_RENDERED, '') }
+  const sha256Hex = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
   it('bootstrap of the approved plist and bootout pass; kickstart is refused', () => {
     writeFileSync(mdPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d')
+    expect(ok.launchdOps[0].plist_sha256).toBe('0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777')
     expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${MD}.plist` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${MD}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
     expect(gateDecision('Bash', { command: `${L} kickstart gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
   })
-  it('the approved set is exactly this one plist: a new service, no rollback hash', () => {
-    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'])
+  it('the approved set is exactly this one plist (the kc-v7-mediator-r2 render): no rollback hash', () => {
+    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777'])
   })
   it('another run tree, install root, Node.js, config path, no sandbox, an added key, no KeepAlive, a symlink: refused', () => {
     const text = fixture().toString('utf8')
@@ -684,7 +691,11 @@ describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pul
       text.replace('<key>KeepAlive</key>\n  <true/>', '<key>KeepAlive</key>\n  <false/>'),
       text.replace('<integer>63</integer>', '<integer>18</integer>'),
       text.replace('<string>/usr/bin:/bin</string>', '<string>/opt/homebrew/bin:/usr/bin:/bin</string>'),
+      // the earlier released plist (4962fb89, the kc-v7-mediator render the helper fails under; card e87fea66 6(a)):
+      // no longer approved, no rollback to it
+      OLD_PLIST(text),
     ]
+    expect(sha256Hex(OLD_PLIST(text))).toBe('4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d')
     for (const c of changed) {
       expect(c).not.toBe(text)
       writeFileSync(mdPlist, c)

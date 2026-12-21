@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SANDBOX_PROFILES, KC_BUBEK_ENGINE_SHA256, kcProfileTail, renderSandboxProfile, claudeProjectName, decideAgentSandbox, sandboxLaunchPrefix } from '../web/agent-sandbox.js'
+import { SANDBOX_PROFILES, MEDIATOR_PROFILES, KC_BUBEK_ENGINE_SHA256, kcProfileTail, renderSandboxProfile, claudeProjectName, decideAgentSandbox, sandboxLaunchPrefix } from '../web/agent-sandbox.js'
 import { KC_BUBEK_ENGINE_BLOCK, KC_BUBEK_MEDIATOR_REOPEN } from '../web/sandbox/kc-bubek-engine-block.js'
 import { KC_LAUNCHAGENTS_BLOCK } from '../web/sandbox/kc-launchagents-block.js'
 import { shSingleQuote } from '../web/agent-process.js'
@@ -34,15 +34,16 @@ describe('BubekAI engine block: the text', () => {
     expect(rules.trim()).toBe(RULES)
     expect(strip(KC_BUBEK_MEDIATOR_REOPEN).trim()).toBe(REOPEN)
   })
-  it('every profile: template, then the block, then (kc-v7-mediator only) the reopen, then the LaunchAgents block last', () => {
+  it('every profile: template, then the block, then (the mediator profiles only) the reopen, then the LaunchAgents block last', () => {
+    expect([...MEDIATOR_PROFILES]).toEqual(['kc-v7-mediator', 'kc-v7-mediator-r2'])
     expect(Object.keys(SANDBOX_PROFILES).length).toBeGreaterThan(0)
     for (const [name, p] of Object.entries(SANDBOX_PROFILES)) {
       const self = p.onlyFor ?? 'kernel'
       const out = renderSandboxProfile(name, { ...FIXED, self })
-      const reopen = name === 'kc-v7-mediator' ? KC_BUBEK_MEDIATOR_REOPEN : ''
+      const reopen = MEDIATOR_PROFILES.includes(name) ? KC_BUBEK_MEDIATOR_REOPEN : ''
       expect([name, kcProfileTail(name)]).toEqual([name, KC_BUBEK_ENGINE_BLOCK + reopen + KC_LAUNCHAGENTS_BLOCK])
       expect([name, out]).toEqual([name, fill(p.template + KC_BUBEK_ENGINE_BLOCK + reopen + KC_LAUNCHAGENTS_BLOCK, self)])
-      expect([name, out.includes(fill(REOPEN, self))]).toEqual([name, name === 'kc-v7-mediator'])
+      expect([name, out.includes(fill(REOPEN, self))]).toEqual([name, MEDIATOR_PROFILES.includes(name)])
     }
   })
 })

@@ -213,6 +213,12 @@
 (allow file-read* (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config/agent-api-key"))
 (allow file-read* (subpath "/Users/klodel/Library/Application Support/bubek/engine/mediator"))
 
+;; ---- mediator r2 (card e87fea66, 6(a) of 2026-12-21).
+
+;; (M7) the own key's folder: metadata only, so the vault headers helper's realpath of its own key resolves (it lstats
+;;      every component of the path). Not its listing, not any other file in it: (M6) still refuses those.
+(allow file-read-metadata (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config"))
+
 ;; ---- BubekAI engine (card 1315492b). Deny only, appended to every profile before the LaunchAgents block.
 
 ;; (BE) the engine data folder (operator and core tokens, engine.db, gates, spool): not read, listed, written, linked,

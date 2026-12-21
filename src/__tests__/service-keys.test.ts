@@ -24,6 +24,7 @@ import { agentKeyGateDecision, vaultIdsFor, type AgentGateDeps } from '../web/ag
 import { SERVICE_KEY_AGENTS, isServiceKeyAgent } from '../web/service-keys.js'
 import { provisionServiceKeys, servicePlistRefusal, type ServiceKeyGateEnv } from '../web/service-key-provision.js'
 import { renderMediatorPlist, MEDIATOR_RELEASED_PLIST_SHA256 } from '../web/mediator-plist.js'
+import { renderSandboxProfile } from '../web/agent-sandbox.js'
 import { AGENTS_BASE_DIR, agentConfigRefusal, listAllAgentNames, listAgentNames } from '../web/agent-config.js'
 import { guardSweepAgentNames } from '../web/context-guard-runner.js'
 import { isRegisteredLockOwner } from '../web/routes/desktop-lock.js'
@@ -235,11 +236,15 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
 // Card e87fea66 (Klodel 72696): PR 541 pinned the mediator plist of engine-run-4b4b1fc0 in the self-pace gate only; the
 // released set stayed empty and the dashboard gave no key ("plist-not-released"). The released set and the gate's pin
 // are one decision: the same bytes, the same hash. PROD_V is the live plist's variable parts on the mini (measured
-// 2026-12-21 with plutil -p ~/Library/LaunchAgents/local.bubek.mediator.plist; its sha256 is the pin). A change of the
-// kc-v7-mediator profile or of the render changes these bytes: this test then fails, as the live plist would then get
-// plist-mismatch from the gate; the run tree needs a new plist and a new pin in both places.
-describe('the released pin: engine-run-4b4b1fc0 (4962fb89)', () => {
-  const PIN = '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'
+// 2026-12-21 with plutil -p ~/Library/LaunchAgents/local.bubek.mediator.plist). A change of the MEDIATOR_PROFILE
+// profile or of the render changes these bytes: this test then fails, as the live plist would then get plist-mismatch
+// from the gate; the run tree needs a new plist and a new pin in both places.
+// Re-pinned 2026-12-21 (card e87fea66, runbook 6(a)): the same variable parts rendered with kc-v7-mediator-r2 hash to
+// 0ba1ac1b; the earlier pin 4962fb89 (the kc-v7-mediator render, under which the vault headers helper fails) is no
+// longer released.
+describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r2 (0ba1ac1b)', () => {
+  const PIN = '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777'
+  const EARLIER = '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'
   const PROD_ROOT = '/Users/klodel/marveen'
   const PROD_HOME = '/Users/klodel'
   const PROD_SUP = `${PROD_HOME}/Library/Application Support/bubek`
@@ -253,6 +258,19 @@ describe('the released pin: engine-run-4b4b1fc0 (4962fb89)', () => {
   it('the released set is exactly the pin, and the prod render of the run tree hashes to it', () => {
     expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
     expect(sha(renderMediatorPlist(PROD_V))).toBe(PIN)
+  })
+  // The earlier released plist: the same render with the kc-v7-mediator profile text in place of the r2 one.
+  const earlierPlist = () => {
+    const x = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const p = (name: string) => x(renderSandboxProfile(name, { root: PROD_ROOT, home: PROD_HOME, self: 'bubek-mediator' }))
+    const parts = renderMediatorPlist(PROD_V).split(p('kc-v7-mediator-r2'))
+    expect(parts).toHaveLength(2)
+    return parts.join(p('kc-v7-mediator'))
+  }
+  it('the earlier pin (4962fb89, the kc-v7-mediator render) is no longer released, nor pinned in the gate', () => {
+    expect(sha(earlierPlist())).toBe(EARLIER)
+    expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(EARLIER)).toBe(false)
+    expect(LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator'].has(EARLIER)).toBe(false)
   })
   it('a plist one byte off (another run tree, another node) is not released', () => {
     for (const v of OFF_BY_ONE) {
@@ -297,7 +315,7 @@ describe('the released pin: engine-run-4b4b1fc0 (4962fb89)', () => {
   // The gate itself on the pinned set (no fixture set): the install root must be the canonical prod root, so this runs
   // on the mini only (CI has no /Users/klodel/marveen). Only reads: the plist from a fixture LaunchAgents folder.
   const onProdHost = (() => { try { return realpathSync(PROD_ROOT) === PROD_ROOT } catch { return false } })()
-  it.skipIf(!onProdHost)('the gate on the pinned set: the prod plist passes, a plist one byte off gets plist-not-released', () => {
+  it.skipIf(!onProdHost)('the gate on the pinned set: the prod plist passes, a plist one byte off gets plist-not-released, the earlier pin plist-mismatch', () => {
     const la = join(ROOT, 'prod-pin-la')
     mkdirSync(la, { mode: 0o700 })
     chmodSync(la, 0o700)
@@ -305,6 +323,10 @@ describe('the released pin: engine-run-4b4b1fc0 (4962fb89)', () => {
     const env: ServiceKeyGateEnv = { home: PROD_HOME, launchAgentsDir: la }
     writeFileSync(f, renderMediatorPlist(PROD_V), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env)).toBeNull()
+    // the earlier pin is refused one step before the released set: it is no longer the accepted form (the gate
+    // re-renders with MEDIATOR_PROFILE kc-v7-mediator-r2), so a revert of the pin alone cannot bring it back
+    writeFileSync(f, earlierPlist(), { mode: 0o600 })
+    expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the earlier pin').toBe('plist-mismatch')
     for (const v of OFF_BY_ONE) {
       writeFileSync(f, renderMediatorPlist(v), { mode: 0o600 })
       expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), v.codeTree + v.node).toBe('plist-not-released')
