@@ -652,12 +652,85 @@ describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned
   })
 })
 
+describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pulzus 72618)', () => {
+  const MD = 'local.bubek.mediator'
+  const mdPlist = join(agentsDir, `${MD}.plist`)
+  const fixture = () => readFileSync(join(__dirname, 'fixtures', `${MD}.plist`))
+  it('bootstrap of the approved plist and bootout pass; kickstart is refused', () => {
+    writeFileSync(mdPlist, fixture())
+    const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus)
+    expect(ok.deny).toBe(false)
+    expect(ok.launchdOps[0].plist_sha256).toBe('4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d')
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${MD}.plist` }, pulzus).deny).toBe(false)
+    expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${MD}` }, pulzus).deny).toBe(false)
+    expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
+    expect(gateDecision('Bash', { command: `${L} kickstart gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
+  })
+  it('the approved set is exactly this one plist: a new service, no rollback hash', () => {
+    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'])
+  })
+  it('another run tree, install root, Node.js, config path, no sandbox, an added key, no KeepAlive, a symlink: refused', () => {
+    const text = fixture().toString('utf8')
+    const changed = [
+      text.replace('engine-run-4b4b1fc0', 'engine-run-7734e543'),
+      text.replace('/ops/mediator/mediator.ts', '/ops/mediator/other.ts'),
+      // printed from a worktree instead of the prod checkout: every install-root path moves
+      text.split('/Users/klodel/marveen/').join('/Users/klodel/marveen/agents/kernel/repos/wt/'),
+      text.replace(/node-22\.23\.5-darwin-arm64/g, 'node-22.23.4-darwin-arm64'),
+      text.replace('mediator-config.json', 'mediator-config-other.json'),
+      text.replace('    <string>/usr/bin/sandbox-exec</string>\n    <string>-p</string>\n', ''),
+      text.replace('(deny network-outbound (remote unix-socket))', ''),
+      text.replace('<key>Umask</key>', '<key>Disabled</key><false/><key>Umask</key>'),
+      text.replace('<key>KeepAlive</key>\n  <true/>', '<key>KeepAlive</key>\n  <false/>'),
+      text.replace('<integer>63</integer>', '<integer>18</integer>'),
+      text.replace('<string>/usr/bin:/bin</string>', '<string>/opt/homebrew/bin:/usr/bin:/bin</string>'),
+    ]
+    for (const c of changed) {
+      expect(c).not.toBe(text)
+      writeFileSync(mdPlist, c)
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus).deny).toBe(true)
+    }
+    const real = join(home, 'bubek-mediator-real.plist')
+    writeFileSync(real, fixture())
+    rmSync(mdPlist, { force: true })
+    symlinkSync(real, mdPlist)
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus).deny).toBe(true)
+    unlinkSync(mdPlist)
+    expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${real}` }, pulzus).deny).toBe(true)
+  })
+  it('another label: a near name is refused for bootstrap and bootout', () => {
+    for (const label of ['local.bubek.mediator2', 'local.bubek.mediators', 'local.bubek-mediator', 'Local.bubek.mediator', 'local.bubek.mediator.plist']) {
+      const p = join(agentsDir, `${label}.plist`)
+      writeFileSync(p, fixture())
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${p}` }, pulzus).deny).toBe(true)
+      expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${label}` }, pulzus).deny).toBe(true)
+    }
+  })
+  it('the mediator plist under the core, health or engine label, and theirs under the mediator label, are refused', () => {
+    for (const label of ['local.bubek', 'local.bubek.health', 'local.bubek.engine']) {
+      const p = join(agentsDir, `${label}.plist`)
+      writeFileSync(p, fixture())
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${p}` }, pulzus).deny).toBe(true)
+      writeFileSync(mdPlist, readFileSync(join(__dirname, 'fixtures', `${label}.plist`)))
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus).deny).toBe(true)
+    }
+  })
+  it('the same bootstrap and bootout from any other agent (the mediator itself included) are refused', () => {
+    writeFileSync(mdPlist, fixture())
+    for (const agent of ['kernel', 'dave', 'klodel', 'viktor', 'bubek-mediator', 'juro']) {
+      const other = { ...pulzus, agent, configDirAgent: agent }
+      expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, other).deny).toBe(true)
+      expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${MD}` }, other).deny).toBe(true)
+    }
+  })
+})
+
 describe('the tilde bootstrap path is compared unnormalized (Viktor 63119 MEDIUM, card 46c66de0)', () => {
   // join() drops "lnk/.." as text, the kernel resolves the link first: the gate hashed the approved file while
   // launchctl opened another one. Both Bubek labels, the old local.bubek too (the gap predates the health label).
   const other = mkdtempSync(join(tmpdir(), 'launchd-ops-other-'))
   afterAll(() => rmSync(other, { recursive: true, force: true }))
-  for (const label of ['local.bubek.health', 'local.bubek', 'local.bubek.engine']) {
+  for (const label of ['local.bubek.health', 'local.bubek', 'local.bubek.engine', 'local.bubek.mediator']) {
     it(`${label}: ~/lnk/../, ~/Library/../Library/ and ~//Library/ are refused; the exact ~/ path passes`, () => {
       const approved = readFileSync(join(__dirname, 'fixtures', `${label}.plist`))
       const exact = join(agentsDir, `${label}.plist`)

@@ -159,7 +159,7 @@ const SCHEDULER_READ_RX = new RegExp(String.raw`(^|${SCHED_BOUNDARY}\s*)${SCHED_
 // boundary is a separate uid (H1).
 export const LAUNCHD_OPS_AGENTS = new Set(['pulzus'])
 export const LAUNCHD_KICKSTART_LABELS = new Set(['com.klodel.dashboard', 'hu.myshp.szamla.worker', 'hu.myshp.marabel-watchdog', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato'])
-export const LAUNCHD_BOOT_LABELS = new Set(['hu.myshp.szamla.worker', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato', 'hu.myshp.vesz-kapcsolo', 'com.marveen.host-restart-watchdog', 'com.marveen.host-monitor', 'com.marveen.daily-cleanup', 'com.marveen.mem-relief', 'com.marveen.konyveles-hydrate', 'local.bubek', 'local.bubek.health', 'local.bubek.engine'])
+export const LAUNCHD_BOOT_LABELS = new Set(['hu.myshp.szamla.worker', 'hu.myshp.marabel-incident-passziv', 'hu.myshp.szamla.mozgato', 'hu.myshp.vesz-kapcsolo', 'com.marveen.host-restart-watchdog', 'com.marveen.host-monitor', 'com.marveen.daily-cleanup', 'com.marveen.mem-relief', 'com.marveen.konyveles-hydrate', 'local.bubek', 'local.bubek.health', 'local.bubek.engine', 'local.bubek.mediator'])
 export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // K1 (Viktor 3423, card ad7d3eaa): the worker runs under sandbox-exec denying writes under
   // ~/Library/CloudStorage, plus the ~/Library and ~ directory nodes so a parent rename cannot
@@ -407,6 +407,15 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // on the host until this window) STAYS approved as the package's rollback; the 557a2537 one (e0f7bd67, the rollback
   // kept by PR 533) is no longer approved (Viktor 70764: the set holds at most two).
   'local.bubek.engine': new Set(['0c91ca43cab5e537d947e13039c0035df60e0d2abbeba3b1d20059751b4e96a9', 'ea0771e20893318d0db4aa3c9f6acd5ba0d60e8991c1e11c177596995ced0ff1']),
+  // Card e87fea66 (runbook mediator-elesites-runbook-1220 step 5.3; Pulzus 72618, the window MEHET Klodel 72608 as
+  // Pulzus quotes it): the BubekAI mediator, a new LaunchAgent. The plist is the only form the dashboard's release
+  // gate accepts (src/web/mediator-plist.ts, PR 536), printed by scripts/mediator-plist.ts from the prod checkout for
+  // the engine run tree engine-run-4b4b1fc0, byte-identical to local.bubek.mediator.plist.new of Pulzus's package
+  // agents/pulzus/work/mediator-1221 (re-rendered independently from this tree's module with the prod root: the same
+  // bytes). The mediator runs under sandbox-exec with the kc-v7-mediator profile inline, RunAtLoad + KeepAlive;
+  // bootstrap and bootout only, nothing kickstarts it. A new service: no rollback hash (the way back is bootout and
+  // setting the plist aside). Another run tree, install root, Node.js or config path changes the text: a new hash.
+  'local.bubek.mediator': new Set(['4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
