@@ -699,23 +699,33 @@ describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pul
     + '(allow file-read-metadata (literal "/Users/klodel/archivum"))\n\n'
   const R2_PLIST = (text: string) => { expect(text.split(R3_RENDERED)).toHaveLength(2); return text.replace(R3_RENDERED, '') }
   const sha256Hex = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
+  // The engine-run-4b4b1fc0 plist (dd2f3ce9, on the host before the decddb4b window): the fixture with its run tree.
+  const BACK = (text: string) => { expect(text.split('engine-run-decddb4b')).toHaveLength(2); return text.replace('engine-run-decddb4b', 'engine-run-4b4b1fc0') }
   it('bootstrap of the approved plist and bootout pass; kickstart is refused', () => {
     writeFileSync(mdPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c')
+    expect(ok.launchdOps[0].plist_sha256).toBe('6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58')
     expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${MD}.plist` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${MD}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
     expect(gateDecision('Bash', { command: `${L} kickstart gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
   })
-  it('the approved set is exactly this one plist (the kc-v7-mediator-r3 render): no rollback hash', () => {
-    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'])
+  it('the approved set is exactly the decddb4b plist and the 4b4b1fc0 one (its rollback), both the r3 render', () => {
+    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58', 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'])
+  })
+  it('the engine-run-4b4b1fc0 plist (dd2f3ce9, PR 546) stays approved as the rollback of the decddb4b window', () => {
+    const back = BACK(fixture().toString('utf8'))
+    expect(sha256Hex(back)).toBe('dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c')
+    writeFileSync(mdPlist, back)
+    const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus)
+    expect(ok.deny).toBe(false)
+    expect(ok.launchdOps[0].plist_sha256).toBe('dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c')
   })
   it('another run tree, install root, Node.js, config path, no sandbox, an added key, no KeepAlive, a symlink: refused', () => {
     const text = fixture().toString('utf8')
     const changed = [
-      text.replace('engine-run-4b4b1fc0', 'engine-run-7734e543'),
+      text.replace('engine-run-decddb4b', 'engine-run-7734e543'),
       text.replace('/ops/mediator/mediator.ts', '/ops/mediator/other.ts'),
       // printed from a worktree instead of the prod checkout: every install-root path moves
       text.split('/Users/klodel/marveen/').join('/Users/klodel/marveen/agents/kernel/repos/wt/'),
@@ -729,13 +739,16 @@ describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pul
       text.replace('<string>/usr/bin:/bin</string>', '<string>/opt/homebrew/bin:/usr/bin:/bin</string>'),
       // the earlier released plist (4962fb89, the kc-v7-mediator render the helper fails under; card e87fea66 6(a)):
       // no longer approved, no rollback to it
-      OLD_PLIST(R2_PLIST(text)),
+      OLD_PLIST(R2_PLIST(BACK(text))),
       // the r2 plist (0ba1ac1b, the live one before the mail archive slice; it reads the whole archive folder): no longer
       // approved, no rollback to it
+      R2_PLIST(BACK(text)),
+      // the decddb4b run tree under the earlier profiles: never approved
       R2_PLIST(text),
+      OLD_PLIST(R2_PLIST(text)),
     ]
-    expect(sha256Hex(R2_PLIST(text))).toBe('0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777')
-    expect(sha256Hex(OLD_PLIST(R2_PLIST(text)))).toBe('4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d')
+    expect(sha256Hex(R2_PLIST(BACK(text)))).toBe('0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777')
+    expect(sha256Hex(OLD_PLIST(R2_PLIST(BACK(text))))).toBe('4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d')
     for (const c of changed) {
       expect(c).not.toBe(text)
       writeFileSync(mdPlist, c)

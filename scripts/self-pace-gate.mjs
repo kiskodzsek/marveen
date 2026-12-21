@@ -458,7 +458,13 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // kc-v7-mediator-r3 (block (M8): the mail archive folder refused for reading except its database, its rollback journal
   // and the folder's metadata). It differs from 0ba1ac1b only in the inline profile text. No rollback hash, as with
   // r2: the dashboard no longer releases the 0ba1ac1b plist (plist-mismatch), so it would run without its key.
-  'local.bubek.mediator': new Set(['dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c']),
+  // Re-pinned 2026-12-21 (cards e87fea66 + 1e5c17fe, the second install window with core-health-ff58b1c8): the plist of
+  // the run tree engine-run-decddb4b (bubek main decddb4b: the mediator code of PR 321), byte-identical to
+  // local.bubek.mediator.plist.new of Pulzus's package agents/pulzus/work/mediator-decddb4b. It differs from dd2f3ce9
+  // only in the mediator.ts path (the run tree); same profile (r3), config path, PATH and HOME. dd2f3ce9 (the
+  // engine-run-4b4b1fc0 plist, on the host until this window) STAYS approved as the rollback: it is still the accepted
+  // form (r3), and mediator-plist.ts keeps it released too, so putting the old plist back runs with its key.
+  'local.bubek.mediator': new Set(['6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58', 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
