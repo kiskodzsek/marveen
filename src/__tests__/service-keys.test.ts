@@ -50,7 +50,7 @@ function gateEnv(tag: string, plist?: (good: string) => string, runTree = 'engin
   writeFileSync(join(la, 'local.bubek.mediator.plist'), plist ? plist(good) : good, { mode: 0o600 })
   const released = renderMediatorPlist({ root: ROOT, home, node: `${sup}/runtime/node-22.23.5-darwin-arm64/bin/node`,
     codeTree: `${home}/bubekai-poc/engine-run-7734e543`, config: `${sup}/mediator-config.json` })
-  return { home, launchAgentsDir: la, releasedPlistSha256: new Set([createHash('sha256').update(released, 'utf8').digest('hex')]) }
+  return { home, launchAgentsDir: la, releasedPlistSha256: [createHash('sha256').update(released, 'utf8').digest('hex')] }
 }
 const GATE = gateEnv('ok')
 let n = 0
@@ -215,7 +215,7 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
   })
   it('L1: without a fixture set the pinned set decides; the fixture plist is not in it, so no key', () => {
     const { releasedPlistSha256: fixture, ...pinned } = gateEnv('pinned')
-    for (const h of fixture!) expect(MEDIATOR_RELEASED_PLIST_SHA256.has(h)).toBe(false)
+    for (const h of fixture!) expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(h)).toBe(false)
     refused(pinned, 'plist-not-released')
   })
   it('the control: the accepted plist passes the gate (the key itself is the (c) cases)', () => {
@@ -250,11 +250,41 @@ describe('the released pin: engine-run-4b4b1fc0 (4962fb89)', () => {
     for (const v of OFF_BY_ONE) {
       const t = renderMediatorPlist(v)
       expect(t.length).toBe(renderMediatorPlist(PROD_V).length)
-      expect(MEDIATOR_RELEASED_PLIST_SHA256.has(sha(t)), v.codeTree + v.node).toBe(false)
+      expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(sha(t)), v.codeTree + v.node).toBe(false)
     }
   })
   it('the released set and the self-pace gate\'s pin of local.bubek.mediator are the same set', () => {
     expect([...MEDIATOR_RELEASED_PLIST_SHA256].sort()).toEqual([...LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator']].sort())
+  })
+  // Card 7d180eed (security review INFO of the pin): the released set was a Set, add() released another plist at run
+  // time. Every in-place change is refused, and the gate still refuses an unreleased plist after the tries.
+  it('the released set takes no change at run time: push, index write, length, defineProperty, a Set\'s add', () => {
+    const set = MEDIATOR_RELEASED_PLIST_SHA256 as string[]
+    const other = '0'.repeat(64)
+    expect(Object.isFrozen(set)).toBe(true)
+    expect(() => set.push(other)).toThrow(TypeError)
+    expect(() => { set[1] = other }).toThrow(TypeError)
+    expect(() => { set[0] = other }).toThrow(TypeError)
+    expect(() => { set.length = 0 }).toThrow(TypeError)
+    expect(() => Object.defineProperty(set, '1', { value: other })).toThrow(TypeError)
+    expect(() => set.splice(0, 1, other)).toThrow(TypeError)
+    expect(typeof (set as unknown as { add?: unknown }).add).toBe('undefined')
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
+  })
+  it('after a try to release the fixture plist\'s hash, the gate on the pinned set still refuses it', () => {
+    const { releasedPlistSha256: fixture, ...pinned } = gateEnv('frozen-try')
+    // Whatever the set's kind, every way in: push and an index write (an array), add (a Set, the earlier kind).
+    const set = MEDIATOR_RELEASED_PLIST_SHA256 as unknown as { push?: (h: string) => void; add?: (h: string) => void; [i: number]: string }
+    for (const h of fixture!) {
+      for (const tryIt of [() => set.push?.(h), () => set.add?.(h), () => { set[1] = h }]) {
+        try { tryIt() } catch { /* refused: the point */ }
+      }
+    }
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
+    getDb().prepare('DELETE FROM agent_keys').run()
+    const r = provisionServiceKeys(base(), Date.now(), pinned)
+    expect(r.results[0]).toEqual({ name: SVC, state: 'failed', reason: 'plist-not-released' })
+    expect(liveRows(SVC)).toHaveLength(0)
   })
   // The gate itself on the pinned set (no fixture set): the install root must be the canonical prod root, so this runs
   // on the mini only (CI has no /Users/klodel/marveen). Only reads: the plist from a fixture LaunchAgents folder.

@@ -28,7 +28,7 @@ export type ServiceKeyResult = { readonly name: string } & (AgentKeyProvision | 
 const LOCAL = { isMainAgent: false, isRemote: false, runAsUser: null } as const
 
 // releasedPlistSha256: the tests' fixture hashes; absent = the pinned MEDIATOR_RELEASED_PLIST_SHA256 (the dashboard).
-export type ServiceKeyGateEnv = { readonly home: string; readonly launchAgentsDir: string; readonly releasedPlistSha256?: ReadonlySet<string> }
+export type ServiceKeyGateEnv = { readonly home: string; readonly launchAgentsDir: string; readonly releasedPlistSha256?: readonly string[] }
 
 const PLIST_MAX_BYTES = 256 * 1024
 const PLIST_LABELS: Readonly<Record<string, string>> = Object.freeze({ [MEDIATOR_HOLDER]: MEDIATOR_LABEL })
@@ -76,7 +76,7 @@ export function servicePlistRefusal(name: string, agentsBase: string, env: Servi
     const r = checkMediatorPlist(buf.toString('utf8'), { root, home: env.home })
     if (!r.ok) return `plist-${r.reason}`
     const released = env.releasedPlistSha256 ?? MEDIATOR_RELEASED_PLIST_SHA256
-    return released.has(createHash('sha256').update(buf).digest('hex')) ? null : 'plist-not-released'
+    return released.includes(createHash('sha256').update(buf).digest('hex')) ? null : 'plist-not-released'
   } finally {
     closeSync(fd)
   }
