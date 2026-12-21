@@ -219,6 +219,16 @@
 ;;      every component of the path). Not its listing, not any other file in it: (M6) still refuses those.
 (allow file-read-metadata (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config"))
 
+;; ---- mediator r3 (card e87fea66, the mail archive slice of 2026-12-21).
+
+;; (M8) the mail archive: the database and its rollback journal only, and the folder's own metadata so a read-only
+;;      open resolves the path. Not the folder listing, not the attachments, not any other file below it.
+(deny file-read* (subpath "/Users/klodel/archivum"))
+(allow file-read*
+  (literal "/Users/klodel/archivum/archivum.db")
+  (literal "/Users/klodel/archivum/archivum.db-journal"))
+(allow file-read-metadata (literal "/Users/klodel/archivum"))
+
 ;; ---- BubekAI engine (card 1315492b). Deny only, appended to every profile before the LaunchAgents block.
 
 ;; (BE) the engine data folder (operator and core tokens, engine.db, gates, spool): not read, listed, written, linked,

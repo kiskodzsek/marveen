@@ -35,7 +35,7 @@ describe('BubekAI engine block: the text', () => {
     expect(strip(KC_BUBEK_MEDIATOR_REOPEN).trim()).toBe(REOPEN)
   })
   it('every profile: template, then the block, then (the mediator profiles only) the reopen, then the LaunchAgents block last', () => {
-    expect([...MEDIATOR_PROFILES]).toEqual(['kc-v7-mediator', 'kc-v7-mediator-r2'])
+    expect([...MEDIATOR_PROFILES]).toEqual(['kc-v7-mediator', 'kc-v7-mediator-r2', 'kc-v7-mediator-r3'])
     expect(Object.keys(SANDBOX_PROFILES).length).toBeGreaterThan(0)
     for (const [name, p] of Object.entries(SANDBOX_PROFILES)) {
       const self = p.onlyFor ?? 'kernel'

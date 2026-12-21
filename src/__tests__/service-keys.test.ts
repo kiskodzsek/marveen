@@ -242,8 +242,12 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
 // Re-pinned 2026-12-21 (card e87fea66, runbook 6(a)): the same variable parts rendered with kc-v7-mediator-r2 hash to
 // 0ba1ac1b; the earlier pin 4962fb89 (the kc-v7-mediator render, under which the vault headers helper fails) is no
 // longer released.
-describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r2 (0ba1ac1b)', () => {
-  const PIN = '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777'
+// Re-pinned 2026-12-21 (card e87fea66, the mail archive slice): the same variable parts rendered with kc-v7-mediator-r3
+// hash to dd2f3ce9; the r2 pin 0ba1ac1b (the live plist before the slice, which reads the whole archive folder) is no
+// longer released.
+describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r3 (dd2f3ce9)', () => {
+  const PIN = 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'
+  const R2_PIN = '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777'
   const EARLIER = '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'
   const PROD_ROOT = '/Users/klodel/marveen'
   const PROD_HOME = '/Users/klodel'
@@ -259,18 +263,23 @@ describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r2 (0ba1ac1b
     expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
     expect(sha(renderMediatorPlist(PROD_V))).toBe(PIN)
   })
-  // The earlier released plist: the same render with the kc-v7-mediator profile text in place of the r2 one.
-  const earlierPlist = () => {
+  // An earlier released plist: the same render with an earlier mediator profile's text in place of the r3 one.
+  const earlierPlist = (profile = 'kc-v7-mediator') => {
     const x = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const p = (name: string) => x(renderSandboxProfile(name, { root: PROD_ROOT, home: PROD_HOME, self: 'bubek-mediator' }))
-    const parts = renderMediatorPlist(PROD_V).split(p('kc-v7-mediator-r2'))
+    const parts = renderMediatorPlist(PROD_V).split(p('kc-v7-mediator-r3'))
     expect(parts).toHaveLength(2)
-    return parts.join(p('kc-v7-mediator'))
+    return parts.join(p(profile))
   }
   it('the earlier pin (4962fb89, the kc-v7-mediator render) is no longer released, nor pinned in the gate', () => {
     expect(sha(earlierPlist())).toBe(EARLIER)
     expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(EARLIER)).toBe(false)
     expect(LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator'].has(EARLIER)).toBe(false)
+  })
+  it('the r2 pin (0ba1ac1b, the kc-v7-mediator-r2 render) is no longer released, nor pinned in the gate', () => {
+    expect(sha(earlierPlist('kc-v7-mediator-r2'))).toBe(R2_PIN)
+    expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(R2_PIN)).toBe(false)
+    expect(LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator'].has(R2_PIN)).toBe(false)
   })
   it('a plist one byte off (another run tree, another node) is not released', () => {
     for (const v of OFF_BY_ONE) {
@@ -315,7 +324,7 @@ describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r2 (0ba1ac1b
   // The gate itself on the pinned set (no fixture set): the install root must be the canonical prod root, so this runs
   // on the mini only (CI has no /Users/klodel/marveen). Only reads: the plist from a fixture LaunchAgents folder.
   const onProdHost = (() => { try { return realpathSync(PROD_ROOT) === PROD_ROOT } catch { return false } })()
-  it.skipIf(!onProdHost)('the gate on the pinned set: the prod plist passes, a plist one byte off gets plist-not-released, the earlier pin plist-mismatch', () => {
+  it.skipIf(!onProdHost)('the gate on the pinned set: the prod plist passes, a plist one byte off gets plist-not-released, the earlier pins plist-mismatch', () => {
     const la = join(ROOT, 'prod-pin-la')
     mkdirSync(la, { mode: 0o700 })
     chmodSync(la, 0o700)
@@ -324,9 +333,11 @@ describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r2 (0ba1ac1b
     writeFileSync(f, renderMediatorPlist(PROD_V), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env)).toBeNull()
     // the earlier pin is refused one step before the released set: it is no longer the accepted form (the gate
-    // re-renders with MEDIATOR_PROFILE kc-v7-mediator-r2), so a revert of the pin alone cannot bring it back
+    // re-renders with MEDIATOR_PROFILE kc-v7-mediator-r3), so a revert of the pin alone cannot bring it back
     writeFileSync(f, earlierPlist(), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the earlier pin').toBe('plist-mismatch')
+    writeFileSync(f, earlierPlist('kc-v7-mediator-r2'), { mode: 0o600 })
+    expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the r2 pin').toBe('plist-mismatch')
     for (const v of OFF_BY_ONE) {
       writeFileSync(f, renderMediatorPlist(v), { mode: 0o600 })
       expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), v.codeTree + v.node).toBe('plist-not-released')

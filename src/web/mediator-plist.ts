@@ -13,7 +13,9 @@ export const MEDIATOR_LABEL = 'local.bubek.mediator'
 export const MEDIATOR_HOLDER = 'bubek-mediator'
 // kc-v7-mediator-r2 (card e87fea66, runbook 6(a) of 2026-12-21): under kc-v7-mediator the vault headers helper could not
 // resolve its own key path and the mediator got no Stripe header (fail closed); r2 adds only that folder's metadata.
-export const MEDIATOR_PROFILE = 'kc-v7-mediator-r2'
+// kc-v7-mediator-r3 (card e87fea66, the mail archive slice of 2026-12-21): r2 plus block (M8), the mail archive folder
+// refused for reading except its database, its rollback journal and the folder's own metadata.
+export const MEDIATOR_PROFILE = 'kc-v7-mediator-r3'
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
 // Released plists (security review L1): the sha256 of the exact plist bytes of a released run tree. The release gate
@@ -30,8 +32,11 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 // it differs from 4962fb89 only in the inline profile text. 4962fb89 is no longer released: under the new
 // MEDIATOR_PROFILE it is not the accepted form any more (checkMediatorPlist re-renders with r2), and its profile is
 // the one the helper fails under. The way back is reverting this change, not bootstrapping the old plist.
+// dd2f3ce9 (card e87fea66, the mail archive slice of 2026-12-21): the same run tree's plist with MEDIATOR_PROFILE
+// kc-v7-mediator-r3; it differs from 0ba1ac1b only in the inline profile text (block (M8)). 0ba1ac1b is no longer
+// released, for the same reason as 4962fb89 before it: checkMediatorPlist re-renders with r3.
 export const MEDIATOR_RELEASED_PLIST_SHA256: readonly string[] = Object.freeze([
-  '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777',
+  'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c',
 ])
 
 export type MediatorPlistInput = { root: string; home: string; node: string; codeTree: string; config: string }
