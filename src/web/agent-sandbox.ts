@@ -13,6 +13,7 @@ import { KC_V6_JURO_TEMPLATE } from './sandbox/kc-v6-juro-template.js'
 import { KC_V7_TEMPLATE } from './sandbox/kc-v7-template.js'
 import { KC_V7_JURO_TEMPLATE } from './sandbox/kc-v7-juro-template.js'
 import { KC_V7_MEDIATOR_TEMPLATE } from './sandbox/kc-v7-mediator-template.js'
+import { KC_V7_MEDIATOR_R2_TEMPLATE } from './sandbox/kc-v7-mediator-r2-template.js'
 import { KC_V9_TEMPLATE } from './sandbox/kc-v9-template.js'
 import { KC_V9_JURO_TEMPLATE } from './sandbox/kc-v9-juro-template.js'
 
@@ -34,7 +35,16 @@ import { KC_V9_JURO_TEMPLATE } from './sandbox/kc-v9-juro-template.js'
 //   can still write them, as it can write anything of the user's.
 
 // onlyFor: the one agent the profile may be rendered for (a profile that opens something for one agent only).
-export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha256: string; onlyFor?: string }>> = Object.freeze({
+// Frozen in depth (card e87fea66, security review of the r2 head): the table AND every entry. With the table frozen
+// only, code running in the dashboard process could delete or rewrite an entry's onlyFor (or its template and hash
+// together), and a one-agent profile then rendered for any agent. An entry holds strings only, so freezing the entry
+// freezes all of it; a non-string field added later would need its own freeze (the test checks every field's kind).
+type SandboxProfile = Readonly<{ template: string; sha256: string; onlyFor?: string }>
+function freezeProfiles(t: Record<string, { template: string; sha256: string; onlyFor?: string }>): Readonly<Record<string, SandboxProfile>> {
+  for (const e of Object.values(t)) Object.freeze(e)
+  return Object.freeze(t)
+}
+export const SANDBOX_PROFILES: Readonly<Record<string, SandboxProfile>> = freezeProfiles({
   'kc-v4': { template: KC_V4_TEMPLATE, sha256: '057b2693f5eafc1ae3aa539d8850264ffea9a9d41f23f2ede72128b89c246817' },
   // kc-v4 + blocks (10), (11): the dashboard database refused, its ancestors not renamable (reviews 58674, 58705; decision 58680).
   'kc-v5': { template: KC_V5_TEMPLATE, sha256: '132610ca60ca90381a97397ec67a194d3100c5a8a0a45ba240a2422683cc30a4' },
@@ -51,6 +61,9 @@ export const SANDBOX_PROFILES: Readonly<Record<string, { template: string; sha25
   // kc-v7 + block (M): the BubekAI mediator, a LaunchAgent that is no agent (card e87fea66). Network only to 3420, 8470
   // and 47812 on localhost, only the bundled node runs, no write outside its own run and logs folders.
   'kc-v7-mediator': { template: KC_V7_MEDIATOR_TEMPLATE, sha256: '9d92ee56146c2a144909b1b055271e77b5baa9dd61cca87dc5e0a39260c0e65f', onlyFor: 'bubek-mediator' },
+  // kc-v7-mediator + block (M7): the metadata of the mediator's own .claude-config folder, so the vault headers helper's
+  // realpath of its key resolves (card e87fea66, runbook 6(a) of 2026-12-21: under kc-v7-mediator the helper fails closed).
+  'kc-v7-mediator-r2': { template: KC_V7_MEDIATOR_R2_TEMPLATE, sha256: '2e6a3c81ec0bcebc373c251356e9489d529c31667da5c663e27cff97cb722e17', onlyFor: 'bubek-mediator' },
   // kc-v7 + blocks (20)-(22) with (21a): the write allowlist (card cd62fff1): no write below the install root or the home folder
   // except the own folder (minus the files unsandboxed processes read), new git objects, the own branch prefix and the own
   // worktrees. kc-v9-juro: the same block on kc-v7-juro. Deny only; the LaunchAgents block stays last.
@@ -65,13 +78,17 @@ export const KC_LAUNCHAGENTS_SHA256 = '8de3b2754758546c8ece4201901f59a4d1e53fdf3
 
 // Card 1315492b (a condition before the mediator's live key): appended to EVERY rendered profile after its template and
 // before the LaunchAgents block: the BubekAI engine data folder is neither read nor written, the engine run trees are
-// not written, and their parent folders are not renamed. For kc-v7-mediator only, its token folder is read again right
-// after. Pinned over the block and the reopen together.
+// not written, and their parent folders are not renamed. For the mediator's profiles only (MEDIATOR_PROFILES), its token
+// folder is read again right after. Pinned over the block and the reopen together.
 export const KC_BUBEK_ENGINE_SHA256 = 'bb49902fbbdaf236a1c376b58fdbe275564f6c669b9d297f20ecef983f49d737'
 
 // The text every render appends to the template, in order (the LaunchAgents block last).
+// The mediator's profiles: the token folder reopen follows the engine block for these names only. The list is kept for
+// documentation and tests; the decision below compares the names with ===, so no built-in method looked up at call time
+// (Array.prototype.includes, which code in the process could rewrite) can open the reopen for another profile.
+export const MEDIATOR_PROFILES: readonly string[] = Object.freeze(['kc-v7-mediator', 'kc-v7-mediator-r2'])
 export function kcProfileTail(profile: string): string {
-  return KC_BUBEK_ENGINE_BLOCK + (profile === 'kc-v7-mediator' ? KC_BUBEK_MEDIATOR_REOPEN : '') + KC_LAUNCHAGENTS_BLOCK
+  return KC_BUBEK_ENGINE_BLOCK + ((profile === 'kc-v7-mediator' || profile === 'kc-v7-mediator-r2') ? KC_BUBEK_MEDIATOR_REOPEN : '') + KC_LAUNCHAGENTS_BLOCK
 }
 
 // Card 869b949c: every sandboxed agent gets its own TMPDIR, this folder below its agent folder (0700, owned by the

@@ -3,7 +3,7 @@
 // from its three variable parts (the bundled node, the engine run tree, the config) gives the same bytes. So the
 // checker never has to parse a plist: anything else (another profile text, a missing sandbox-exec, an extra key or
 // environment variable, another working folder) is a mismatch.
-// The program runs as `/usr/bin/sandbox-exec -p <kc-v7-mediator rendered for this host> <node> ... mediator.ts`, so
+// The program runs as `/usr/bin/sandbox-exec -p <MEDIATOR_PROFILE rendered for this host> <node> ... mediator.ts`, so
 // the profile holds from the first instruction of the mediator (security review of the plan: the profile is required).
 // Environment: PATH and HOME only. The plist's hash is pinned in the self-pace gate when a run tree that holds the
 // mediator is released (the run tree is part of the text), as for the engine plist.
@@ -11,7 +11,9 @@ import { renderSandboxProfile } from './agent-sandbox.js'
 
 export const MEDIATOR_LABEL = 'local.bubek.mediator'
 export const MEDIATOR_HOLDER = 'bubek-mediator'
-export const MEDIATOR_PROFILE = 'kc-v7-mediator'
+// kc-v7-mediator-r2 (card e87fea66, runbook 6(a) of 2026-12-21): under kc-v7-mediator the vault headers helper could not
+// resolve its own key path and the mediator got no Stripe header (fail closed); r2 adds only that folder's metadata.
+export const MEDIATOR_PROFILE = 'kc-v7-mediator-r2'
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
 // Released plists (security review L1): the sha256 of the exact plist bytes of a released run tree. The release gate
@@ -24,8 +26,12 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 // A frozen array, not a Set (card 7d180eed, security review INFO of the 4962fb89 pin): ReadonlySet is a type only, the
 // Set itself took add() at run time, so code running in the dashboard process could release another plist; a frozen
 // array takes no push, no index write and no length change (TypeError in strict mode).
+// 0ba1ac1b (card e87fea66, runbook 6(a) of 2026-12-21): the same run tree's plist with MEDIATOR_PROFILE kc-v7-mediator-r2;
+// it differs from 4962fb89 only in the inline profile text. 4962fb89 is no longer released: under the new
+// MEDIATOR_PROFILE it is not the accepted form any more (checkMediatorPlist re-renders with r2), and its profile is
+// the one the helper fails under. The way back is reverting this change, not bootstrapping the old plist.
 export const MEDIATOR_RELEASED_PLIST_SHA256: readonly string[] = Object.freeze([
-  '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d',
+  '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777',
 ])
 
 export type MediatorPlistInput = { root: string; home: string; node: string; codeTree: string; config: string }

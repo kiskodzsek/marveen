@@ -415,7 +415,11 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // bytes). The mediator runs under sandbox-exec with the kc-v7-mediator profile inline, RunAtLoad + KeepAlive;
   // bootstrap and bootout only, nothing kickstarts it. A new service: no rollback hash (the way back is bootout and
   // setting the plist aside). Another run tree, install root, Node.js or config path changes the text: a new hash.
-  'local.bubek.mediator': new Set(['4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d']),
+  // Re-pinned 2026-12-21 (card e87fea66, runbook 6(a); Klodel 72789 decision (A)): the same run tree's plist rendered
+  // with MEDIATOR_PROFILE kc-v7-mediator-r2 (block (M7): the metadata of the mediator's own .claude-config folder, so
+  // the vault headers helper resolves its key path). It differs from 4962fb89 only in the inline profile text. No
+  // rollback hash: the old plist is no longer the release form (no key) and its profile is the failing one.
+  'local.bubek.mediator': new Set(['0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
