@@ -1,0 +1,278 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.bubek.mediator</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/sandbox-exec</string>
+    <string>-p</string>
+    <string>;; kc-deny-v4.sb.tmpl -- card 6aa0a853, plan round 4 (Viktor 53351, 53359). NOT live. Base: kc-deny-v3.sb (blocks 1-6 unchanged).
+;; Goal: no process under this profile reads a keychain secret, whatever its command text; none can have a process
+;; OUTSIDE the profile run a command for it; and it cannot pick up the fleet's full-power credentials (the shared
+;; dashboard token, the fleet Claude token, the root .env) to ask the dashboard to run something outside it.
+;; It is no full secret isolation: an agent's own files, its own MCP configuration and every other file stay readable.
+(version 1)
+(allow default)
+
+;; (1) keychain database files: the user's, the system's, any *.keychain / *.keychain-db by name
+(deny file-read* file-write*
+  (subpath "/Users/klodel/Library/Keychains")
+  (subpath "/Library/Keychains")
+  (regex #"\.keychain(-db)?$"))
+
+;; (2) the keychain servers (file keychains: securityd; data-protection keychain: secd)
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.secd"))
+
+;; (3) the fleet's full-power credentials, every copy by name (Viktor 53265 HIGH 1; the copies in store/ and backups/
+;;     are listed on card 0254ec0f): without them the dashboard's command-running endpoints are out of reach. Until the
+;;     narrow per-agent token (card 45dea12e) exists, this also keeps a sandboxed agent off the dashboard API entirely.
+(deny file-read* file-write*
+  (regex #"/\.dashboard-token")
+  (regex #"/\.claude-oauth-token")
+  (literal "/Users/klodel/marveen/.env")
+  (regex #"^/Users/klodel/marveen/(store|backups)/(.*/)?\.env"))
+
+;; (4) escape through a local server (Viktor 53265 HIGH 2: a tmux server on a custom -S path was open in v2): every
+;;     outbound unix-socket connect is refused; allowed only what the fleet's natural commands were measured to need
+;;     (sock-measure-2.txt: name resolution).
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (literal "/private/var/run/mDNSResponder")))
+;; the tmux socket folders also by file (a server is found by its folder too)
+(deny file-read* file-write* (regex #"/tmux-[0-9]+/"))
+
+;; (5) Apple events, LaunchServices
+(deny appleevent-send)
+(deny mach-lookup
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.coreservices.quarantine-resolver")
+  (global-name-regex #"^com\.apple\.lsd\."))
+
+;; (6) launchd, at, cron, ssh, osascript, open by binary (a first layer; the probe also measures the API paths
+;;     without the binaries: SMJobSubmit, NSAppleScript, NSWorkspace)
+(deny process-exec
+  (literal "/bin/launchctl")
+  (literal "/usr/bin/osascript")
+  (literal "/usr/bin/open")
+  (literal "/usr/bin/at") (literal "/usr/bin/batch") (literal "/usr/bin/atq") (literal "/usr/bin/atrm")
+  (literal "/usr/bin/crontab")
+  (literal "/usr/bin/ssh"))
+(deny network-outbound (remote ip "localhost:22"))
+
+;; ---- v4 (Viktor 53351, 53359; card 45dea12e slice 2). Rendered per agent: /Users/klodel/marveen = install root (regex-safe, the live
+;; root has no metacharacter), bubek-mediator = the agent id, /Users/klodel = the user's home. The later rule wins (SBPL).
+
+;; (7) narrow agent keys (45dea12e): no agent-api-key is read or written, wherever it lies; the folders on the way cannot
+;;     be renamed or removed (no other agent's folder moved onto the own path); then the own key, read only.
+(deny file-read* file-write* (regex #"/agent-api-key$"))
+(deny file-write*
+  (literal "/Users/klodel/marveen")
+  (literal "/Users/klodel/marveen/agents")
+  (regex #"^/Users/klodel/marveen/agents/[^/]+$")
+  (regex #"^/Users/klodel/marveen/agents/[^/]+/\.claude-config$")
+  (regex #"^/Users/klodel/marveen/agents/[^/]+/\.claude$")
+  (regex #"^/Users/klodel/marveen/agents/[^/]+/\.claude/channels$")
+  (literal "/Users/klodel/marveen/.claude"))
+(allow file-read* (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config/agent-api-key"))
+
+;; (8) localhost TCP, deny by default (Viktor 53351 1.): only the dashboard (the narrow key decides there). Any other port
+;;     only after its purpose and authentication were measured.
+(deny network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:3420"))
+
+;; (9) channel state (bot tokens), per agent (Viktor 53351 2.): the main agent's, every agent's and the user-level folder
+;;     refused; then the agent's own folder (its plugin runs under this profile and reads it).
+(deny file-read* file-write*
+  (subpath "/Users/klodel/marveen/.claude/channels")
+  (subpath "/Users/klodel/.claude/channels")
+  (regex #"^/Users/klodel/marveen/agents/[^/]+/\.claude/channels(/|$)"))
+(allow file-read* file-write* (subpath "/Users/klodel/marveen/agents/bubek-mediator/.claude/channels"))
+
+;; ---- v5 (security review 58674 HIGH; card 6aa0a853). The dashboard database and its copies: no content read, no write,
+;;      no hard link, under store/ and backups/ at any depth (the -wal, -shm and -journal side files included).
+
+;; (10) the dashboard database
+(deny file-read-data file-write*
+  (regex #"^/Users/klodel/marveen/(store|backups)/(.*/)?claudeclaw\.db(-wal|-shm|-journal)?$"))
+
+;; (11) the folders above path rules cannot be renamed (security review 58705 HIGH): a rule matches a path, so moving
+;;      an ancestor ("mv store store2") would expose the database, the store/backups .env copies (3) and the user-level
+;;      channel state (9) under a new path. The folder entries themselves: no rename, remove, chmod or utimes; new
+;;      files and folders inside them stay possible.
+(deny file-write*
+  (literal "/Users/klodel/marveen/store")
+  (literal "/Users/klodel/marveen/backups")
+  (literal "/Users/klodel/.claude"))
+
+;; (12) no clone, no folder carried out (security review 58735 HIGH): clonefile(2) on a folder copies the whole tree
+;;      without a per-file read check, so a clone of an ancestor exposed every path rule above under a new path; and a
+;;      folder below store/ or backups/ moved out ("mv backups/store-x mine/") took its database and .env copies along.
+;;      Refused: every clone (cp -c included), rename and rmdir of any folder below store/ and backups/. Still going:
+;;      cp, cp -R, ditto, new folders and files below store/, writing and removing files there.
+(deny file-clone)
+(deny file-write-unlink
+  (require-all (regex #"^/Users/klodel/marveen/(store|backups)/") (vnode-type DIRECTORY)))
+
+;; ---- v6 (card 869b949c). Per-agent temporary folders. Rendered per agent: -Users-klodel-marveen-agents-bubek-mediator = the agent folder's Claude Code
+;;      project name (its real path, every character but a letter or a digit written as '-'). Deny only, no allow:
+;;      the require-not keeps the own folders out of the deny, so every earlier rule (1)-(13) still holds inside them.
+
+;; (14) the user's shared temporary folder (getconf DARWIN_USER_TEMP_DIR). Not refused whole: macOS mktemp (no
+;;      template, -d, -t) takes this folder before TMPDIR (man mktemp; measured 2026-12-18), and 261 fleet scripts and
+;;      hooks call it. Refused: (a) listing the folder itself, so another agent's randomly named entries are not found
+;;      by a directory read; (b) whole, the browser profile, Playwright and Chrome singleton entries by name (cookies,
+;;      sockets, traces; the singleton prefixes after Viktor 69495).
+;;      The agent's own Playwright and every TMPDIR-aware tool write the own folder (launcher) instead.
+(deny file-read-data
+  (regex #"^/private/var/folders/[^/]+/[^/]+/T$"))
+(deny file-read* file-write*
+  (regex #"^/private/var/folders/[^/]+/[^/]+/T/(playwright_chromiumdev_profile-|playwright-artifacts-|pw-|puppeteer_dev_chrome_profile-|com\.google\.chrome\.for\.testing\.|com\.google\.Chrome\.|\.org\.chromium\.Chromium\.)[^/]*(/|$)"))
+
+;; (15) every other sandboxed agent's own temporary folder (the launcher's TMPDIR), the folder entry itself included
+(deny file-read* file-write*
+  (require-all
+    (regex #"^/Users/klodel/marveen/agents/[^/]+/\.sbx-tmp(/|$)")
+    (require-not (regex #"^/Users/klodel/marveen/agents/bubek-mediator/\.sbx-tmp(/|$)"))))
+
+;; (16) every other Claude Code project folder of this user (scratchpads, background task outputs of other sessions);
+;;      the top-level files of /private/tmp/claude-&lt;uid&gt;/ stay as they are (known limit)
+(deny file-read* file-write*
+  (require-all
+    (regex #"^/private/tmp/claude-[0-9]+/-[^/]*(/|$)")
+    (require-not (regex #"^/private/tmp/claude-[0-9]+/-Users-klodel-marveen-agents-bubek-mediator(/|$)"))))
+
+;; ---- v7 (cards efeedb88, 0031d482). Deny only, no allow.
+
+;; (17) the installer's on-demand service: an Xcode shim under an unknown name, xcode-select --install and any other
+;;      client that asks for the "Install Command Line Developer Tools" window is refused the lookup.
+(deny mach-lookup
+  (global-name "com.apple.dt.CommandLineTools.installondemand"))
+
+;; (18) programs an agent shell does not start: xcode-select, softwareupdate, the installer app itself, and the
+;;      debuggers and tracers (card 0031d482: lldb in /usr/bin and in the Command Line Tools, gdb, debugserver, dtruss,
+;;      dtrace, DevToolsSecurity), by their file name wherever they are installed.
+(deny process-exec*
+  (literal "/usr/bin/xcode-select")
+  (literal "/usr/sbin/softwareupdate")
+  (subpath "/System/Library/CoreServices/Install Command Line Developer Tools.app")
+  (regex #"/(lldb|lldb-[^/]+|gdb|debugserver|dtruss|dtrace|DevToolsSecurity)$"))
+
+;; ---- mediator (card e87fea66). One process, not an agent; rendered for bubek-mediator only.
+
+;; (M1) network: besides the dashboard (8), only the engine API and the Stripe connector on localhost; no other remote
+;;      ip (no internet, no name resolution) and no outbound unix socket at all (the (4) exception for mDNSResponder
+;;      is taken back). Its own listening socket lies under its run folder (M3).
+(deny network-outbound (remote ip "*:*"))
+(deny network-outbound (remote unix-socket))
+(allow network-outbound
+  (remote ip "localhost:3420")
+  (remote ip "localhost:8470")
+  (remote ip "localhost:47812"))
+
+;; (M2) programs: only the bundled node binary (the mediator itself and its one child, the vault headers helper); the
+;;      runtime folder holds other programs too (the Claude Code runtime), so the rule names the node binary only.
+(deny process-exec*)
+(allow process-exec* (regex #"^/Users/klodel/Library/Application Support/bubek/runtime/node-[^/]+/bin/node$"))
+
+;; (M3) writes: none, except its own run folder (the socket) and logs folder, and /dev/null. The mediator token and its
+;;      folder, the code tree, the config, its own key and everything else stay read only.
+(deny file-write*)
+(allow file-write*
+  (subpath "/Users/klodel/marveen/agents/bubek-mediator/run")
+  (subpath "/Users/klodel/marveen/agents/bubek-mediator/logs")
+  (literal "/dev/null"))
+
+;; (M4) signals: only to its own process group (the vault headers helper it starts); never to another process of the
+;;      user (the dashboard, the engine, an agent session). The kc-v4 base is allow default and has no signal rule.
+(deny signal (target others))
+
+;; (M5) native code: nothing written by the mediator itself is mapped executable (a prebuilt addon dropped into run/ or
+;;      logs/ and loaded with process.dlopen would run native code despite (M2)). Addons of the code tree still load.
+(deny file-map-executable
+  (subpath "/Users/klodel/marveen/agents/bubek-mediator/run")
+  (subpath "/Users/klodel/marveen/agents/bubek-mediator/logs"))
+
+;; (M6) reads: no credential and no engine data it does not need: the ssh keys, the user-level Claude Code folder, the
+;;      engine's secrets and database, the engine's data folder (its operator and core tokens, engine.db) except its
+;;      mediator/ folder (the mediator reads only its token there: an lstat of the folder and the token file), and every
+;;      agent's Claude config folder (credentials, transcripts). Its own key file and the mediator/ folder are read again
+;;      by the allows after it (the earlier (6)/(7) rules keep every other key unreadable). Subpath and regex forms, so
+;;      case, // and .. variants of a path land on the same canonical path.
+(deny file-read*
+  (subpath "/Users/klodel/.ssh")
+  (subpath "/Users/klodel/.claude")
+  (subpath "/Users/klodel/Library/Application Support/bubek/secrets")
+  (subpath "/Users/klodel/Library/Application Support/bubek/engine")
+  (regex #"^/Users/klodel/Library/Application Support/bubek/store\.db")
+  (regex #"^/Users/klodel/marveen/agents/[^/]+/\.claude-config(/|$)"))
+(allow file-read* (literal "/Users/klodel/marveen/agents/bubek-mediator/.claude-config/agent-api-key"))
+(allow file-read* (subpath "/Users/klodel/Library/Application Support/bubek/engine/mediator"))
+
+;; ---- BubekAI engine (card 1315492b). Deny only, appended to every profile before the LaunchAgents block.
+
+;; (BE) the engine data folder (operator and core tokens, engine.db, gates, spool): not read, listed, written, linked,
+;;      renamed or removed.
+(deny file-read* file-write*
+  (subpath "/Users/klodel/Library/Application Support/bubek/engine"))
+
+;; (BR) the engine run trees: nothing written, created, linked, renamed, removed or made writable; reading stays.
+(deny file-write*
+  (regex #"^/Users/klodel/bubekai-poc/engine-run-[^/]*(/|$)"))
+
+;; (BA) the folders above them: not renamed, removed or replaced, so neither place moves out from under the rules.
+(deny file-write*
+  (literal "/Users/klodel/Library/Application Support")
+  (literal "/Users/klodel/Library/Application Support/bubek")
+  (literal "/Users/klodel/bubekai-poc"))
+
+;; (BE-M) kc-v7-mediator only: the mediator reads its token below the engine folder; read only, nothing else reopened.
+(allow file-read* (subpath "/Users/klodel/Library/Application Support/bubek/engine/mediator"))
+
+;; ---- LaunchAgents (card d68500ad). Deny only, appended last to every profile.
+
+;; (LA) the user's launchd agents: no plist is written, replaced, linked, renamed or removed in the LaunchAgents
+;;      folder, and neither that folder nor Library itself can be renamed, removed or replaced.
+(deny file-write*
+  (literal "/Users/klodel/Library")
+  (literal "/Users/klodel/Library/LaunchAgents")
+  (subpath "/Users/klodel/Library/LaunchAgents"))
+
+;; (OPT) the sandbox opt-in and the last-start state: an agent that rewrites the opt-in (or drops its own line) starts
+;;      the next time with no profile; neither file is written, replaced, linked, renamed (to or from) or removed.
+(deny file-write*
+  (literal "/Users/klodel/marveen/store/agent-sandbox.json")
+  (literal "/Users/klodel/marveen/store/agent-sandbox-state.json"))
+</string>
+    <string>/Users/klodel/Library/Application Support/bubek/runtime/node-22.23.5-darwin-arm64/bin/node</string>
+    <string>--disable-warning=ExperimentalWarning</string>
+    <string>--disallow-code-generation-from-strings</string>
+    <string>/Users/klodel/bubekai-poc/engine-run-4b4b1fc0/ops/mediator/mediator.ts</string>
+    <string>--config</string>
+    <string>/Users/klodel/Library/Application Support/bubek/mediator-config.json</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/klodel/marveen/agents/bubek-mediator</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/Users/klodel</string>
+    <key>PATH</key>
+    <string>/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/klodel/marveen/agents/bubek-mediator/logs/mediator.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/klodel/marveen/agents/bubek-mediator/logs/mediator.log</string>
+</dict>
+</plist>
