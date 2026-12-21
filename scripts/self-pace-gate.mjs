@@ -411,7 +411,13 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // of Pulzus's package agents/pulzus/work/engine-2c-6709cae9 (SHA256SUMS 290498ab at pin time). The 4b4b1fc0 run
   // tree's hash (0c91ca43, on the host until this window) STAYS approved as the package's rollback; the 7734e543 one
   // (ea0771e2, the rollback kept by PR 539) is no longer approved (Viktor 70764: the set holds at most two).
-  'local.bubek.engine': new Set(['5c109ba3086d9401d67eb4793c6992bb16a9ee5fe593b15740604d49b703b064', '0c91ca43cab5e537d947e13039c0035df60e0d2abbeba3b1d20059751b4e96a9']),
+  // Re-pinned 2026-12-21 (Pulzus 72957, Klodel 72949, card 665f1c9e): the engine plist of the run tree
+  // engine-run-52e8608b (bubek main 52e8608b, PR 315 + PR 313, no migration), byte-identical to
+  // local.bubek.engine.plist.new of Pulzus's package agents/pulzus/work/engine-2c-52e8608b (SHA256SUMS not yet built
+  // at pin time). The 6709cae9 run tree's hash (5c109ba3, on the host until this window) STAYS approved as the
+  // package's rollback; the 4b4b1fc0 one (0c91ca43, the rollback kept by PR 545) is no longer approved (Viktor 70764:
+  // the set holds at most two).
+  'local.bubek.engine': new Set(['d5c0ad4beb11ce3da0a046ec0d4a17a1cee7f4f3c7aa52ba9a7ba7af95c3b3d0', '5c109ba3086d9401d67eb4793c6992bb16a9ee5fe593b15740604d49b703b064']),
   // Card e87fea66 (runbook mediator-elesites-runbook-1220 step 5.3; Pulzus 72618, the window MEHET Klodel 72608 as
   // Pulzus quotes it): the BubekAI mediator, a new LaunchAgent. The plist is the only form the dashboard's release
   // gate accepts (src/web/mediator-plist.ts, PR 536), printed by scripts/mediator-plist.ts from the prod checkout for
