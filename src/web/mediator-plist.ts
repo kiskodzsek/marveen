@@ -35,7 +35,12 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 // dd2f3ce9 (card e87fea66, the mail archive slice of 2026-12-21): the same run tree's plist with MEDIATOR_PROFILE
 // kc-v7-mediator-r3; it differs from 0ba1ac1b only in the inline profile text (block (M8)). 0ba1ac1b is no longer
 // released, for the same reason as 4962fb89 before it: checkMediatorPlist re-renders with r3.
+// 6c25b732 (cards e87fea66 + 1e5c17fe, the second install window of 2026-12-21): the plist of the run tree
+// engine-run-decddb4b (bubek main decddb4b, the mediator code of PR 321), the same r3 render; it differs from dd2f3ce9
+// only in the mediator.ts path. dd2f3ce9 STAYS released as the rollback (still the accepted form under r3): the way back
+// is putting the old plist back and bootstrapping it, and it must then get its key.
 export const MEDIATOR_RELEASED_PLIST_SHA256: readonly string[] = Object.freeze([
+  '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58',
   'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c',
 ])
 

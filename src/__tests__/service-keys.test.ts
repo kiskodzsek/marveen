@@ -245,29 +245,35 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
 // Re-pinned 2026-12-21 (card e87fea66, the mail archive slice): the same variable parts rendered with kc-v7-mediator-r3
 // hash to dd2f3ce9; the r2 pin 0ba1ac1b (the live plist before the slice, which reads the whole archive folder) is no
 // longer released.
-describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r3 (dd2f3ce9)', () => {
-  const PIN = 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'
+// Re-pinned 2026-12-21 (cards e87fea66 + 1e5c17fe, the decddb4b window): the run tree engine-run-decddb4b renders to
+// 6c25b732 (only the mediator.ts path differs); dd2f3ce9 (engine-run-4b4b1fc0, the same r3 profile) stays released as
+// the rollback, so the old plist put back still gets its key.
+describe('the released pins: engine-run-decddb4b with kc-v7-mediator-r3 (6c25b732), engine-run-4b4b1fc0 (dd2f3ce9) its rollback', () => {
+  const PIN = '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58'
+  const ROLLBACK = 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'
   const R2_PIN = '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777'
   const EARLIER = '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'
   const PROD_ROOT = '/Users/klodel/marveen'
   const PROD_HOME = '/Users/klodel'
   const PROD_SUP = `${PROD_HOME}/Library/Application Support/bubek`
   const PROD_V = { root: PROD_ROOT, home: PROD_HOME, node: `${PROD_SUP}/runtime/node-22.23.5-darwin-arm64/bin/node`,
-    codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc0`, config: `${PROD_SUP}/mediator-config.json` }
+    codeTree: `${PROD_HOME}/bubekai-poc/engine-run-decddb4b`, config: `${PROD_SUP}/mediator-config.json` }
+  const PROD_V_BACK = { ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc0` }
   const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
   // One byte off, still in the accepted form: another run tree, another bundled node.
-  const OFF_BY_ONE = [{ ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc1` },
+  const OFF_BY_ONE = [{ ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-decddb4c` },
     { ...PROD_V, node: `${PROD_SUP}/runtime/node-22.23.6-darwin-arm64/bin/node` }]
 
-  it('the released set is exactly the pin, and the prod render of the run tree hashes to it', () => {
-    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
+  it('the released set is exactly the pin and its rollback, and the prod renders of the two run trees hash to them', () => {
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN, ROLLBACK])
     expect(sha(renderMediatorPlist(PROD_V))).toBe(PIN)
+    expect(sha(renderMediatorPlist(PROD_V_BACK))).toBe(ROLLBACK)
   })
   // An earlier released plist: the same render with an earlier mediator profile's text in place of the r3 one.
   const earlierPlist = (profile = 'kc-v7-mediator') => {
     const x = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const p = (name: string) => x(renderSandboxProfile(name, { root: PROD_ROOT, home: PROD_HOME, self: 'bubek-mediator' }))
-    const parts = renderMediatorPlist(PROD_V).split(p('kc-v7-mediator-r3'))
+    const parts = renderMediatorPlist(PROD_V_BACK).split(p('kc-v7-mediator-r3'))
     expect(parts).toHaveLength(2)
     return parts.join(p(profile))
   }
@@ -304,7 +310,7 @@ describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r3 (dd2f3ce9
     expect(() => Object.defineProperty(set, '1', { value: other })).toThrow(TypeError)
     expect(() => set.splice(0, 1, other)).toThrow(TypeError)
     expect(typeof (set as unknown as { add?: unknown }).add).toBe('undefined')
-    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN, ROLLBACK])
   })
   it('after a try to release the fixture plist\'s hash, the gate on the pinned set still refuses it', () => {
     const { releasedPlistSha256: fixture, ...pinned } = gateEnv('frozen-try')
@@ -315,7 +321,7 @@ describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r3 (dd2f3ce9
         try { tryIt() } catch { /* refused: the point */ }
       }
     }
-    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN])
+    expect([...MEDIATOR_RELEASED_PLIST_SHA256]).toEqual([PIN, ROLLBACK])
     getDb().prepare('DELETE FROM agent_keys').run()
     const r = provisionServiceKeys(base(), Date.now(), pinned)
     expect(r.results[0]).toEqual({ name: SVC, state: 'failed', reason: 'plist-not-released' })
@@ -332,6 +338,9 @@ describe('the released pin: engine-run-4b4b1fc0 with kc-v7-mediator-r3 (dd2f3ce9
     const env: ServiceKeyGateEnv = { home: PROD_HOME, launchAgentsDir: la }
     writeFileSync(f, renderMediatorPlist(PROD_V), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env)).toBeNull()
+    // the rollback plist (engine-run-4b4b1fc0, r3) passes too: putting it back gets its key
+    writeFileSync(f, renderMediatorPlist(PROD_V_BACK), { mode: 0o600 })
+    expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the rollback').toBeNull()
     // the earlier pin is refused one step before the released set: it is no longer the accepted form (the gate
     // re-renders with MEDIATOR_PROFILE kc-v7-mediator-r3), so a revert of the pin alone cannot bring it back
     writeFileSync(f, earlierPlist(), { mode: 0o600 })
