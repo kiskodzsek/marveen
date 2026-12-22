@@ -493,7 +493,7 @@ describe('the Bubek core health watcher LaunchAgent (card 46c66de0, Klodel 63114
   })
 })
 
-describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned to the run tree a735975e, Pulzus 73722, Klodel 73682)', () => {
+describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned to the run tree 56a1005e, Pulzus 73951, Klodel 73949)', () => {
   const EN = 'local.bubek.engine'
   const enPlist = join(agentsDir, `${EN}.plist`)
   const fixture = () => readFileSync(join(__dirname, 'fixtures', `${EN}.plist`))
@@ -501,160 +501,166 @@ describe('the BubekAI engine LaunchAgent (card 46c66de0, Klodel 67269; re-pinned
     writeFileSync(enPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('7be344ce8c4747a61cb48fa4649784a1e726a3777cb4d02458a52f8d22daf6bb')
+    expect(ok.launchdOps[0].plist_sha256).toBe('b31e0624563ea493973f42f7cebbfc5fbf2417846de64d671a595b52960fe695')
     expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${EN}.plist` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${EN}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${EN}` }, pulzus).deny).toBe(true)
     expect(gateDecision('Bash', { command: `${L} kickstart gui/${UID}/${EN}` }, pulzus).deny).toBe(true)
   })
-  it('the c29a551d run tree (195cc53a, PR 551) stays approved as the rollback of the a735975e window (Pulzus 73722)', () => {
+  it('the a735975e run tree (7be344ce, PR 552) stays approved as the rollback of the 56a1005e window (Pulzus 73951)', () => {
     const text = fixture().toString('utf8')
-    const back = text.replace('engine-run-a735975e', 'engine-run-c29a551d')
-    expect(createHash('sha256').update(back).digest('hex')).toBe('195cc53a311310cfee29ca9cd6893a099f3936b4d0476ae981f924ff5e451f35')
+    const back = text.replace('engine-run-56a1005e', 'engine-run-a735975e')
+    expect(createHash('sha256').update(back).digest('hex')).toBe('7be344ce8c4747a61cb48fa4649784a1e726a3777cb4d02458a52f8d22daf6bb')
     writeFileSync(enPlist, back)
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${enPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('195cc53a311310cfee29ca9cd6893a099f3936b4d0476ae981f924ff5e451f35')
+    expect(ok.launchdOps[0].plist_sha256).toBe('7be344ce8c4747a61cb48fa4649784a1e726a3777cb4d02458a52f8d22daf6bb')
   })
   it('another hash (run tree, Node.js, token or config path, an added key, no KeepAlive), a symlink, another path: refused', () => {
     const text = fixture().toString('utf8')
     // the earlier run trees rebuilt from the fixture are byte for byte the formerly pinned (ff793d03, 08e04d40, cdd37771,
     // 814976ac, d12062cd, 0bbb5080, 955b7e49, 1acfa124, 17cab682, 5f19818e, e4aa6653, 4a3dfa18, 95f4a7b8, f903d32e,
-    // b1ced9ce, 1e465b72, 2d951d04, f6acf400, 83004ea8, e0f7bd67, ea0771e2, 0c91ca43, 5c109ba3, d5c0ad4b, ae2a65f5) and
+    // b1ced9ce, 1e465b72, 2d951d04, f6acf400, 83004ea8, e0f7bd67, ea0771e2, 0c91ca43, 5c109ba3, d5c0ad4b, ae2a65f5,
+    // 195cc53a) and
     // the placed (afb9c737, 43fa91df: the packages' rollbacks) engine plists
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-ff58b1c8')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-c29a551d')).digest('hex'))
+      .toBe('195cc53a311310cfee29ca9cd6893a099f3936b4d0476ae981f924ff5e451f35')
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-ff58b1c8')).digest('hex'))
       .toBe('ae2a65f5d86203adc0dab7a2de93dfb2d613f6bc6fdc66ebae0d57a1eb9e5880')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-52e8608b')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-52e8608b')).digest('hex'))
       .toBe('d5c0ad4beb11ce3da0a046ec0d4a17a1cee7f4f3c7aa52ba9a7ba7af95c3b3d0')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-6709cae9')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-6709cae9')).digest('hex'))
       .toBe('5c109ba3086d9401d67eb4793c6992bb16a9ee5fe593b15740604d49b703b064')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-4b4b1fc0')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-4b4b1fc0')).digest('hex'))
       .toBe('0c91ca43cab5e537d947e13039c0035df60e0d2abbeba3b1d20059751b4e96a9')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-7734e543')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-7734e543')).digest('hex'))
       .toBe('ea0771e20893318d0db4aa3c9f6acd5ba0d60e8991c1e11c177596995ced0ff1')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-557a2537')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-557a2537')).digest('hex'))
       .toBe('e0f7bd6748a2f5c8630cbb45301c45b931cc08d8249c79810e843d317c77f084')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-866eff9e')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-866eff9e')).digest('hex'))
       .toBe('83004ea8214bda4c4f057d94e1403a3c049c1e02e0af0decca18898d403b9ff5')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-3f95bfd7')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-3f95bfd7')).digest('hex'))
       .toBe('f6acf4005bebf9bf02b0010fd393420d27358788bfbdb40dfa38ed6f42ce7c66')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-9fdc8890')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-9fdc8890')).digest('hex'))
       .toBe('2d951d0489ce18995e3633a055e71d4b1f2a3393d4b214d54b1cfedf14dc5c81')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-d0eb909a')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-d0eb909a')).digest('hex'))
       .toBe('1e465b72d25cf1befb1647afed06f6c8d6c98c88fdc7b38bfb85b36db13b33ec')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-976dc673')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-976dc673')).digest('hex'))
       .toBe('b1ced9ce72bd5960e721153f2e365887ab753294ecf0a7e2c97356c94ac352e5')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-2d6611dc')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-2d6611dc')).digest('hex'))
       .toBe('f903d32ebd8ceae76719bafba6a0a69cb7f33254c1fa7457c40e92b6e7699844')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-c1bee10c')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-c1bee10c')).digest('hex'))
       .toBe('95f4a7b862ea8e47b40cdcc4095a2dc78b3fb496745e5da613e7bae0c79fd410')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-5b2f2fd0')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-5b2f2fd0')).digest('hex'))
       .toBe('4a3dfa1825cb3c11b07d3d74a8e3fb588f22dc511e387ce0fc3647bd0e8b5ed1')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-64d28780')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-64d28780')).digest('hex'))
       .toBe('e4aa66537b120f6c39ade3b96d0640a241ecbe182b80977e2d9808d245e948c0')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-ce8db434')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-ce8db434')).digest('hex'))
       .toBe('5f19818e100eb2e7a0f07f32a5a889c0ff358f5661acb888bf9e3a327008236f')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-3b769313')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-3b769313')).digest('hex'))
       .toBe('17cab68283aa5f2cea1017a253f147e8b855d10de9082fdf859c276ff803a769')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-46f3f85d')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-46f3f85d')).digest('hex'))
       .toBe('1acfa124ceacff06c2c15f4707d08992811f102a883047d31b7e03c603e27973')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-e54e1c37')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-e54e1c37')).digest('hex'))
       .toBe('955b7e494be53a8f57cf2e51f8b91a4b3e40f04c15de3f961910d7ec56a98bf9')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-68b6428e')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-68b6428e')).digest('hex'))
       .toBe('0bbb50806e626f1960f3bfb2f10be3e235da6b9c5784a8a2f8d8c37e15096dd5')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-7893da3a')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-7893da3a')).digest('hex'))
       .toBe('d12062cd1929f78c491a3631072a8f8ff54bb1410e1596731ba123e6e10be383')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-6761cd81')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-6761cd81')).digest('hex'))
       .toBe('814976ac69cdde037d5deea4fcf259ce37af9feb365f5f66b0835ef77f0d742a')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-a6b1e930')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-a6b1e930')).digest('hex'))
       .toBe('cdd37771f8acc0561f22d366d9543d401882dc3ff56427ed82dae94d8e21f8be')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-b7d51975')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-b7d51975')).digest('hex'))
       .toBe('08e04d405dcd85ecdb672251e35f7e58d49d7f23f0178e781d90a23987df298a')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-628cd28d')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-628cd28d')).digest('hex'))
       .toBe('43fa91df0bc9c8798c97a8957c44222be7fff5262085fcc570d0ab3ce9d3972b')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-1e1926d8')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-1e1926d8')).digest('hex'))
       .toBe('ff793d031f0c0e5d55799eceefd13cd5693609dc5912446f332d09da4b5a871c')
-    expect(createHash('sha256').update(text.replace('engine-run-a735975e', 'engine-run-e533ee01')).digest('hex'))
+    expect(createHash('sha256').update(text.replace('engine-run-56a1005e', 'engine-run-e533ee01')).digest('hex'))
       .toBe('afb9c7379c123dc9e1e3f387b80397e260133704259b2c13453ccad79b3fa015')
     for (const changed of [
-      text.replace('engine-run-a735975e', 'engine-run-000000000'),
+      text.replace('engine-run-56a1005e', 'engine-run-000000000'),
       // the 46f3f85d run tree (1acfa124, PR 499; on the host until the 3b769313 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-46f3f85d'),
+      text.replace('engine-run-56a1005e', 'engine-run-46f3f85d'),
       // the 68b6428e run tree (0bbb5080, PR 497; on the host until the e54e1c37 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-68b6428e'),
+      text.replace('engine-run-56a1005e', 'engine-run-68b6428e'),
       // the earlier run trees 1e1926d8 (ff793d03) and e533ee01 (afb9c737): no longer approved
-      text.replace('engine-run-a735975e', 'engine-run-1e1926d8'),
-      text.replace('engine-run-a735975e', 'engine-run-e533ee01'),
+      text.replace('engine-run-56a1005e', 'engine-run-1e1926d8'),
+      text.replace('engine-run-56a1005e', 'engine-run-e533ee01'),
       // the b7d51975 run tree (08e04d40, PR 492) and the 628cd28d one placed on the host before (43fa91df, the
       // a6b1e930 package's rollback): no longer approved
-      text.replace('engine-run-a735975e', 'engine-run-b7d51975'),
-      text.replace('engine-run-a735975e', 'engine-run-628cd28d'),
+      text.replace('engine-run-56a1005e', 'engine-run-b7d51975'),
+      text.replace('engine-run-56a1005e', 'engine-run-628cd28d'),
       // the a6b1e930 run tree (cdd37771, PR 493; on the host until the 6761cd81 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-a6b1e930'),
+      text.replace('engine-run-56a1005e', 'engine-run-a6b1e930'),
       // the 6761cd81 run tree (814976ac, PR 494; on the host until the 7893da3a window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-6761cd81'),
+      text.replace('engine-run-56a1005e', 'engine-run-6761cd81'),
       // the 7893da3a run tree (d12062cd, PR 496; on the host until the 68b6428e window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-7893da3a'),
+      text.replace('engine-run-56a1005e', 'engine-run-7893da3a'),
       // the e54e1c37 run tree (955b7e49, PR 499; on the host until the 46f3f85d window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-e54e1c37'),
+      text.replace('engine-run-56a1005e', 'engine-run-e54e1c37'),
       // the 3b769313 run tree (17cab682, PR 502; on the host until the ce8db434 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-3b769313'),
+      text.replace('engine-run-56a1005e', 'engine-run-3b769313'),
       // the ce8db434 run tree (5f19818e, PR 505; on the host until the 64d28780 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-ce8db434'),
+      text.replace('engine-run-56a1005e', 'engine-run-ce8db434'),
       // the 64d28780 run tree (e4aa6653, PR 506; on the host until the 5b2f2fd0 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-64d28780'),
+      text.replace('engine-run-56a1005e', 'engine-run-64d28780'),
       // the 5b2f2fd0 run tree (4a3dfa18, PR 510; on the host until the c1bee10c window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-5b2f2fd0'),
+      text.replace('engine-run-56a1005e', 'engine-run-5b2f2fd0'),
       // the c1bee10c run tree (95f4a7b8, PR 514; on the host until the 2d6611dc window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-c1bee10c'),
+      text.replace('engine-run-56a1005e', 'engine-run-c1bee10c'),
       // the 2d6611dc run tree (f903d32e, PR 517; on the host until the 976dc673 window, its package's rollback): no
       // longer approved
-      text.replace('engine-run-a735975e', 'engine-run-2d6611dc'),
+      text.replace('engine-run-56a1005e', 'engine-run-2d6611dc'),
       // the 976dc673 run tree (b1ced9ce, PR 520; on the host until the d0eb909a window, kept as its rollback by PR 522):
       // no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-976dc673'),
+      text.replace('engine-run-56a1005e', 'engine-run-976dc673'),
       // the d0eb909a run tree (1e465b72, PR 522; on the host until the 9fdc8890 window, kept as its rollback by PR
       // 523): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-d0eb909a'),
+      text.replace('engine-run-56a1005e', 'engine-run-d0eb909a'),
       // the 9fdc8890 run tree (2d951d04, PR 523; on the host until the 3f95bfd7 window, kept as its rollback by PR
       // 526): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-9fdc8890'),
+      text.replace('engine-run-56a1005e', 'engine-run-9fdc8890'),
       // the 3f95bfd7 run tree (f6acf400, PR 526; on the host until the 866eff9e window, kept as its rollback by PR
       // 529): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-3f95bfd7'),
+      text.replace('engine-run-56a1005e', 'engine-run-3f95bfd7'),
       // the 866eff9e run tree (83004ea8, PR 529; on the host until the 557a2537 window, kept as its rollback by PR
       // 531): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-866eff9e'),
+      text.replace('engine-run-56a1005e', 'engine-run-866eff9e'),
       // the 557a2537 run tree (e0f7bd67, PR 531; on the host until the 7734e543 window, kept as its rollback by PR
       // 533): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-557a2537'),
+      text.replace('engine-run-56a1005e', 'engine-run-557a2537'),
       // the 7734e543 run tree (ea0771e2, PR 533; on the host until the 4b4b1fc0 window, kept as its rollback by PR
       // 539): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-7734e543'),
+      text.replace('engine-run-56a1005e', 'engine-run-7734e543'),
       // the 4b4b1fc0 run tree (0c91ca43, PR 539; on the host until the 6709cae9 window, kept as its rollback by PR
       // 545): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-4b4b1fc0'),
+      text.replace('engine-run-56a1005e', 'engine-run-4b4b1fc0'),
       // the 6709cae9 run tree (5c109ba3, PR 545; on the host until the 52e8608b window, kept as its rollback by PR
       // 547): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-6709cae9'),
+      text.replace('engine-run-56a1005e', 'engine-run-6709cae9'),
       // the 52e8608b run tree (d5c0ad4b, PR 547; on the host until the ff58b1c8 window, kept as its rollback by PR
       // 549): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-52e8608b'),
+      text.replace('engine-run-56a1005e', 'engine-run-52e8608b'),
       // the ff58b1c8 run tree (ae2a65f5, PR 549; on the host until the c29a551d window, kept as its rollback by PR
       // 551): no longer approved (Viktor 70764)
-      text.replace('engine-run-a735975e', 'engine-run-ff58b1c8'),
-      text.replace('/bubekai-poc/engine-run-a735975e/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
+      text.replace('engine-run-56a1005e', 'engine-run-ff58b1c8'),
+      // the c29a551d run tree (195cc53a, PR 551; on the host until the a735975e window, kept as its rollback by PR
+      // 552): no longer approved (Viktor 70764)
+      text.replace('engine-run-56a1005e', 'engine-run-c29a551d'),
+      text.replace('/bubekai-poc/engine-run-56a1005e/ops/engine-env/run-engine.ts', '/bubekai-poc/other/run-engine.ts'),
       text.replace(/node-22\.23\.5-darwin-arm64/g, 'node-22.23.4-darwin-arm64'),
       text.replace('secrets/claude-oauth-token', 'secrets/other-token'),
       text.replace('engine-config.json', 'engine-config-other.json'),
@@ -721,35 +727,37 @@ describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pul
     + '(allow file-read-metadata (literal "/Users/klodel/archivum"))\n\n'
   const R2_PLIST = (text: string) => { expect(text.split(R3_RENDERED)).toHaveLength(2); return text.replace(R3_RENDERED, '') }
   const sha256Hex = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
-  // The engine-run-decddb4b plist (6c25b732, on the host before the a735975e window): the fixture with its run tree.
-  const BACK = (text: string) => { expect(text.split('engine-run-a735975e')).toHaveLength(2); return text.replace('engine-run-a735975e', 'engine-run-decddb4b') }
+  // The engine-run-a735975e plist (07a2376e, on the host before the 56a1005e window): the fixture with its run tree.
+  const BACK = (text: string) => { expect(text.split('engine-run-56a1005e')).toHaveLength(2); return text.replace('engine-run-56a1005e', 'engine-run-a735975e') }
+  // The engine-run-decddb4b plist (6c25b732, the rollback kept by PR 552): no longer approved.
+  const DECD = (text: string) => { expect(text.split('engine-run-56a1005e')).toHaveLength(2); return text.replace('engine-run-56a1005e', 'engine-run-decddb4b') }
   // The engine-run-4b4b1fc0 plist (dd2f3ce9, the rollback of the decddb4b window): no longer approved.
-  const B4B = (text: string) => { expect(text.split('engine-run-a735975e')).toHaveLength(2); return text.replace('engine-run-a735975e', 'engine-run-4b4b1fc0') }
+  const B4B = (text: string) => { expect(text.split('engine-run-56a1005e')).toHaveLength(2); return text.replace('engine-run-56a1005e', 'engine-run-4b4b1fc0') }
   it('bootstrap of the approved plist and bootout pass; kickstart is refused', () => {
     writeFileSync(mdPlist, fixture())
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663')
+    expect(ok.launchdOps[0].plist_sha256).toBe('f7cc8a6e4b091631ac68d73f9df394273e8ea877768abde59b556a01aad4f6c8')
     expect(gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ~/Library/LaunchAgents/${MD}.plist` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} bootout gui/${UID}/${MD}` }, pulzus).deny).toBe(false)
     expect(gateDecision('Bash', { command: `${L} kickstart -k gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
     expect(gateDecision('Bash', { command: `${L} kickstart gui/${UID}/${MD}` }, pulzus).deny).toBe(true)
   })
-  it('the approved set is exactly the a735975e plist and the decddb4b one (its rollback), both the r3 render', () => {
-    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663', '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58'])
+  it('the approved set is exactly the 56a1005e plist and the a735975e one (its rollback), both the r3 render', () => {
+    expect([...LAUNCHD_APPROVED_PLIST_SHA256[MD]]).toEqual(['f7cc8a6e4b091631ac68d73f9df394273e8ea877768abde59b556a01aad4f6c8', '07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663'])
   })
-  it('the engine-run-decddb4b plist (6c25b732, PR 550) stays approved as the rollback of the a735975e window', () => {
+  it('the engine-run-a735975e plist (07a2376e, PR 552) stays approved as the rollback of the 56a1005e window', () => {
     const back = BACK(fixture().toString('utf8'))
-    expect(sha256Hex(back)).toBe('6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58')
+    expect(sha256Hex(back)).toBe('07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663')
     writeFileSync(mdPlist, back)
     const ok = gateDecision('Bash', { command: `${L} bootstrap gui/${UID} ${mdPlist}` }, pulzus)
     expect(ok.deny).toBe(false)
-    expect(ok.launchdOps[0].plist_sha256).toBe('6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58')
+    expect(ok.launchdOps[0].plist_sha256).toBe('07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663')
   })
   it('another run tree, install root, Node.js, config path, no sandbox, an added key, no KeepAlive, a symlink: refused', () => {
     const text = fixture().toString('utf8')
     const changed = [
-      text.replace('engine-run-a735975e', 'engine-run-7734e543'),
+      text.replace('engine-run-56a1005e', 'engine-run-7734e543'),
       text.replace('/ops/mediator/mediator.ts', '/ops/mediator/other.ts'),
       // printed from a worktree instead of the prod checkout: every install-root path moves
       text.split('/Users/klodel/marveen/').join('/Users/klodel/marveen/agents/kernel/repos/wt/'),
@@ -769,12 +777,17 @@ describe('the BubekAI mediator LaunchAgent (card e87fea66, runbook step 5.3; Pul
       R2_PLIST(B4B(text)),
       // the engine-run-4b4b1fc0 plist (dd2f3ce9, the rollback kept by PR 550): no longer approved
       B4B(text),
-      // the a735975e and decddb4b run trees under the earlier profiles: never approved
+      // the engine-run-decddb4b plist (6c25b732, the rollback kept by PR 552): no longer approved
+      DECD(text),
+      // the 56a1005e, a735975e and decddb4b run trees under the earlier profiles: never approved
       R2_PLIST(text),
       OLD_PLIST(R2_PLIST(text)),
       R2_PLIST(BACK(text)),
       OLD_PLIST(R2_PLIST(BACK(text))),
+      R2_PLIST(DECD(text)),
+      OLD_PLIST(R2_PLIST(DECD(text))),
     ]
+    expect(sha256Hex(DECD(text))).toBe('6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58')
     expect(sha256Hex(B4B(text))).toBe('dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c')
     expect(sha256Hex(R2_PLIST(B4B(text)))).toBe('0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777')
     expect(sha256Hex(OLD_PLIST(R2_PLIST(B4B(text))))).toBe('4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d')

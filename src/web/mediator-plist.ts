@@ -42,9 +42,12 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 // 07a2376e (card 1e5c17fe, the a735975e install window of 2026-12-22): the plist of the run tree engine-run-a735975e
 // (bubek main a735975e, PR 324), the same r3 render; it differs from 6c25b732 only in the mediator.ts path. 6c25b732
 // STAYS released as the rollback (putting it back gets its key); dd2f3ce9 (engine-run-4b4b1fc0) is no longer released.
+// f7cc8a6e (card 1e5c17fe, the 56a1005e install window of 2026-12-22): the plist of the run tree engine-run-56a1005e
+// (bubek main 56a1005e, PR 325), the same r3 render; it differs from 07a2376e only in the mediator.ts path. 07a2376e
+// STAYS released as the rollback (putting it back gets its key); 6c25b732 (engine-run-decddb4b) is no longer released.
 export const MEDIATOR_RELEASED_PLIST_SHA256: readonly string[] = Object.freeze([
+  'f7cc8a6e4b091631ac68d73f9df394273e8ea877768abde59b556a01aad4f6c8',
   '07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663',
-  '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58',
 ])
 
 export type MediatorPlistInput = { root: string; home: string; node: string; codeTree: string; config: string }
