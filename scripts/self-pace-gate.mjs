@@ -271,7 +271,12 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // agents/pulzus/work/core-health-c29a551d (SHA256SUMS b345b6c2 at pin time). The 306beab10c4c tree's hash (c5dffc13,
   // on the host until this window) STAYS approved as the package's rollback; the 5a3d9834c8df tree's hash (4eeaba8a, PR 548)
   // is no longer approved (at most two, Viktor 70765).
-  'local.bubek': new Set(['b1d9948d1cd777313d26bf3e9bc4d0c04ea4b26935c7eb43876aa960672ace0b', 'c5dffc136365bfdb1ae8b73e137466b52302547ea5527cad068cfeab4de8b9ad']),
+  // Re-pinned 2026-12-22 (Pulzus 73722, Klodel 73682, card 1e5c17fe): the core plist of the app tree
+  // 09cff13ee860, byte-identical to local.bubek.plist.new of Pulzus's package
+  // agents/pulzus/work/core-health-a735975e (SHA256SUMS 5867216f at pin time). The fd3620077216 tree's hash (b1d9948d,
+  // on the host until this window) STAYS approved as the package's rollback; the 306beab10c4c tree's hash (c5dffc13, PR 550)
+  // is no longer approved (at most two, Viktor 70765).
+  'local.bubek': new Set(['9b98488fffa98917ced4eca78096abde52bf559948dc2a5081de31d54733b85a', 'b1d9948d1cd777313d26bf3e9bc4d0c04ea4b26935c7eb43876aa960672ace0b']),
   // Card 46c66de0 (V1 M4/E5c; Klodel 63114 decision (b), Dave 63116): the core's health watcher, the LaunchAgent that
   // ops/health-watch/health-watch.ts --print-plist writes (README "Install") for the installed app app-6f5458116767
   // (tree 6f545811, Node.js 22.23.5 darwin-arm64, user klodel, port 8460, core plist sha256 f683e4bf). StartInterval
@@ -327,7 +332,11 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // fd3620077216, pinning the core plist b1d9948d (local.bubek.health.plist.new). The 306beab1 watcher (f8c546fb,
   // on the host until this window) STAYS approved as the package's rollback; the 5a3d9834 watcher (b7da4897, PR 548) is
   // no longer approved.
-  'local.bubek.health': new Set(['9b0030d63abf9de8279543cf1086ea7ec8a6d0b72e9b665fa0a726be23514609', 'f8c546fb88b2d2cc078ce16fdad3ec509e095298839bce406256af029c86bd53']),
+  // Re-pinned 2026-12-22 (Pulzus 73722, Klodel 73682), the same package as local.bubek above: the watcher of the app tree
+  // 09cff13ee860, pinning the core plist 9b98488f (local.bubek.health.plist.new). The fd362007 watcher (9b0030d6,
+  // on the host until this window) STAYS approved as the package's rollback; the 306beab1 watcher (f8c546fb, PR 550) is
+  // no longer approved.
+  'local.bubek.health': new Set(['82439e8dadbbf7462120c57d3c5c20f4ff29ca7ff87faed991bcb5f4246ebb8a', '9b0030d63abf9de8279543cf1086ea7ec8a6d0b72e9b665fa0a726be23514609']),
   // Card 46c66de0 (Klodel 67269; Pulzus 67210/67252: every engine restart waited on Klodel by hand): the BubekAI
   // engine, the LaunchAgent placed 2026-12-15 18:35 (mode 0444) by Klodel's INSTALL STEP 1-7 run from Pulzus's package
   // engine-2c-1e1926d8, SHA256SUMS 6a240552 (Viktor MEHET + HASH-OK 67043, card comment 33334; Pulzus post-check PASS,
@@ -456,7 +465,13 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // at pin time). The ff58b1c8 run tree's hash (ae2a65f5, on the host until this window) STAYS approved as the
   // package's rollback; the 52e8608b one (d5c0ad4b, the rollback kept by PR 549) is no longer approved (Viktor 70764:
   // the set holds at most two).
-  'local.bubek.engine': new Set(['195cc53a311310cfee29ca9cd6893a099f3936b4d0476ae981f924ff5e451f35', 'ae2a65f5d86203adc0dab7a2de93dfb2d613f6bc6fdc66ebae0d57a1eb9e5880']),
+  // Re-pinned 2026-12-22 (Pulzus 73722, Klodel 73682, card 1e5c17fe): the engine plist of the run tree
+  // engine-run-a735975e (bubek main a735975e, PR 324, no migration, schema 33), byte-identical to
+  // local.bubek.engine.plist.new of Pulzus's package agents/pulzus/work/engine-2c-a735975e (SHA256SUMS not yet built
+  // at pin time). The c29a551d run tree's hash (195cc53a, on the host until this window) STAYS approved as the
+  // package's rollback; the ff58b1c8 one (ae2a65f5, the rollback kept by PR 551) is no longer approved (Viktor 70764:
+  // the set holds at most two).
+  'local.bubek.engine': new Set(['7be344ce8c4747a61cb48fa4649784a1e726a3777cb4d02458a52f8d22daf6bb', '195cc53a311310cfee29ca9cd6893a099f3936b4d0476ae981f924ff5e451f35']),
   // Card e87fea66 (runbook mediator-elesites-runbook-1220 step 5.3; Pulzus 72618, the window MEHET Klodel 72608 as
   // Pulzus quotes it): the BubekAI mediator, a new LaunchAgent. The plist is the only form the dashboard's release
   // gate accepts (src/web/mediator-plist.ts, PR 536), printed by scripts/mediator-plist.ts from the prod checkout for
@@ -479,7 +494,14 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // only in the mediator.ts path (the run tree); same profile (r3), config path, PATH and HOME. dd2f3ce9 (the
   // engine-run-4b4b1fc0 plist, on the host until this window) STAYS approved as the rollback: it is still the accepted
   // form (r3), and mediator-plist.ts keeps it released too, so putting the old plist back runs with its key.
-  'local.bubek.mediator': new Set(['6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58', 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c']),
+  // Re-pinned 2026-12-22 (card 1e5c17fe, the a735975e install window with core-health-a735975e and engine-2c-a735975e):
+  // the plist of the run tree engine-run-a735975e (bubek main a735975e, PR 324: acceptance.ts and task-class.ts are in
+  // the mediator's closure), byte-identical to local.bubek.mediator.plist.new of Pulzus's package
+  // agents/pulzus/work/mediator-a735975e. It differs from 6c25b732 only in the mediator.ts path (the run tree); same
+  // profile (r3), config path, PATH and HOME. 6c25b732 (the engine-run-decddb4b plist, on the host until this window)
+  // STAYS approved as the rollback, and mediator-plist.ts keeps it released too. dd2f3ce9 (the engine-run-4b4b1fc0 plist,
+  // the rollback kept by PR 550) is no longer approved: the host left it in the decddb4b window.
+  'local.bubek.mediator': new Set(['07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663', '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58']),
 }
 const LAUNCHD_BIN = String.raw`(?:/bin/)?launchctl`
 const LAUNCHD_KICKSTART_RX = new RegExp(String.raw`^${LAUNCHD_BIN}\s+kickstart(?:\s+-k)?\s+gui/(\d{1,10})/([A-Za-z0-9.-]{1,100})$`)
