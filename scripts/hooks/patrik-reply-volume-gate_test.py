@@ -157,6 +157,78 @@ class Hook(unittest.TestCase):
         self.log(PRIV, 'in')
         self.assertEqual(self.run_gate(PRIV, '\n'.join(['sor'] * 7))[0], 2)
 
+    # --- card cb7f0f73 (2026-12-22 14:46): the announced step line (PATRIK-LEPES lets ONE through rule 2) ---
+    def step_setup(self, msg_id=74152, frm='viktor'):
+        os.makedirs(os.path.join(self.tmp, 'agents', frm), exist_ok=True)
+        self.queue_msg(msg_id, frm=frm, to='main')
+
+    def test_step_mark_lets_one_announced_line_through_rule_2(self):
+        self.step_setup()
+        self.answered(PRIV)
+        self.mark(PRIV, kind='PATRIK-LEPES', value='viktor 74152: a fseventsd-ablakhoz root kell, belső út nincs')
+        rc, err = self.run_gate(PRIV, 'Admin-ablak jön a mininél, ez a szövege: „Kernel: a fseventsd újraindítása.”')
+        self.assertEqual((rc, err), (0, ''))
+
+    def test_without_the_step_mark_rule_2_still_blocks(self):
+        self.step_setup()
+        self.answered(PRIV)
+        rc, err = self.run_gate(PRIV, 'Admin-ablak jön a mininél.')
+        self.assertEqual(rc, 2)
+        self.assertIn('már válaszoltál', err)
+        self.assertIn('PATRIK-LEPES', err)
+
+    def test_one_step_mark_is_one_message(self):
+        self.step_setup()
+        self.answered(GROUP)
+        self.mark(GROUP, kind='PATRIK-LEPES', value='viktor 74152: root kell')
+        self.assertEqual(self.run_gate(GROUP, 'Admin-ablak jön.')[0], 0)
+        self.log(GROUP, 'out')  # the line went out (the hook ran unbound: the mark was spent at exit 0)
+        rc, err = self.run_gate(GROUP, 'És még egy sor.')
+        self.assertEqual(rc, 2)
+        self.assertIn('már válaszoltál', err)
+
+    def test_step_mark_without_a_measurement_blocks_and_is_kept(self):
+        self.step_setup()
+        self.answered(PRIV)
+        self.mark(PRIV, kind='PATRIK-LEPES', value='root kell, sürgős')
+        rc, err = self.run_gate(PRIV, 'Admin-ablak jön.')
+        self.assertEqual(rc, 2)
+        self.assertIn('PATRIK-LEPES jel', err)
+        self.assertIn('msg_id', err)
+        rows = [json.loads(x) for x in open(self.marks_path(), encoding='utf-8')]
+        self.assertFalse(any('used' in r or 'hold' in r for r in rows))
+
+    def test_step_mark_naming_only_the_writer_blocks(self):
+        self.step_setup(msg_id=74153, frm='main')
+        self.answered(PRIV)
+        self.mark(PRIV, kind='PATRIK-LEPES', value='main 74153: én mértem')
+        rc, err = self.run_gate(PRIV, 'Admin-ablak jön.')
+        self.assertEqual(rc, 2)
+        self.assertIn('MÁSIK csapattagot', err)
+
+    def test_step_mark_with_a_queue_row_of_another_agent_blocks(self):
+        self.step_setup(msg_id=74154, frm='pulzus')
+        os.makedirs(os.path.join(self.tmp, 'agents', 'viktor'), exist_ok=True)
+        self.answered(PRIV)
+        self.mark(PRIV, kind='PATRIK-LEPES', value='viktor 74154: root kell')
+        rc, err = self.run_gate(PRIV, 'Admin-ablak jön.')
+        self.assertEqual(rc, 2)
+        self.assertIn('PATRIK-LEPES jel', err)
+
+    def test_step_mark_of_another_chat_does_not_count(self):
+        self.step_setup()
+        self.answered(PRIV)
+        self.mark(GROUP, kind='PATRIK-LEPES', value='viktor 74152: root kell')
+        self.assertEqual(self.run_gate(PRIV, 'Admin-ablak jön.')[0], 2)
+
+    def test_step_mark_keeps_the_size_limit(self):
+        self.step_setup()
+        self.answered(PRIV)
+        self.mark(PRIV, kind='PATRIK-LEPES', value='viktor 74152: root kell')
+        rc, err = self.run_gate(PRIV, '\n'.join(f'sor {i}' for i in range(9)))
+        self.assertEqual(rc, 2)
+        self.assertIn('legfeljebb', err)
+
     # --- card 36731203: the release "before" line (KIADAS-ELOTTE, Pulzus's release message msg_id) ---
     def test_release_mark_with_pulzus_message_passes(self):
         self.answered()

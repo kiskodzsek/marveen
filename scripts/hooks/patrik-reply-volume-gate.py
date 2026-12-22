@@ -37,6 +37,15 @@ elo_uzenet "privat" / "csoport", or MARVEEN_OWNER_CHATS):
   (L1); the exception opens only on a MEASURED count of replies, never on the 0 an unreadable ledger falls back to
   (L2). Known limit: the ledger has no sender column, so in the group a question of another member (Balázs) counts
   the same way.
+  The announced step (card cb7f0f73, 2026-12-22 14:46): CLAUDE.md ADMIN-ABLAK asks for ONE line to Patrik with the
+  window's exact text BEFORE the window; it came after an answer to Patrik's last message and rule 2 blocked it, in
+  the private chat and in the group. The guided-step exception above only helps Patrik's NEXT message. A PATRIK-LEPES
+  mark now lets ONE such line through rules 2 and 3, like KESZ-EREDMENY; rule 1 (size) stays. Its value must pass
+  patrik-step-reply-gate.py's own value_problem (one definition: another fleet agent and that agent's queue row of
+  the last 7 days, and for a sign-in step the failed probe with the existing sign-in), so only a measured step opens
+  it; a bad value blocks and the mark is not spent. When the text itself asks a step of Patrik, the step gate takes
+  the same mark in the same call (reply_marks: a hold by the same call does not count as taken), so one mark is
+  still one message.
   The release line (card 36731203, 2026-11-16 23:16): CLAUDE.md asks for one line to Patrik BEFORE and one AFTER a
   release; the "before" line came after an answer to Patrik's last message and was blocked. A KIADAS-ELOTTE mark lets
   ONE such line through; its value must hold the msg_id of Pulzus's release message to the main agent in the
@@ -156,7 +165,9 @@ def check(text, replies_since_inbound, escaped=False, recent=0, upset=None, guid
                 'Egy Patrik-üzenetre egy válasz. Kész anyag (pl. a kért képek) mehet, ha előtte jelölöd (a szövegbe '
                 'nem kerül): python3 -I scripts/reply-mark.py KESZ-EREDMENY --chat <chat_id> "<mi>"; kiadás ELŐTTI sor: '
                 'python3 -I scripts/reply-mark.py KIADAS-ELOTTE --chat <chat_id> "<Pulzus kiadás-üzenetének msg_id-je>"; '
-                'kiesés-jelzés: python3 -I scripts/reply-mark.py KIESES --chat <chat_id> "<mi áll>"; minden más a kártyára.')
+                'kiesés-jelzés: python3 -I scripts/reply-mark.py KIESES --chat <chat_id> "<mi áll>"; bejelentett '
+                'gépnél-lépés (pl. admin-ablak szövege): python3 -I scripts/reply-mark.py PATRIK-LEPES --chat <chat_id> '
+                '"<ki mérte> <msg_id>: <miért nincs belső út>"; minden más a kártyára.')
     # Patrik TG 19992 (2026-12-01): "hát ha 50 választ várok akk 50-et küldjön": rule 3 (the 20-minute count while he
     # is upset) never blocks the one answer to his unanswered message; rule 2 above still stops a second unsolicited
     # reply, so the count only applies when replies_since_inbound >= 1, which rule 2 has already refused.
@@ -269,6 +280,16 @@ def frustrated_line():
     return mod.frustrated_line()
 
 
+def step_value_problem(value, agent, text):
+    """Why a PATRIK-LEPES value does not name a measured step, or None, by patrik-step-reply-gate.py's own value_problem
+    (one definition of a valid step mark for both gates)."""
+    spec = importlib.util.spec_from_file_location('patrik_step_reply_gate',
+                                                  os.path.join(HERE, 'patrik-step-reply-gate.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.value_problem(value, mod.agent_names(), agent, login=mod.login_topic(text))
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -334,6 +355,16 @@ def main():
                         return 2
                     escaped = True
                     mark_kind = 'KIADAS-ELOTTE'
+            if not escaped and n >= 1:  # only where rule 2 would block: an unanswered message needs no mark
+                step = reply_marks.take('PATRIK-LEPES', chat, agent_id)
+                if step is not None:
+                    problem = step_value_problem(step, agent_id, ti.get('text', ''))
+                    if problem:
+                        print(f'VÁLASZ-KAPU: a PATRIK-LEPES jel {problem}; a jel nem fogyott el, javítsd és jelölj '
+                              'újra.', file=sys.stderr)
+                        return 2
+                    escaped = True
+                    mark_kind = 'PATRIK-LEPES'
         except Exception:
             escaped = False
     msg = check(ti.get('text', ''), n, escaped, recent, upset, guided, question)
