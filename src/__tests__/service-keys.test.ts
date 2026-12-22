@@ -248,20 +248,26 @@ describe('(g) the release gate: the key only with the plist in its one accepted 
 // Re-pinned 2026-12-21 (cards e87fea66 + 1e5c17fe, the decddb4b window): the run tree engine-run-decddb4b renders to
 // 6c25b732 (only the mediator.ts path differs); dd2f3ce9 (engine-run-4b4b1fc0, the same r3 profile) stays released as
 // the rollback, so the old plist put back still gets its key.
-describe('the released pins: engine-run-decddb4b with kc-v7-mediator-r3 (6c25b732), engine-run-4b4b1fc0 (dd2f3ce9) its rollback', () => {
-  const PIN = '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58'
-  const ROLLBACK = 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'
+// Re-pinned 2026-12-22 (card 1e5c17fe, the a735975e window): the run tree engine-run-a735975e renders to 07a2376e (only
+// the mediator.ts path differs); 6c25b732 (engine-run-decddb4b) stays released as the rollback; dd2f3ce9
+// (engine-run-4b4b1fc0) is no longer released.
+describe('the released pins: engine-run-a735975e with kc-v7-mediator-r3 (07a2376e), engine-run-decddb4b (6c25b732) its rollback', () => {
+  const PIN = '07a2376e4233ebfa658695c47ebc0f93f6b75d167e98f80234ec4ca97b820663'
+  const ROLLBACK = '6c25b732e5a3485ce8faef5586518094757a33677ab492a7121c090f1bc62e58'
+  const R3_4B4B = 'dd2f3ce9650a549b56ba4009b23e9631fe4bd2fa044d80405b9d2408c9b5c92c'
   const R2_PIN = '0ba1ac1bb9ea5e0aaba31238e2d57fcf7ca15cf99e8efbbe340faba0eb9b8777'
   const EARLIER = '4962fb89b20e403f68f5b97ba01bd4901fd87cf8a72ade11783c9643bc95ae9d'
   const PROD_ROOT = '/Users/klodel/marveen'
   const PROD_HOME = '/Users/klodel'
   const PROD_SUP = `${PROD_HOME}/Library/Application Support/bubek`
   const PROD_V = { root: PROD_ROOT, home: PROD_HOME, node: `${PROD_SUP}/runtime/node-22.23.5-darwin-arm64/bin/node`,
-    codeTree: `${PROD_HOME}/bubekai-poc/engine-run-decddb4b`, config: `${PROD_SUP}/mediator-config.json` }
-  const PROD_V_BACK = { ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc0` }
+    codeTree: `${PROD_HOME}/bubekai-poc/engine-run-a735975e`, config: `${PROD_SUP}/mediator-config.json` }
+  const PROD_V_BACK = { ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-decddb4b` }
+  // The run tree of the earlier pins (4962fb89, 0ba1ac1b, dd2f3ce9).
+  const PROD_V_4B4B = { ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-4b4b1fc0` }
   const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
   // One byte off, still in the accepted form: another run tree, another bundled node.
-  const OFF_BY_ONE = [{ ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-decddb4c` },
+  const OFF_BY_ONE = [{ ...PROD_V, codeTree: `${PROD_HOME}/bubekai-poc/engine-run-a735975f` },
     { ...PROD_V, node: `${PROD_SUP}/runtime/node-22.23.6-darwin-arm64/bin/node` }]
 
   it('the released set is exactly the pin and its rollback, and the prod renders of the two run trees hash to them', () => {
@@ -273,7 +279,7 @@ describe('the released pins: engine-run-decddb4b with kc-v7-mediator-r3 (6c25b73
   const earlierPlist = (profile = 'kc-v7-mediator') => {
     const x = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const p = (name: string) => x(renderSandboxProfile(name, { root: PROD_ROOT, home: PROD_HOME, self: 'bubek-mediator' }))
-    const parts = renderMediatorPlist(PROD_V_BACK).split(p('kc-v7-mediator-r3'))
+    const parts = renderMediatorPlist(PROD_V_4B4B).split(p('kc-v7-mediator-r3'))
     expect(parts).toHaveLength(2)
     return parts.join(p(profile))
   }
@@ -281,6 +287,11 @@ describe('the released pins: engine-run-decddb4b with kc-v7-mediator-r3 (6c25b73
     expect(sha(earlierPlist())).toBe(EARLIER)
     expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(EARLIER)).toBe(false)
     expect(LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator'].has(EARLIER)).toBe(false)
+  })
+  it('the r3 pin of engine-run-4b4b1fc0 (dd2f3ce9, the rollback kept by PR 550) is no longer released, nor pinned in the gate', () => {
+    expect(sha(renderMediatorPlist(PROD_V_4B4B))).toBe(R3_4B4B)
+    expect(MEDIATOR_RELEASED_PLIST_SHA256.includes(R3_4B4B)).toBe(false)
+    expect(LAUNCHD_APPROVED_PLIST_SHA256['local.bubek.mediator'].has(R3_4B4B)).toBe(false)
   })
   it('the r2 pin (0ba1ac1b, the kc-v7-mediator-r2 render) is no longer released, nor pinned in the gate', () => {
     expect(sha(earlierPlist('kc-v7-mediator-r2'))).toBe(R2_PIN)
@@ -338,7 +349,7 @@ describe('the released pins: engine-run-decddb4b with kc-v7-mediator-r3 (6c25b73
     const env: ServiceKeyGateEnv = { home: PROD_HOME, launchAgentsDir: la }
     writeFileSync(f, renderMediatorPlist(PROD_V), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env)).toBeNull()
-    // the rollback plist (engine-run-4b4b1fc0, r3) passes too: putting it back gets its key
+    // the rollback plist (engine-run-decddb4b, r3) passes too: putting it back gets its key
     writeFileSync(f, renderMediatorPlist(PROD_V_BACK), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the rollback').toBeNull()
     // the earlier pin is refused one step before the released set: it is no longer the accepted form (the gate
@@ -347,6 +358,9 @@ describe('the released pins: engine-run-decddb4b with kc-v7-mediator-r3 (6c25b73
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the earlier pin').toBe('plist-mismatch')
     writeFileSync(f, earlierPlist('kc-v7-mediator-r2'), { mode: 0o600 })
     expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the r2 pin').toBe('plist-mismatch')
+    // the plist two windows back (engine-run-4b4b1fc0, r3): the accepted form, but no longer released
+    writeFileSync(f, renderMediatorPlist(PROD_V_4B4B), { mode: 0o600 })
+    expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), 'the 4b4b1fc0 plist').toBe('plist-not-released')
     for (const v of OFF_BY_ONE) {
       writeFileSync(f, renderMediatorPlist(v), { mode: 0o600 })
       expect(servicePlistRefusal(SVC, `${PROD_ROOT}/agents`, env), v.codeTree + v.node).toBe('plist-not-released')
