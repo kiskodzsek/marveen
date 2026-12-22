@@ -108,6 +108,20 @@ describe('shouldHoldForGuard (pure)', () => {
       expect(shouldHoldForGuard(phase, 'klodel', 1_000, 2_000, MAX, '[WATCHDOG] ✅ helyreállt')).toBe(false)
     }
   })
+  it('an urgent row is not held by await-handoff (2026-12-22, Klodel 74095 (a))', () => {
+    const p = 'context-guard await-handoff'
+    expect(shouldHoldForGuard(p, 'klodel', undefined, 0, MAX, 'kiadas', 'urgent')).toBe(false)
+    expect(shouldHoldForGuard(p, 'viktor', 1_000, 2_000, MAX, 'x', 'urgent')).toBe(false)
+  })
+  it('await-ready still holds an urgent row (resume first, CGHOLDREADY1021)', () => {
+    expect(shouldHoldForGuard('context-guard await-ready', 'klodel', undefined, 0, MAX, 'x', 'urgent')).toBe(true)
+  })
+  it('only the exact urgent value lifts the hold', () => {
+    const p = 'context-guard await-handoff'
+    for (const pr of ['normal', 'URGENT', 'urgent ', '', null, undefined]) {
+      expect([pr, shouldHoldForGuard(p, 'klodel', undefined, 0, MAX, 'x', pr)]).toEqual([pr, true])
+    }
+  })
   it('anything else that looks like it is still held', () => {
     const p = 'context-guard await-handoff'
     expect(shouldHoldForGuard(p, 'pulzus', undefined, 0, MAX, '[WATCHDOG] x')).toBe(true)   // not the watchdog's sender
@@ -162,6 +176,18 @@ describe('router tick under a guard hold', () => {
       await runMessageRouterTick()
       expect([p, mockIsReady.mock.calls.length]).toEqual([p, 0])
     }
+  })
+
+  it('await-handoff: an urgent row goes through; await-ready holds it', async () => {
+    phase = 'context-guard await-handoff'
+    mockGetPendingMessages.mockReturnValue([{ ...row(741, 'klodel'), priority: 'urgent' }])
+    await runMessageRouterTick()
+    expect(mockIsReady).toHaveBeenCalledTimes(1)
+    vi.clearAllMocks()
+    phase = 'context-guard await-ready'
+    mockGetPendingMessages.mockReturnValue([{ ...row(742, 'klodel'), priority: 'urgent' }])
+    await runMessageRouterTick()
+    expect(mockIsReady).not.toHaveBeenCalled()
   })
 
   it('the held row is delivered normally once the phase ends', async () => {

@@ -562,12 +562,22 @@ export function setDeliveryHoldCheck(check: ((agent: string) => DeliveryHold | n
 const WATCHDOG_FROM = 'klodel'
 const WATCHDOG_PREFIX = '[WATCHDOG] '
 
+// An urgent row (agent_messages.priority = 'urgent', `agent-msg.sh --urgent`) is not held by the await-handoff
+// hold either. Measured 2026-12-22: Dave's handoff was written at 12:31, but a background shell kept his pane
+// counted busy (bgShells 1, 45-minute cap), so the restart and with it the hold lasted until 12:45, and two rows of
+// an urgent release waited 13 minutes. The release rows now go out --urgent; a row that lands in a session about to
+// restart is picked up again by the restart prompt's RESTART-ABLAK read-back, as for the watchdog above.
+// The await-ready hold stays for urgent rows too: it is short (the ready window) and keeps the resume prompt first
+// in the fresh session (CGHOLDREADY1021).
+const AWAIT_HANDOFF_HOLD = 'context-guard await-handoff'
+
 export function shouldHoldForGuard(
   holdReason: string | null, fromAgent: string, heldSinceMs: number | undefined, nowMs: number, maxMs: number,
-  content = '',
+  content = '', priority: string | null | undefined = undefined,
 ): boolean {
   if (holdReason == null || fromAgent === 'system') return false
   if (fromAgent === WATCHDOG_FROM && content.startsWith(WATCHDOG_PREFIX)) return false
+  if (priority === 'urgent' && holdReason === AWAIT_HANDOFF_HOLD) return false
   return heldSinceMs === undefined || nowMs - heldSinceMs < maxMs
 }
 
@@ -975,7 +985,7 @@ export async function runMessageRouterTick(): Promise<void> {
         const holdReason = hold?.reason ?? null
         const held = guardHeldSince.get(msg.id)
         const heldSince = held?.since
-        if (hold && shouldHoldForGuard(holdReason, msg.from_agent, heldSince, now, hold.maxMs, msg.content ?? '')) {
+        if (hold && shouldHoldForGuard(holdReason, msg.from_agent, heldSince, now, hold.maxMs, msg.content ?? '', msg.priority)) {
           if (held === undefined) {
             guardHeldSince.set(msg.id, { since: now, maxMs: hold.maxMs, agent: msg.to_agent })
             logger.info({ id: msg.id, from: msg.from_agent, to: msg.to_agent, holdReason, capMs: hold.maxMs },
