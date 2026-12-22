@@ -276,7 +276,12 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // agents/pulzus/work/core-health-a735975e (SHA256SUMS 5867216f at pin time). The fd3620077216 tree's hash (b1d9948d,
   // on the host until this window) STAYS approved as the package's rollback; the 306beab10c4c tree's hash (c5dffc13, PR 550)
   // is no longer approved (at most two, Viktor 70765).
-  'local.bubek': new Set(['9b98488fffa98917ced4eca78096abde52bf559948dc2a5081de31d54733b85a', 'b1d9948d1cd777313d26bf3e9bc4d0c04ea4b26935c7eb43876aa960672ace0b']),
+  // Re-pinned 2026-12-22 (Pulzus 73981, Klodel 73949, card 1e5c17fe): the core plist of the app tree
+  // dcd4c56437b6, byte-identical to local.bubek.plist.new of Pulzus's package
+  // agents/pulzus/work/core-health-56a1005e (SHA256SUMS 079e9e74 at pin time). The 09cff13ee860 tree's hash (9b98488f,
+  // on the host until this window) STAYS approved as the package's rollback; the fd3620077216 tree's hash (b1d9948d, PR 551)
+  // is no longer approved (at most two, Viktor 70765).
+  'local.bubek': new Set(['bc476cdee1791663464fd08f0d7244a6d36d22907555f13d55df8d058261166e', '9b98488fffa98917ced4eca78096abde52bf559948dc2a5081de31d54733b85a']),
   // Card 46c66de0 (V1 M4/E5c; Klodel 63114 decision (b), Dave 63116): the core's health watcher, the LaunchAgent that
   // ops/health-watch/health-watch.ts --print-plist writes (README "Install") for the installed app app-6f5458116767
   // (tree 6f545811, Node.js 22.23.5 darwin-arm64, user klodel, port 8460, core plist sha256 f683e4bf). StartInterval
@@ -336,7 +341,11 @@ export const LAUNCHD_APPROVED_PLIST_SHA256 = {
   // 09cff13ee860, pinning the core plist 9b98488f (local.bubek.health.plist.new). The fd362007 watcher (9b0030d6,
   // on the host until this window) STAYS approved as the package's rollback; the 306beab1 watcher (f8c546fb, PR 550) is
   // no longer approved.
-  'local.bubek.health': new Set(['82439e8dadbbf7462120c57d3c5c20f4ff29ca7ff87faed991bcb5f4246ebb8a', '9b0030d63abf9de8279543cf1086ea7ec8a6d0b72e9b665fa0a726be23514609']),
+  // Re-pinned 2026-12-22 (Pulzus 73981, Klodel 73949), the same package as local.bubek above: the watcher of the app tree
+  // dcd4c56437b6, pinning the core plist bc476cde (local.bubek.health.plist.new). The 09cff13e watcher (82439e8d,
+  // on the host until this window) STAYS approved as the package's rollback; the fd362007 watcher (9b0030d6, PR 551) is
+  // no longer approved.
+  'local.bubek.health': new Set(['2706a6adea77f4ce6d6a67e1bf7c04fea843ece5703f9b999d799deab04cdb7c', '82439e8dadbbf7462120c57d3c5c20f4ff29ca7ff87faed991bcb5f4246ebb8a']),
   // Card 46c66de0 (Klodel 67269; Pulzus 67210/67252: every engine restart waited on Klodel by hand): the BubekAI
   // engine, the LaunchAgent placed 2026-12-15 18:35 (mode 0444) by Klodel's INSTALL STEP 1-7 run from Pulzus's package
   // engine-2c-1e1926d8, SHA256SUMS 6a240552 (Viktor MEHET + HASH-OK 67043, card comment 33334; Pulzus post-check PASS,
